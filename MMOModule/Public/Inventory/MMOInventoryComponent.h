@@ -1,0 +1,203 @@
+// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Items/MMOItemTypes.h"
+#include "MMOInventoryComponent.generated.h"
+
+class UDataTable;
+class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
+class USkeletalMeshComponent;
+class USceneComponent;
+
+/** Broadcast (server) whenever the bag contents change — Collect quests recompute progress from this. */
+DECLARE_MULTICAST_DELEGATE(FMMOOnBagChanged);
+
+/**
+ * Character inventory + equipment.
+ *
+ * Seven equip slots (Helmet/Chest/Gloves visual, Necklace/Ring1/Ring2/Belt stat-only) plus a bag whose
+ * capacity is BaseBagSlots + the equipped belt's ExtraBagSlots. Equipping a visual item attaches its mesh
+ * to a body socket in one of three modes (per item): an InstancedStaticMesh (cheapest — one instance per
+ * player, the WeaponModule-style ISM approach), a plain StaticMesh component, or a SkeletalMesh that
+ * follows the animation via a leader pose. Stat bonuses (health/mana) fold into the character's
+ * DefaultMaxHealth/DefaultMaxMana so they survive death-respawn (which re-applies those), matching the
+ * progression component.
+ *
+ * Server-authoritative: EquipItem/AddToBag run on the server; the equipped slot ids replicate so every
+ * client can rebuild the visual gear (OnRep). Standalone/host see it immediately.
+ *
+ * NOTE: the ISM here is per-character (one instance). True cross-player batching (one shared ISM with an
+ * instance per wearer, driven by a subsystem like WeaponModule's Mass placement) is the perf-optimal
+ * follow-up; this sets up the pattern and is correct for a first pass.
+ */
+UCLASS(ClassGroup = (MMO), meta = (BlueprintSpawnableComponent))
+class MMOMODULE_API UMMOInventoryComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UMMOInventoryComponent();
+
+	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** DataTable of FMMOItemDef — used to resolve ids (replication, loot). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	TObjectPtr<UDataTable> ItemTable;
+
+	/** Bag slots before any belt bonus. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	int32 BaseBagSlots = 8;
+
+	/** Chance [0..1] that a kill drops a loot item into the bag (used by the progression component). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	float LootDropChance = 0.4f;
+
+	/** Fraction of an item's Price returned when selling it back to a vendor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	float SellPriceFraction = 0.4f;
+
+	// --- API (server-authoritative) ---
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool EquipItem(const FMMOItemDef& Item);
+
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool EquipItemById(FName ItemId);
+
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool UnequipSlot(EMMOEquipSlot Slot);
+
+	/** Add an item to the bag. Returns false if the bag is full. */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool AddToBagById(FName ItemId);
+
+	/** Roll LootDropChance and, on success, add a random ItemTable entry to the bag. Returns the id or None. */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	FName TryLootDrop();
+
+	/** Roll a loot drop (chance + rarity weighting) and return the id WITHOUT adding it. None = no drop. */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	FName RollLootId();
+
+	// --- Queries ---
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	int32 GetBagCapacity() const;
+
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	int32 GetBagCount() const { return BagItemIds.Num(); }
+
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	bool IsSlotEquipped(EMMOEquipSlot Slot) const;
+
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	FName GetEquippedId(EMMOEquipSlot Slot) const;
+
+	/** Current bag contents (item ids). */
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	TArray<FName> GetBagItemIds() const { return BagItemIds; }
+
+	/** Count how many of an item id are in the bag (for Collect quests). */
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	int32 CountInBag(FName ItemId) const;
+
+	/** Server: remove up to Count of ItemId from the bag; returns how many were removed. */
+	int32 RemoveFromBag(FName ItemId, int32 Count);
+
+	/** Fires (server) whenever BagItemIds changes. */
+	FMMOOnBagChanged OnBagChanged;
+
+	/** Look up a full item definition by id (empty ItemId if unknown). */
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	FMMOItemDef GetItemDef(FName ItemId) const { return LookupItem(ItemId); }
+
+	/** Equipped item ids, one per slot (index = (int)slot; None = empty). For persistence. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	TArray<FName> GetEquippedIds() const { return EquippedIds; }
+
+	/**
+	 * Server: overwrite equipment + bag from a saved snapshot. Strips the current loadout's stats,
+	 * then re-equips each saved id (which re-folds its bonus and rebuilds its visual) and restores the
+	 * bag verbatim. Intended to run ONCE at load, before any in-session equip/loot.
+	 */
+	void RestoreState(const TArray<FName>& InEquipped, const TArray<FName>& InBag);
+
+	/** Server: take a bag item and equip it (its slot's previous item returns to the bag). */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool EquipFromBag(int32 BagIndex);
+
+	/**
+	 * Server: buy an item from the player's CurrentVendor. Validates the vendor sells it, the bag has
+	 * room and the player's WeaponComponent Gold covers the item's Price, then spends the gold and adds
+	 * the item to the bag. Returns false (no gold spent) on any failure.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool BuyItem(FName ItemId);
+
+	/**
+	 * Server: sell a bag item back to the player's CurrentVendor for SellPriceFraction of its Price.
+	 * Requires a vendor in range. Returns false (nothing sold) on failure.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool SellBagItem(int32 BagIndex);
+
+	/** Gold this bag item sells for at a vendor (0 if index invalid). For the HUD. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
+	int32 GetSellValue(int32 BagIndex) const;
+
+	/**
+	 * Server: buy one heal (bHeal=true) or mana potion from the CurrentVendor, paying the vendor's
+	 * price into the WeaponComponent potion count. Returns false if the vendor doesn't sell it or
+	 * the player can't afford it.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
+	bool BuyPotion(bool bHeal);
+
+	// --- Client -> server request RPCs (the HUD calls these on click) ---
+	UFUNCTION(Server, Reliable)
+	void Server_EquipFromBag(int32 BagIndex);
+
+	UFUNCTION(Server, Reliable)
+	void Server_UnequipSlot(EMMOEquipSlot Slot);
+
+	UFUNCTION(Server, Reliable)
+	void Server_BuyItem(FName ItemId);
+
+	UFUNCTION(Server, Reliable)
+	void Server_SellBagItem(int32 BagIndex);
+
+	UFUNCTION(Server, Reliable)
+	void Server_BuyPotion(bool bHeal);
+
+private:
+	/** Replicated equipped item id per slot (index = (int)slot; None = empty). */
+	UPROPERTY(ReplicatedUsing = OnRep_Equipped)
+	TArray<FName> EquippedIds;
+
+	/** Replicated (owner only) bag contents. */
+	UPROPERTY(Replicated)
+	TArray<FName> BagItemIds;
+
+	UFUNCTION()
+	void OnRep_Equipped();
+
+	FMMOItemDef LookupItem(FName ItemId) const;
+	void ApplyStats(const FMMOItemDef& Item, bool bAdd);
+	void RebuildVisuals();
+	void AttachVisual(const FMMOItemDef& Item);
+	void DetachVisual(EMMOEquipSlot Slot);
+	USkeletalMeshComponent* GetCharacterMesh() const;
+
+	/** Ensure EquippedIds is sized to hold every slot. */
+	void EnsureEquippedSized();
+
+	/** Live visual components per visual slot (rebuilt from EquippedIds). */
+	UPROPERTY(Transient)
+	TMap<EMMOEquipSlot, TObjectPtr<USceneComponent>> VisualComps;
+
+	/** True after the first OnRep/BeginPlay visual build so we don't double-apply. */
+	bool bVisualsBuilt = false;
+};

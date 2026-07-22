@@ -1,0 +1,145 @@
+// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+
+#include "Abilities/MMOGameplayAbility.h"
+#include "Characters/MMOPlayerCharacter.h"
+#include "Talents/MMOTalentComponent.h"
+#include "Combat/MMODuelComponent.h"
+#include "Characters/Unit/UnitBase.h"
+#include "GAS/AttributeSetBase.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemInterface.h"
+#include "GameplayEffect.h"
+#include "EngineUtils.h"
+#include "MMOLog.h"
+
+UMMOGameplayAbility::UMMOGameplayAbility()
+{
+	// Player abilities are instanced per activation so per-cast state (target snapshot) is safe.
+	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	// Server executes, result replicates — no client-side prediction for damage/heal (authority-only).
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
+	UseAbilityQue = false;
+	bStopMovementOnActivation = false; // an MMO caster keeps moving; abilities are instant
+}
+
+AMMOPlayerCharacter* UMMOGameplayAbility::GetMMOCaster(const FGameplayAbilityActorInfo* ActorInfo) const
+{
+	return ActorInfo ? Cast<AMMOPlayerCharacter>(ActorInfo->AvatarActor.Get()) : nullptr;
+}
+
+AActor* UMMOGameplayAbility::GetTargetActor(const FGameplayAbilityActorInfo* ActorInfo) const
+{
+	const AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
+	return Caster ? Caster->GetCurrentTarget() : nullptr;
+}
+
+bool UMMOGameplayAbility::IsHostile(const AActor* Caster, const AActor* Target)
+{
+	const AUnitBase* CasterUnit = Cast<AUnitBase>(Caster);
+	const AUnitBase* TargetUnit = Cast<AUnitBase>(Target);
+	if (!CasterUnit || !TargetUnit || !TargetUnit->Attributes)
+	{
+		return false;
+	}
+	if (TargetUnit->Attributes->GetHealth() <= 0.f)
+	{
+		return false;
+	}
+	// Duel opponents are hostile to each other even on the same team.
+	if (const AMMOPlayerCharacter* CasterP = Cast<AMMOPlayerCharacter>(Caster))
+	{
+		if (CasterP->GetDuel() && CasterP->GetDuel()->GetOpponent() == Target)
+		{
+			return true;
+		}
+	}
+	return TargetUnit->TeamId != CasterUnit->TeamId;
+}
+
+bool UMMOGameplayAbility::IsInRange(const AActor* Caster, const AActor* Target, float MaxRange)
+{
+	if (!Caster || !Target)
+	{
+		return false;
+	}
+	if (MaxRange <= 0.f)
+	{
+		return true;
+	}
+	return FVector::Dist(Caster->GetActorLocation(), Target->GetActorLocation()) <= MaxRange;
+}
+
+void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, AActor* Instigator)
+{
+	if (!Target || FMath::IsNearlyZero(SignedAmount))
+	{
+		return;
+	}
+	if (!Target->HasAuthority())
+	{
+		return;
+	}
+
+	IAbilitySystemInterface* ASI = Cast<IAbilitySystemInterface>(Target);
+	UAbilitySystemComponent* TargetASC = ASI ? ASI->GetAbilitySystemComponent() : nullptr;
+	if (!TargetASC)
+	{
+		return;
+	}
+
+	// Strength talent scales the caster's OUTGOING damage (not heals).
+	if (SignedAmount < 0.f)
+	{
+		if (const AMMOPlayerCharacter* Caster = Cast<AMMOPlayerCharacter>(Instigator))
+		{
+			if (const UMMOTalentComponent* Tal = Caster->GetTalents())
+			{
+				SignedAmount *= Tal->GetAbilityDamageMultiplier();
+			}
+		}
+	}
+
+	// EffectDamage is RTSUnitTemplate's damage meta-attribute: negative magnitude damages, positive
+	// heals (AttributeSetBase::PostGameplayEffectExecute). One instant GE routes through the whole
+	// RTS/Mass reaction (health bar, death state) with no extra plumbing.
+	UGameplayEffect* GE = NewObject<UGameplayEffect>(GetTransientPackage(), FName(TEXT("MMOAbilityEffectDamage")));
+	GE->DurationPolicy = EGameplayEffectDurationType::Instant;
+
+	FGameplayModifierInfo Mod;
+	Mod.Attribute = UAttributeSetBase::GetEffectDamageAttribute();
+	Mod.ModifierOp = EGameplayModOp::Additive;
+	Mod.ModifierMagnitude = FScalableFloat(SignedAmount);
+	GE->Modifiers.Add(Mod);
+
+	FGameplayEffectContextHandle Ctx = TargetASC->MakeEffectContext();
+	Ctx.AddInstigator(Instigator, Instigator);
+	TargetASC->ApplyGameplayEffectToSelf(GE, 1.f, Ctx);
+}
+
+void UMMOGameplayAbility::GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
+	const FVector& Center, float Radius, TArray<AActor*>& OutTargets)
+{
+	OutTargets.Reset();
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContext, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!World || Radius <= 0.f)
+	{
+		return;
+	}
+	const float RadiusSq = Radius * Radius;
+	for (TActorIterator<AUnitBase> It(World); It; ++It)
+	{
+		AUnitBase* Unit = *It;
+		if (!Unit || Unit == Caster)
+		{
+			continue;
+		}
+		if (!IsHostile(Caster, Unit))
+		{
+			continue;
+		}
+		if (FVector::DistSquared(Center, Unit->GetActorLocation()) <= RadiusSq)
+		{
+			OutTargets.Add(Unit);
+		}
+	}
+}

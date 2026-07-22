@@ -1,0 +1,454 @@
+// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+
+#include "Mass/MMOPlayerLocomotionProcessor.h"
+#include "Mass/MMOMovementFragments.h"
+#include "Characters/MMOPlayerCharacter.h"
+#include "Settings/MMOModuleSettings.h"
+#include "MMOLog.h"
+
+#include "MassCommonFragments.h"
+#include "MassActorSubsystem.h"
+#include "MassExecutionContext.h"
+#include "Mass/UnitMassTag.h"
+
+#include "NavigationSystem.h"
+#include "NavigationData.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+namespace
+{
+	/** ENetMode is a plain enum, not a UENUM — UEnum::GetValueAsString cannot take it. */
+	const TCHAR* NetModeToString(ENetMode Mode)
+	{
+		switch (Mode)
+		{
+		case NM_Standalone:      return TEXT("Standalone");
+		case NM_DedicatedServer: return TEXT("DedicatedServer");
+		case NM_ListenServer:    return TEXT("ListenServer");
+		case NM_Client:          return TEXT("Client");
+		default:                 return TEXT("Unknown");
+		}
+	}
+}
+
+namespace MMOLocomotionCVars
+{
+	static int32 Debug = 0;
+	static FAutoConsoleVariableRef CVarDebug(
+		TEXT("MMO.Loco.Debug"),
+		Debug,
+		TEXT("1 = log per-step player locomotion (position, grounded, steps consumed)."),
+		ECVF_Cheat);
+
+	// Bisection switches for the seq-incrementing-pawn drift (2026-07-17).
+	static int32 Enable = 1;
+	static FAutoConsoleVariableRef CVarEnable(
+		TEXT("MMO.Loco.Enable"),
+		Enable,
+		TEXT("0 = processor does nothing. If a pawn still drifts, the source is external."),
+		ECVF_Cheat);
+
+	static int32 WriteActor = 1;
+	static FAutoConsoleVariableRef CVarWriteActor(
+		TEXT("MMO.Loco.WriteActor"),
+		WriteActor,
+		TEXT("0 = simulate but do NOT SetActorLocation. Isolates our write from external motion."),
+		ECVF_Cheat);
+
+	// Headless movement proof: inject synthetic input so a moving pawn can be verified without
+	// key presses (the MCP harness cannot hold a key down).
+	static float TestForward = 0.f;
+	static FAutoConsoleVariableRef CVarTestForward(
+		TEXT("MMO.Loco.TestForward"),
+		TestForward,
+		TEXT("Non-zero overrides every player entity's forward input to this value (-1..1)."),
+		ECVF_Cheat);
+
+	static int32 TestJump = 0;
+	static FAutoConsoleVariableRef CVarTestJump(
+		TEXT("MMO.Loco.TestJump"),
+		TestJump,
+		TEXT("1 = force the jump button for player entities (auto-resets to 0 after one read)."),
+		ECVF_Cheat);
+}
+
+UMMOPlayerLocomotionProcessor::UMMOPlayerLocomotionProcessor()
+	: EntityQuery(*this)
+{
+	// PostPhysics, after ActorTransformSyncProcessor: our entities are excluded from that
+	// processor (FMassStateStopMovementTag), so nobody else writes their transform or pushes it
+	// to the actor. We own both, which means we must run after the RTS sync rather than fight it
+	// in the Movement group.
+	ExecutionFlags = static_cast<int32>(EProcessorExecutionFlags::All);
+	ProcessingPhase = EMassProcessingPhase::PostPhysics;
+	ExecutionOrder.ExecuteAfter.Add(TEXT("ActorTransformSyncProcessor"));
+
+	// Navigation queries and SetActorTransform are not thread-safe.
+	bRequiresGameThreadExecution = true;
+}
+
+void UMMOPlayerLocomotionProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
+{
+	EntityQuery.AddTagRequirement<FMMOPlayerControlledTag>(EMassFragmentPresence::All);
+
+	EntityQuery.AddRequirement<FMMOPlayerInputFragment>(EMassFragmentAccess::ReadOnly);
+	EntityQuery.AddRequirement<FMMOLocomotionFragment>(EMassFragmentAccess::ReadWrite);
+	EntityQuery.AddRequirement<FMMOLocomotionParamsFragment>(EMassFragmentAccess::ReadOnly);
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
+	// ReadWrite, not ReadOnly: we call SetActorLocation, and a const view hands back a
+	// const AActor*.
+	EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
+
+	// Dead players stop moving; the RTS death pipeline owns that tag already.
+	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
+
+	EntityQuery.RegisterWithProcessor(*this);
+}
+
+void UMMOPlayerLocomotionProcessor::SimulateStep(
+	const FMMOPlayerInputFragment& Input,
+	FMMOLocomotionFragment& Loco,
+	const FMMOLocomotionParamsFragment& Params,
+	FVector& InOutLocation,
+	float StepSeconds,
+	const UNavigationSystemV1* NavSys,
+	const UObject* NavContext)
+{
+	// ---- Horizontal: direct, no acceleration ------------------------------------------
+	// Snappy by choice. Every byte of carried state is a byte replay has to reproduce
+	// exactly, so inertia stays out until reconciliation is proven (M2b).
+	FVector2f In = Input.InputVector;
+	const float InLen = In.Length();
+	if (InLen > 1.f)
+	{
+		// A client sending a longer-than-unit vector would otherwise walk faster than everyone
+		// else. Cheapest speed hack there is; clamp before it reaches the maths.
+		In /= InLen;
+	}
+
+	float Speed = Params.WalkSpeed;
+	if (Input.HasButton(EMMOInputButton::Sprint))      Speed = Params.SprintSpeed;
+	else if (Input.HasButton(EMMOInputButton::Crouch)) Speed = Params.CrouchSpeed;
+
+	// Input is camera-relative: X = right, Y = forward.
+	const FRotator YawOnly(0.f, Input.ViewYaw, 0.f);
+	const FVector Forward = FRotationMatrix(YawOnly).GetUnitAxis(EAxis::X);
+	const FVector Right   = FRotationMatrix(YawOnly).GetUnitAxis(EAxis::Y);
+
+	const FVector HorizontalVel = (Forward * In.Y + Right * In.X) * Speed;
+
+	// Smooth desired velocity for the animation blend — the actual per-frame displacement/dt spikes
+	// on multi-step frames (measured ~644 uu/s at WalkSpeed 400, making the character run not walk).
+	Loco.DesiredHorizontalVel = FVector2f(HorizontalVel.X, HorizontalVel.Y);
+
+	FVector NewLocation = InOutLocation + HorizontalVel * StepSeconds;
+
+	// Physical VR movement already happened to a real body — apply it, never predict it away.
+	NewLocation += FVector(Input.RoomscaleDelta);
+
+	// ---- Ground height from the navmesh -----------------------------------------------
+	// XY is ALWAYS pure integration (input × speed × dt) — never gated on the navmesh. The
+	// navmesh is used ONLY to sample ground height (Z), with LastGroundZ as fallback.
+	//
+	// Why XY must not depend on the projection succeeding: client and server have SEPARATE navmesh
+	// instances (distinct in PIE, separately built in production). If one projects a point the
+	// other refuses (async build state, float differences near a boundary), the two sides advance
+	// XY differently for the SAME command and drift — measured 2026-07-17 as a steady ~50 uu lead
+	// of client over server. Pure integration is bit-identical regardless of navmesh state, which
+	// is the property reconciliation depends on.
+	//
+	// The cost: the navmesh boundary is no longer a wall. World collision / zone bounds must be a
+	// separate, deterministic, shared mechanism (a later step) — not this per-world projection.
+	// Take the HEIGHT only from the projection: ProjectPointToNavigation snaps to a polygon point
+	// that is generally NOT the query point and is not idempotent, so writing its X/Y back walks
+	// the entity across the mesh on its own (the +90 uu zero-input drift fixed earlier).
+	float GroundZ = Loco.LastGroundZ;
+	if (NavSys)
+	{
+		FNavLocation Projected;
+		if (NavSys->ProjectPointToNavigation(NewLocation, Projected, Params.NavProjectionExtent))
+		{
+			GroundZ = Projected.Location.Z;
+			Loco.LastGroundZ = GroundZ;
+		}
+	}
+
+	// ---- Vertical: ballistic against the navmesh height --------------------------------
+	const float FloorZ = GroundZ + Params.HalfHeight;
+
+	if (Loco.bGrounded && Input.HasButton(EMMOInputButton::Jump))
+	{
+		Loco.VelocityZ = Params.JumpZVelocity;
+		Loco.bGrounded = false;
+		Loco.Mode = EMMOLocomotionMode::Falling;
+	}
+
+	if (!Loco.bGrounded)
+	{
+		Loco.VelocityZ += Params.GravityZ * StepSeconds;
+		NewLocation.Z += Loco.VelocityZ * StepSeconds;
+
+		if (NewLocation.Z <= FloorZ)
+		{
+			NewLocation.Z = FloorZ;
+			Loco.VelocityZ = 0.f;
+			Loco.bGrounded = true;
+			Loco.Mode = EMMOLocomotionMode::Walking;
+		}
+	}
+	else
+	{
+		// Walking: follow the navmesh height. Snapped, not interpolated — an interpolation
+		// would carry hidden state across steps and break replay.
+		NewLocation.Z = FloorZ;
+	}
+
+	InOutLocation = NewLocation;
+	++Loco.StepCounter;
+}
+
+void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if (!MMOLocomotionCVars::Enable)
+	{
+		return;
+	}
+
+	const UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	const float StepSeconds = FMath::Max(0.001f, UMMOModuleSettings::Get()->FixedStepSeconds);
+	const float FrameDelta = Context.GetDeltaTimeSeconds();
+
+	EntityQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& Ctx)
+	{
+		const int32 Num = Ctx.GetNumEntities();
+
+		const TConstArrayView<FMMOPlayerInputFragment> Inputs = Ctx.GetFragmentView<FMMOPlayerInputFragment>();
+		const TArrayView<FMMOLocomotionFragment> Locos = Ctx.GetMutableFragmentView<FMMOLocomotionFragment>();
+		const TConstArrayView<FMMOLocomotionParamsFragment> ParamsList = Ctx.GetFragmentView<FMMOLocomotionParamsFragment>();
+		const TArrayView<FTransformFragment> Transforms = Ctx.GetMutableFragmentView<FTransformFragment>();
+		const TArrayView<FMassActorFragment> Actors = Ctx.GetMutableFragmentView<FMassActorFragment>();
+
+		for (int32 i = 0; i < Num; ++i)
+		{
+			FMMOLocomotionFragment& Loco = Locos[i];
+			const FMMOLocomotionParamsFragment& Params = ParamsList[i];
+
+			// Synthetic input for headless verification. Copies the real fragment, then
+			// overrides — so it never persists into the actual input state.
+			FMMOPlayerInputFragment EffectiveInput = Inputs[i];
+			if (MMOLocomotionCVars::TestForward != 0.f)
+			{
+				EffectiveInput.InputVector = FVector2f(0.f, MMOLocomotionCVars::TestForward);
+			}
+			if (MMOLocomotionCVars::TestJump != 0)
+			{
+				EffectiveInput.Buttons |= static_cast<uint8>(EMMOInputButton::Jump);
+			}
+
+			AMMOPlayerCharacter* Character = Cast<AMMOPlayerCharacter>(Actors[i].GetMutable());
+
+			// Dead body: freeze in place through the respawn. Zero the input so neither the server
+			// replay nor the host/client accumulator advances it, and (server) drain any queued
+			// pre-death commands so they cannot fire on respawn. RespawnAtPlayerStart does the move.
+			if (Character && Character->IsMMODead())
+			{
+				EffectiveInput.InputVector = FVector2f::ZeroVector;
+				EffectiveInput.Buttons = 0;
+				if (Character->HasAuthority() && !Character->IsLocallyControlled())
+				{
+					FMMOInputCmd Discard;
+					int32 DrainGuard = 0;
+					while (Character->DequeueServerCommand(Discard) && DrainGuard++ < 256) {}
+					continue;
+				}
+			}
+
+			// Three roles:
+			//   - Owning client (predict): run the accumulator, generate a command per frame,
+			//     record it for reconciliation. bPredicting && !bAuthority.
+			//   - Server, remote-owned pawn (replay): consume the client's command queue, one
+			//     command = its StepCount steps. No accumulator — the client owns the step count.
+			//   - Server, locally-owned pawn (host): run the accumulator and publish; it IS
+			//     authority, no reconciliation.
+			// A remote player's pawn on a client is none of these — skipped, eased in actor Tick.
+			const bool bAuthority = Character ? Character->HasAuthority() : (World->GetNetMode() != NM_Client);
+			const bool bPredicting = Character ? Character->IsPredictingPawn() : false;
+			if (!bAuthority && !bPredicting)
+			{
+				continue;
+			}
+
+			// For the owned client pawn, the source of truth is the character's stored prediction,
+			// NOT the fragment. The RTS entity plumbing (ActorToFragmentSync, the ~15 s registry
+			// reconcile) still stomps the fragment transform occasionally; reading from the
+			// character makes prediction immune — an external fragment reset is simply overwritten
+			// next frame instead of teleporting the player.
+			const bool bClientOwned = bPredicting && !bAuthority;
+			FVector Location = (bClientOwned && Character && Character->HasClientPrediction())
+				? Character->GetClientPredictedLocation()
+				: Transforms[i].GetMutableTransform().GetLocation();
+			const FVector PreLocation = Location;
+			bool bMoved = false;
+			uint16 AckSeq = 0; // set per-branch below
+
+			if (bAuthority && Character && !Character->IsLocallyControlled())
+			{
+				// SERVER replaying a remote client's commands. Deterministic 1:1 with the client.
+				FMMOInputCmd Cmd;
+				int32 Guard = 0;
+				bool bAny = false;
+				while (Character->DequeueServerCommand(Cmd) && Guard++ < 256)
+				{
+					bAny = true;
+					FMMOPlayerInputFragment StepInput;
+					StepInput.InputVector = Cmd.GetInputVector();
+					StepInput.ViewYaw = Cmd.ViewYaw;
+					StepInput.Buttons = Cmd.Buttons;
+
+					const int32 K = FMath::Max<int32>(1, Cmd.StepCount);
+					for (int32 s = 0; s < K; ++s)
+					{
+						SimulateStep(StepInput, Loco, Params, Location, StepSeconds, NavSys, World);
+					}
+					bMoved = true;
+				}
+				AckSeq = Character->GetLastProcessedSeq();
+
+				if (MMOLocomotionCVars::Debug)
+				{
+					if (!bAny)
+					{
+						UE_LOG(LogMMOPrediction, Warning,
+							TEXT("SERVER stall %s: lastProc=%u queued=%d frontSeq=%d"),
+							*Character->GetName(), AckSeq, Character->DebugQueueNum(), Character->DebugQueueFrontSeq());
+					}
+					else
+					{
+						// What is the server actually simulating? in=(0,0) here while the client
+						// moves = the commands arrive without their input.
+						UE_LOG(LogMMOPrediction, Warning,
+							TEXT("SERVER proc %s: lastProc=%u lastIn=(%.2f,%.2f) steps=%u locX=%.0f queued=%d"),
+							*Character->GetName(), AckSeq, Cmd.InputX, Cmd.InputY,
+							Cmd.StepCount, Location.X, Character->DebugQueueNum());
+					}
+				}
+			}
+			else
+			{
+				// ACCUMULATOR path: owning client (predict) or host (authority+local).
+				Loco.StepAccumulator += FrameDelta;
+
+				int32 Steps = 0;
+				while (Loco.StepAccumulator >= StepSeconds && Steps < MaxStepsPerFrame)
+				{
+					SimulateStep(EffectiveInput, Loco, Params, Location, StepSeconds, NavSys, World);
+					Loco.StepAccumulator -= StepSeconds;
+					++Steps;
+				}
+				if (Steps == MaxStepsPerFrame)
+				{
+					Loco.StepAccumulator = 0.f; // drop hitch backlog rather than teleport
+				}
+
+				if (Steps > 0)
+				{
+					bMoved = true;
+					AckSeq = EffectiveInput.InputSeq;
+
+					// Owning client: this frame is one command (Steps == its StepCount). Record it
+					// and queue it for the server, which will replay the exact same count.
+					if (bPredicting && !bAuthority && Character)
+					{
+						FMMOInputCmd Cmd;
+						Cmd.SetInputVector(EffectiveInput.InputVector);
+						Cmd.ViewYaw = EffectiveInput.ViewYaw;
+						Cmd.Buttons = EffectiveInput.Buttons;
+						// DENSE seq: one per generated command, not the per-frame fragment InputSeq.
+						// The server processes these strictly in order and stalls on gaps, so the
+						// numbering must be gap-free.
+						Cmd.Seq = Character->NextClientCommandSeq();
+						Cmd.StepCount = static_cast<uint8>(FMath::Min(Steps, 255));
+						Character->RecordPredictedCommand(Cmd, Location);
+					}
+				}
+			}
+
+			if (!bMoved)
+			{
+				continue;
+			}
+
+			// Client-owned: the character now holds the authoritative-for-prediction position.
+			if (bClientOwned && Character)
+			{
+				Character->SetClientPredictedLocation(Location);
+			}
+
+			Transforms[i].GetMutableTransform().SetLocation(Location);
+
+			// Cosmetic body yaw: face the horizontal movement direction. Purely visual — it does
+			// not touch the position, so it stays out of the reconciliation entirely (a wrong
+			// facing for a frame is invisible next to a wrong position). Each machine computes it
+			// from the same deterministic motion, so facings agree without replication.
+			const FVector HorizDelta(Location.X - PreLocation.X, Location.Y - PreLocation.Y, 0.f);
+			const float DesiredYaw = (HorizDelta.SizeSquared() > 1.f)
+				? FMath::RadiansToDegrees(FMath::Atan2(HorizDelta.Y, HorizDelta.X))
+				: Loco.CurrentYaw;
+			Loco.CurrentYaw = FMath::FixedTurn(Loco.CurrentYaw, DesiredYaw, 720.f * FrameDelta);
+
+			if (MMOLocomotionCVars::WriteActor)
+			{
+				if (AActor* Actor = Actors[i].GetMutable())
+				{
+					Actor->SetActorLocation(Location, /*bSweep*/ false, nullptr, ETeleportType::None);
+					Actor->SetActorRotation(FRotator(0.f, Loco.CurrentYaw, 0.f), ETeleportType::None);
+				}
+			}
+
+			// Feed the frame velocity into the (inert) movement component purely so a standard
+			// locomotion AnimBP (which reads GetVelocity()) plays walk/idle. MOVE_None means the
+			// component never integrates it — this is an animation signal, not motion.
+			if (Character)
+			{
+				if (UCharacterMovementComponent* CMC = Character->GetCharacterMovement())
+				{
+					// Smooth desired velocity (not the multi-step frame delta) so the anim blend
+					// reads a steady speed. Zeroed when not moving because DesiredHorizontalVel
+					// holds the last non-zero command otherwise.
+					const FVector2f Desired = (PreLocation.Equals(Location, 0.1f) && Loco.bGrounded)
+						? FVector2f::ZeroVector
+						: Loco.DesiredHorizontalVel;
+					CMC->Velocity = FVector(Desired.X, Desired.Y, Loco.VelocityZ);
+				}
+			}
+
+			// Server publishes authoritative state + ack for the owning client to reconcile.
+			if (bAuthority && Character)
+			{
+				Character->PublishServerMove(Location, Loco.VelocityZ, Loco.bGrounded, AckSeq);
+			}
+
+			if (MMOLocomotionCVars::Debug)
+			{
+				UE_LOG(LogMMOPrediction, Log,
+					TEXT("[%s] step=%u loc=%s ack=%u grounded=%d velZ=%.1f"),
+					NetModeToString(World->GetNetMode()),
+					Loco.StepCounter, *Location.ToCompactString(),
+					AckSeq, Loco.bGrounded ? 1 : 0, Loco.VelocityZ);
+			}
+		}
+	});
+
+	// One-shot: a jump is an event, not a held state. Reset after the frame consumed it.
+	if (MMOLocomotionCVars::TestJump != 0)
+	{
+		MMOLocomotionCVars::TestJump = 0;
+	}
+}
