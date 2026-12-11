@@ -104,7 +104,7 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Trade = CreateDefaultSubobject<UMMOTradeComponent>(TEXT("Trade"));
 
 	// Default quest table so quests work without BP wiring (referencing MMOModule's own content).
-	static ConstructorHelpers::FObjectFinder<UDataTable> QuestDT(TEXT("/MMOModule/Quests/DT_MMOQuests.DT_MMOQuests"));
+	static ConstructorHelpers::FObjectFinder<UDataTable> QuestDT(TEXT("/MMOModule/MMOModule/Quests/DT_MMOQuests.DT_MMOQuests"));
 	if (QuestDT.Succeeded() && Quests)
 	{
 		Quests->QuestTable = QuestDT.Object;
@@ -112,7 +112,7 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 
 	// Default item table so the player is item-ready without BP wiring (referencing MMOModule's own
 	// content). Designers can override it on the component.
-	static ConstructorHelpers::FObjectFinder<UDataTable> ItemDT(TEXT("/MMOModule/Items/DT_MMOItems.DT_MMOItems"));
+	static ConstructorHelpers::FObjectFinder<UDataTable> ItemDT(TEXT("/MMOModule/MMOModule/Items/DT_MMOItems.DT_MMOItems"));
 	if (ItemDT.Succeeded() && Inventory)
 	{
 		Inventory->ItemTable = ItemDT.Object;
