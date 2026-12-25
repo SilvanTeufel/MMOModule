@@ -22,6 +22,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Inventory/MMOInventoryComponent.h"
+#include "Classes/MMOClassComponent.h"
 #include "MMOLog.h"
 #include "MMOTestRun.h"
 #include "Progression/MMOProgressionComponent.h"
@@ -328,10 +329,12 @@ namespace MMOVisualTest
 		}
 		if (bAll || Args.Contains(TEXT("abilities")))
 		{
-			Add(TEXT("Tasche hat 30 Plaetze, Schwert in der Hand"), 5.f, []()
+			// The abilities of a character without classes. MMO.Test.Classes looks at those with.
+			Add(TEXT(""), 1.f, []() { if (Me()->GetClasses()) { Me()->GetClasses()->ClassSet = nullptr; } return true; });
+			Add(TEXT("Tasche hat 30 Plaetze, Waffe in der Hand"), 5.f, []()
 			{
 				GNote = FString::Printf(TEXT("%d Plaetze, %d belegt, Waffe %s"), Bag()->GetBagCapacity(), Bag()->GetBagCount(), *Bag()->GetEquippedId(EMMOEquipSlot::Weapon).ToString());
-				return Bag()->GetBagCapacity() >= 30 && Me()->GetWeaponStyle() == EMMOWeaponStyle::Sword;
+				return Bag()->GetBagCapacity() >= 30 && Bag()->IsSlotEquipped(EMMOEquipSlot::Weapon);
 			});
 			const TPair<FName, const TCHAR*> Weapons[] = { { TEXT("sword_iron"), TEXT("Sword") }, { TEXT("staff_oak"), TEXT("Staff") }, { TEXT("bow_hunter"), TEXT("Bow") } };
 			for (const auto& W : Weapons)

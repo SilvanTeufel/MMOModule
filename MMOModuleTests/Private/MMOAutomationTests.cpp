@@ -3,6 +3,15 @@
 // Tools > Test Automation (Session Frontend), or headless: -ExecCmds="Automation RunTests MMOModule; Quit"
 
 #include "CoreMinimal.h"
+#include "Async/TaskGraphInterfaces.h"
+#include "HAL/FileManager.h"
+#include "Instances/MMOInstanceSubsystem.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Persistence/MMOSaveGamePersistence.h"
+#include "Persistence/MMOPersistenceComponent.h"
+#include "Persistence/MMORoster.h"
+#include "Persistence/MMOCharacterState.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 #include "Engine/Engine.h"
@@ -114,10 +123,96 @@ bool FMMOPlayTest::Update()
 	return true;
 }
 
+/** The character of whoever runs the tests in their editor stays as it is. */
+DEFINE_LATENT_AUTOMATION_COMMAND(FMMOSaveAgain);
+bool FMMOSaveAgain::Update()
+{
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.World() && Context.World()->IsGameWorld() && FPlatformTime::Seconds() - StartTime < 30.0) { return false; }
+	}
+	UMMOPersistenceComponent::SetSwitchedOff(false);
+	return true;
+}
+
 static bool RunInMap(FAutomationTestBase& Test, const TCHAR* Map, const TCHAR* Command, double Limit)
 {
-	if (!Test.TestTrue(TEXT("map opens"), AutomationOpenMap(FString(TEXT("/MMOModule/MMOModule/Level/")) + Map))) { return false; }
+	UMMOPersistenceComponent::SetSwitchedOff(true);
+	if (!Test.TestTrue(TEXT("map opens"), AutomationOpenMap(FString(TEXT("/MMOModule/MMOModule/Level/")) + Map))) { UMMOPersistenceComponent::SetSwitchedOff(false); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FMMOPlayTest(&Test, Command, Limit));
+	ADD_LATENT_AUTOMATION_COMMAND(FMMOSaveAgain());
+	return true;
+}
+
+/** Opponents of the same strength meet at once, others only after waiting; groups stay together. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOMatching, "MMOModule.Arena.Matching", Flags)
+bool FMMOMatching::RunTest(const FString&)
+{
+	using FEntry = UMMOInstanceSubsystem::FEntry;
+	auto Make = [](int32 Num, int32 Size, float Rating, float Waited) { FEntry E; E.Num = Num; E.TeamSize = Size; E.Rating = Rating; E.Waited = Waited; return E; };
+	TArray<int32> A, B;
+	TestFalse(TEXT("one alone waits"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 60) }, 1, A, B));
+	TestTrue(TEXT("equals meet"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 0), Make(1, 1, 1550, 0) }, 1, A, B));
+	TestFalse(TEXT("unequal ones do not meet at once"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 0), Make(1, 1, 1900, 0) }, 1, A, B));
+	TestTrue(TEXT("but after a while"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 40), Make(1, 1, 1900, 5) }, 1, A, B));
+	TestFalse(TEXT("sizes do not mix"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 0), Make(1, 2, 1500, 0) }, 1, A, B));
+	TestTrue(TEXT("the nearest one is taken"), UMMOInstanceSubsystem::FindMatch({ Make(1, 1, 1500, 9), Make(1, 1, 1590, 0), Make(1, 1, 1510, 0) }, 1, A, B) && B.Num() == 1 && B[0] == 2);
+	const TArray<FEntry> Threes = { Make(2, 3, 1500, 5), Make(1, 3, 1500, 1), Make(3, 3, 1520, 2) };
+	TestTrue(TEXT("two and one against three"), UMMOInstanceSubsystem::FindMatch(Threes, 3, A, B));
+	int32 Sum[2] = { 0, 0 };
+	for (const int32 i : A) { Sum[0] += Threes[i].Num; }
+	for (const int32 i : B) { Sum[1] += Threes[i].Num; }
+	TestTrue(TEXT("full teams"), Sum[0] == 3 && Sum[1] == 3);
+	TestFalse(TEXT("three pairs do not make two teams of three"), UMMOInstanceSubsystem::FindMatch({ Make(2, 3, 1500, 9), Make(2, 3, 1500, 9), Make(2, 3, 1500, 9) }, 3, A, B));
+	return true;
+}
+
+/** Saves twice, destroys the file and expects the backup; then puts the backup back by hand. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOSaves, "MMOModule.Persistence.Backups", Flags)
+bool FMMOSaves::RunTest(const FString&)
+{
+	UMMOSaveGamePersistence* Files = NewObject<UMMOSaveGamePersistence>();
+	FMMOCharacterState State;
+	State.AccountId = TEXT("AutomationTest") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Slot = UMMOSaveGamePersistence::SlotNameFor(State.AccountId, State.CharacterId), File = UMMOSaveGamePersistence::FileOf(Slot);
+	auto Save = [&](int32 Level) { State.Attributes.Level = Level; Files->SaveCharacter(State, FOnMMOSaved()); UMMOSaveGamePersistence::Flush(); };
+	auto Load = [&]()
+	{
+		TSharedRef<int32> Level = MakeShared<int32>(INDEX_NONE);
+		FMMOCharacterKey Key;
+		Key.AccountId = State.AccountId; Key.CharacterId = State.CharacterId;
+		Files->LoadCharacter(Key, FOnMMOCharacterLoaded::CreateLambda([Level](bool bOk, const FMMOCharacterState& Loaded) { *Level = bOk ? Loaded.Attributes.Level : -2; }));
+		UMMOSaveGamePersistence::Flush();
+		for (int32 i = 0; i < 200 && *Level == INDEX_NONE; ++i) { FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread); FPlatformProcess::Sleep(0.005f); }
+		return *Level;
+	};
+	TestEqual(TEXT("nothing there yet"), Load(), -2);
+	Save(3);
+	TestEqual(TEXT("saved and loaded"), Load(), 3);
+	TestEqual(TEXT("no backup of the first file"), UMMOSaveGamePersistence::FindBackups(Slot).Num(), 0);
+	Save(4);
+	TestEqual(TEXT("the state before is kept"), UMMOSaveGamePersistence::FindBackups(Slot).Num(), 1);
+	Save(5);
+	TestEqual(TEXT("not again within the interval"), UMMOSaveGamePersistence::FindBackups(Slot).Num(), 1);
+	TestEqual(TEXT("the newest counts"), Load(), 5);
+
+	AddExpectedError(TEXT("missing or damaged"), EAutomationExpectedErrorFlags::Contains, 2);
+	TArray<uint8> Bytes;
+	FFileHelper::LoadFileToArray(Bytes, *File);
+	if (!TestTrue(TEXT("a file is there"), Bytes.Num() > 100)) { return false; }
+	Bytes[Bytes.Num() / 2] ^= 0xFF;
+	FFileHelper::SaveArrayToFile(Bytes, *File);
+	TestEqual(TEXT("damaged file: the backup is used"), Load(), 3);
+	IFileManager::Get().Delete(*File);
+	TestEqual(TEXT("missing file: the backup is used"), Load(), 3);
+	const TArray<FString> Backups = UMMOSaveGamePersistence::FindBackups(Slot);
+	TestTrue(TEXT("restored by hand"), Backups.Num() == 1 && UMMOSaveGamePersistence::RestoreBackup(Slot, Backups[0]));
+	TestEqual(TEXT("and loaded"), Load(), 3);
+
+	// Only what this test has written.
+	IFileManager::Get().Delete(*File);
+	for (const FString& Old : UMMOSaveGamePersistence::FindBackups(Slot)) { IFileManager::Get().Delete(*Old); }
+	if (Backups.Num()) { IFileManager::Get().DeleteDirectory(*FPaths::GetPath(Backups[0])); }
 	return true;
 }
 
@@ -138,5 +233,48 @@ bool FMMOPlayWalls::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayDungeon, "MMOModule.Play.Dungeon", Flags)
 bool FMMOPlayDungeon::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Features dungeon"), 240.0); }
+
+/** One test per weapon, so that they can run side by side. */
+#define MMO_CLASS_TEST(Name) \
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayClass##Name, "MMOModule.Play.Classes." #Name, Flags) \
+	bool FMMOPlayClass##Name::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Classes " #Name), 240.0); }
+MMO_CLASS_TEST(Mage)
+MMO_CLASS_TEST(Sword)
+MMO_CLASS_TEST(Bow)
+MMO_CLASS_TEST(Gun)
+MMO_CLASS_TEST(Shield)
+MMO_CLASS_TEST(Dagger)
+MMO_CLASS_TEST(Healer)
+MMO_CLASS_TEST(Rules)
+#undef MMO_CLASS_TEST
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMORosterNames, "MMOModule.Persistence.Names", Flags)
+bool FMMORosterNames::RunTest(const FString&)
+{
+	TestEqual(TEXT("capital letters"), FMMORoster::CleanName(TEXT("  anna  lena ")), FString(TEXT("Anna Lena")));
+	TestEqual(TEXT("accents"), FMMORoster::CleanName(TEXT("örn-ulf")), FString(TEXT("Örn-Ulf")));
+	for (const TCHAR* Bad : { TEXT(""), TEXT("ab"), TEXT("R2D2"), TEXT("<br>xx"), TEXT("abcdefghijklmnopq"), TEXT("- - -") }) { TestTrue(FString(TEXT("refused: ")) + Bad, FMMORoster::CleanName(Bad).IsEmpty()); }
+	for (int32 i = 0; i < 200; ++i) { const FString Name = FMMORoster::SuggestName(); TestEqual(TEXT("a suggestion is a name"), FMMORoster::CleanName(Name), Name); }
+	return true;
+}
+
+/** The places of the big zone, one test each. */
+#define MMO_WORLD_TEST(Name) \
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayWorld##Name, "MMOModule.Play.World." #Name, Flags) \
+	bool FMMOPlayWorld##Name::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.World " #Name), 300.0); }
+MMO_WORLD_TEST(Solid)
+MMO_WORLD_TEST(Onto)
+MMO_WORLD_TEST(Mount)
+MMO_WORLD_TEST(Camps)
+MMO_WORLD_TEST(Inn)
+MMO_WORLD_TEST(Guild)
+MMO_WORLD_TEST(Gear)
+MMO_WORLD_TEST(VR)
+MMO_WORLD_TEST(Arena)
+MMO_WORLD_TEST(Dampfwerk)
+MMO_WORLD_TEST(Krypta)
+MMO_WORLD_TEST(Kristalllabor)
+MMO_WORLD_TEST(Train)
+#undef MMO_WORLD_TEST
 
 #endif
