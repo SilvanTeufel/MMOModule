@@ -16,10 +16,9 @@
 
 namespace
 {
-	const EMMOEquipSlot GVisualSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves };
 	/** Painted by the body material, in the order the material expects. */
 	const EMMOEquipSlot GLookSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves, EMMOEquipSlot::Belt };
-	constexpr int32 GNumSlots = (int32)EMMOEquipSlot::Belt + 1;
+	constexpr int32 GNumSlots = MMONumEquipSlots;
 }
 
 UMMOInventoryComponent::UMMOInventoryComponent()
@@ -528,22 +527,18 @@ void UMMOInventoryComponent::RebuildVisuals()
 	}
 	SetComponentTickEnabled(true);
 	if (!bVisualsBuilt) { StepLooks(LookFadeSeconds * 2.f); } // seen for the first time: already dressed
-	// Tear down all visual pieces, then rebuild from the current equipped ids (equip changes are rare,
-	// so a full rebuild is simplest and avoids per-slot swap bookkeeping).
-	for (EMMOEquipSlot S : GVisualSlots)
+	if (USkeletalMeshComponent* Body = GetCharacterMesh(); Body && DressedIds != EquippedIds)
 	{
-		DetachVisual(S);
-	}
-	for (EMMOEquipSlot S : GVisualSlots)
-	{
-		const FName Id = EquippedIds[(int32)S];
-		if (!Id.IsNone())
+		// Equipment changes rarely, so everything is taken off and put on again.
+		for (USceneComponent* Old : VisualComps) { if (Old) { Old->DestroyComponent(); } }
+		VisualComps.Reset();
+		Dress(*Body, VisualComps);
+		DressedIds = EquippedIds;
+		PartsFade = bVisualsBuilt ? 0.f : 1.f;
+		for (USceneComponent* Part : VisualComps)
 		{
-			const FMMOItemDef Item = LookupItem(Id);
-			if (Item.IsValid() && MMOIsVisualSlot(Item.Slot) && Item.VisualMode != EMMOEquipVisualMode::Material)
-			{
-				AttachVisual(Item);
-			}
+			if (UPrimitiveComponent* Mesh = Cast<UPrimitiveComponent>(Part)) { Mesh->SetOwnerNoSee(Body->bOwnerNoSee); Mesh->SetCustomPrimitiveDataFloat(7, PartsFade); }
+			Part->SetVisibility(Body->IsVisible());
 		}
 	}
 	bVisualsBuilt = true;
@@ -552,7 +547,16 @@ void UMMOInventoryComponent::RebuildVisuals()
 void UMMOInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, TickFunction);
-	if (StepLooks(DeltaTime)) { SetComponentTickEnabled(false); }
+	const bool bLooksDone = StepLooks(DeltaTime);
+	if (PartsFade < 1.f)
+	{
+		PartsFade = FMath::Min(1.f, PartsFade + DeltaTime / FMath::Max(0.01f, LookFadeSeconds));
+		for (USceneComponent* Part : VisualComps)
+		{
+			if (UPrimitiveComponent* Mesh = Cast<UPrimitiveComponent>(Part)) { Mesh->SetCustomPrimitiveDataFloat(7, PartsFade); }
+		}
+	}
+	if (bLooksDone && PartsFade >= 1.f) { SetComponentTickEnabled(false); }
 }
 
 bool UMMOInventoryComponent::StepLooks(float DeltaTime)
@@ -599,64 +603,63 @@ void UMMOInventoryComponent::GetLookData(float (&Out)[NumLookFloats]) const
 	}
 }
 
-void UMMOInventoryComponent::AttachVisual(const FMMOItemDef& Item)
+void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const
 {
-	USkeletalMeshComponent* Mesh = GetCharacterMesh();
-	if (!Mesh)
+	AActor* Wearer = Body.GetOwner();
+	auto Attach = [&](UPrimitiveComponent* Made, FName Bone, const FTransform& Offset)
 	{
-		return;
-	}
-	DetachVisual(Item.Slot);
+		Made->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Made->SetCanEverAffectNavigation(false);
+		Made->SetReceivesDecals(false);
+		Made->SetupAttachment(&Body, Bone);
+		Made->SetRelativeTransform(Offset);
+		Made->RegisterComponent();
+		Out.Add(Made);
+	};
+	for (const FName Id : EquippedIds)
+	{
+		const FMMOItemDef Item = LookupItem(Id);
+		if (!Item.IsValid()) { continue; }
 
-	const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld, false);
-	USceneComponent* Made = nullptr;
-
-	if (Item.VisualMode == EMMOEquipVisualMode::SkeletalMesh && Item.SkeletalMeshVisual)
-	{
-		USkeletalMeshComponent* SK = NewObject<USkeletalMeshComponent>(GetOwner());
-		SK->SetSkeletalMesh(Item.SkeletalMeshVisual);
-		SK->SetupAttachment(Mesh, Item.AttachSocket);
-		SK->RegisterComponent();
-		SK->AttachToComponent(Mesh, Rules, Item.AttachSocket);
-		SK->SetLeaderPoseComponent(Mesh); // deform with the body animation
-		Made = SK;
-	}
-	else if (Item.VisualMode == EMMOEquipVisualMode::InstancedStaticMesh && Item.StaticMeshVisual)
-	{
-		UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(GetOwner());
-		ISM->SetStaticMesh(Item.StaticMeshVisual);
-		ISM->SetupAttachment(Mesh, Item.AttachSocket);
-		ISM->RegisterComponent();
-		ISM->AttachToComponent(Mesh, Rules, Item.AttachSocket);
-		// The ISM component rides the bone (attachment); the single instance sits at the item's offset.
-		ISM->AddInstance(FTransform(Item.AttachOffsetRotation, Item.AttachOffsetLocation, Item.AttachScale));
-		Made = ISM;
-	}
-	else if (Item.StaticMeshVisual)
-	{
-		UStaticMeshComponent* SM = NewObject<UStaticMeshComponent>(GetOwner());
-		SM->SetStaticMesh(Item.StaticMeshVisual);
-		SM->SetupAttachment(Mesh, Item.AttachSocket);
-		SM->RegisterComponent();
-		SM->AttachToComponent(Mesh, Rules, Item.AttachSocket);
-		SM->SetRelativeTransform(FTransform(Item.AttachOffsetRotation, Item.AttachOffsetLocation, Item.AttachScale));
-		Made = SM;
-	}
-
-	if (Made)
-	{
-		VisualComps.Add(Item.Slot, Made);
+		const FTransform Offset(Item.AttachOffsetRotation, Item.AttachOffsetLocation, Item.AttachScale);
+		if (Item.VisualMode == EMMOEquipVisualMode::SkeletalMesh && Item.SkeletalMeshVisual)
+		{
+			USkeletalMeshComponent* Mesh = NewObject<USkeletalMeshComponent>(Wearer);
+			Mesh->SetSkeletalMesh(Item.SkeletalMeshVisual);
+			Attach(Mesh, Item.AttachSocket, FTransform::Identity);
+			Mesh->SetLeaderPoseComponent(&Body); // deform with the body animation
+		}
+		else if (Item.VisualMode == EMMOEquipVisualMode::InstancedStaticMesh && Item.StaticMeshVisual)
+		{
+			UInstancedStaticMeshComponent* Mesh = NewObject<UInstancedStaticMeshComponent>(Wearer);
+			Mesh->SetStaticMesh(Item.StaticMeshVisual);
+			Attach(Mesh, Item.AttachSocket, FTransform::Identity);
+			Mesh->AddInstance(Offset);
+		}
+		else if (Item.VisualMode == EMMOEquipVisualMode::StaticMesh && Item.StaticMeshVisual)
+		{
+			UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Wearer);
+			Mesh->SetStaticMesh(Item.StaticMeshVisual);
+			Attach(Mesh, Item.AttachSocket, Offset);
+		}
+		for (const FMMOItemPart& Part : Item.Parts)
+		{
+			if (!Part.Mesh) { continue; }
+			UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Wearer);
+			Mesh->SetStaticMesh(Part.Mesh);
+			Attach(Mesh, Part.Bone, Part.Offset);
+			const float Look[] = { Item.Look.Color.R, Item.Look.Color.G, Item.Look.Color.B, Item.Look.Metallic, Item.Look.Roughness, Item.Look.Glow, float(Item.Look.Pattern), 1.f };
+			for (int32 i = 0; i < UE_ARRAY_COUNT(Look); ++i) { Mesh->SetCustomPrimitiveDataFloat(i, Look[i]); }
+		}
 	}
 }
 
-void UMMOInventoryComponent::DetachVisual(EMMOEquipSlot Slot)
+void UMMOInventoryComponent::GiveStartItems()
 {
-	if (TObjectPtr<USceneComponent>* Found = VisualComps.Find(Slot))
+	if (!GetOwner() || !GetOwner()->HasAuthority() || BagItemIds.Num() || EquippedIds.ContainsByPredicate([](FName Id) { return !Id.IsNone(); })) { return; }
+	for (const FName Id : StartItems)
 	{
-		if (*Found)
-		{
-			(*Found)->DestroyComponent();
-		}
-		VisualComps.Remove(Slot);
+		const FMMOItemDef Item = LookupItem(Id);
+		if (Item.IsValid() && (IsSlotEquipped(Item.Slot) || !EquipItem(Item))) { AddToBagById(Id); }
 	}
 }

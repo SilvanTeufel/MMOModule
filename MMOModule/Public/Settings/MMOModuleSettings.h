@@ -155,5 +155,16 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Locomotion", meta = (ClampMin = "8", ClampMax = "128"))
 	int32 InputRingBufferSize = 64;
 
+	/**
+	 * Walls, houses and stalls stop players, although the pawns themselves have no collision: the movement step looks for
+	 * static shapes that block pawns. It is the same step on client, server and in replays.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Locomotion")
+	bool bWallsBlock = true;
+
+	/** Whatever is lower than this is stepped over. */
+	UPROPERTY(config, EditAnywhere, Category = "Locomotion", meta = (ClampMin = "5", ClampMax = "80", Units = "cm"))
+	float StepHeight = 45.f;
+
 	static const UMMOModuleSettings* Get() { return GetDefault<UMMOModuleSettings>(); }
 };

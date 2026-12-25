@@ -13,7 +13,9 @@
 
 #include "NavigationSystem.h"
 #include "NavigationData.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -30,6 +32,77 @@ namespace
 		case NM_Client:          return TEXT("Client");
 		default:                 return TEXT("Unknown");
 		}
+	}
+}
+
+namespace MMOWalls
+{
+	/** How far the search for solid things reaches. */
+	constexpr float SearchRadius = 700.f;
+
+	bool Blocks(const UPrimitiveComponent* Component)
+	{
+		// The landscape is ground, never a wall; its height comes from the navmesh.
+		static const UClass* Landscape = FindObject<UClass>(nullptr, TEXT("/Script/Landscape.LandscapeHeightfieldCollisionComponent"));
+		return Component && Component->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block && !(Landscape && Component->IsA(Landscape));
+	}
+
+	/** Nothing solid anywhere near: no need to look again before the pawn has left that area. */
+	bool IsClear(const UWorld& World, const FVector& At, float Reach, FMMOLocomotionFragment& Loco)
+	{
+		const double Moved = FVector::Dist(At, Loco.ClearCenter);
+		if (Loco.ClearRadius > 0.f && Moved + Reach < Loco.ClearRadius) { return true; }
+		if (Loco.ClearRadius == 0.f && Moved < 250.0) { return false; }
+		TArray<FOverlapResult> Near;
+		World.OverlapMultiByObjectType(Near, At, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(SearchRadius));
+		Loco.ClearCenter = At;
+		Loco.ClearRadius = Near.ContainsByPredicate([](const FOverlapResult& R) { return Blocks(R.GetComponent()); }) ? 0.f : SearchRadius;
+		return Loco.ClearRadius > 0.f;
+	}
+
+	/** Moves along Delta (horizontal), slides along walls and never ends up deeper inside one. */
+	FVector Move(const UWorld& World, const FVector& From, const FVector& Delta, const FMMOLocomotionParamsFragment& Params, FMMOLocomotionFragment& Loco)
+	{
+		if (IsClear(World, From, Params.HalfHeight + Params.Radius + Delta.Size2D(), Loco)) { return From + Delta; }
+
+		// Raised by a step, so that kerbs and stairs do not count.
+		const float StepHeight = UMMOModuleSettings::Get()->StepHeight;
+		const FVector Raise(0.0, 0.0, 0.5 * StepHeight);
+		const FCollisionShape Body = FCollisionShape::MakeCapsule(Params.Radius, FMath::Max(Params.Radius, Params.HalfHeight - 0.5f * StepHeight));
+		FVector At = From, Rest = Delta, LastWall = FVector::ZeroVector;
+		for (int32 i = 0; i < 3; ++i)
+		{
+			TArray<FHitResult> Hits;
+			// A tiny sweep still reports what we are standing in.
+			const FVector Reach = Rest.IsNearlyZero(0.01) ? FVector(0.0, 0.0, 0.1) : Rest;
+			World.SweepMultiByObjectType(Hits, At + Raise, At + Raise + Reach, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), Body);
+			FVector Out = FVector::ZeroVector, Wall = FVector::ZeroVector;
+			float Time = 1.f;
+			for (const FHitResult& Hit : Hits)
+			{
+				if (!Blocks(Hit.GetComponent()) || FMath::Abs(Hit.Normal.Z) > 0.7) { continue; }
+				const FVector Away = Hit.Normal.GetSafeNormal2D();
+				if (Hit.bStartPenetrating)
+				{
+					Out += Away * FMath::Min(Hit.PenetrationDepth + 0.2f, 12.f);
+					Rest -= Away * FMath::Min(0.0, FVector::DotProduct(Rest, Away));
+				}
+				else if (Hit.Time < Time && FVector::DotProduct(Rest, Away) < -1e-4)
+				{
+					Time = Hit.Time;
+					Wall = Away;
+				}
+			}
+			At += Out;
+			if (Wall.IsZero()) { return At + Rest; }
+			const double Length = Rest.Size2D();
+			At += Rest * FMath::Clamp(Time - 0.2 / FMath::Max(0.2, Length), 0.0, 1.0);
+			Rest *= 1.0 - Time;
+			Rest -= Wall * FVector::DotProduct(Rest, Wall);
+			if (FVector::DotProduct(Rest, LastWall) < 0.0) { return At; } // a corner
+			LastWall = Wall;
+		}
+		return At;
 	}
 }
 
@@ -145,13 +218,14 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	// on multi-step frames (measured ~644 uu/s at WalkSpeed 400, making the character run not walk).
 	Loco.DesiredHorizontalVel = FVector2f(HorizontalVel.X, HorizontalVel.Y);
 
-	FVector NewLocation = InOutLocation + HorizontalVel * StepSeconds;
-
 	// Physical VR movement already happened to a real body — apply it, never predict it away.
-	NewLocation += FVector(Input.RoomscaleDelta);
+	const FVector Delta = HorizontalVel * StepSeconds + FVector(Input.RoomscaleDelta);
+	const UWorld* World = NavContext ? NavContext->GetWorld() : nullptr;
+	FVector NewLocation = World && UMMOModuleSettings::Get()->bWallsBlock
+		? MMOWalls::Move(*World, InOutLocation, Delta, Params, Loco) : InOutLocation + Delta;
 
 	// ---- Ground height from the navmesh -----------------------------------------------
-	// XY is ALWAYS pure integration (input × speed × dt) — never gated on the navmesh. The
+	// XY comes from the input and the walls alone — never gated on the navmesh. The
 	// navmesh is used ONLY to sample ground height (Z), with LastGroundZ as fallback.
 	//
 	// Why XY must not depend on the projection succeeding: client and server have SEPARATE navmesh
@@ -161,8 +235,7 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	// of client over server. Pure integration is bit-identical regardless of navmesh state, which
 	// is the property reconciliation depends on.
 	//
-	// The cost: the navmesh boundary is no longer a wall. World collision / zone bounds must be a
-	// separate, deterministic, shared mechanism (a later step) — not this per-world projection.
+	// So the navmesh boundary is no wall. Walls are the static shapes both sides share (MMOWalls).
 	// Take the HEIGHT only from the projection: ProjectPointToNavigation snaps to a polygon point
 	// that is generally NOT the query point and is not idempotent, so writing its X/Y back walks
 	// the entity across the mesh on its own (the +90 uu zero-input drift fixed earlier).
@@ -183,7 +256,6 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	if (!Loco.bGroundKnown)
 	{
 		// Right after joining the navmesh may not be there yet; do not stand in the floor until it is.
-		const UWorld* World = NavContext ? NavContext->GetWorld() : nullptr;
 		FHitResult Hit;
 		if (World && World->LineTraceSingleByObjectType(Hit, NewLocation + FVector(0.f, 0.f, 200.f), NewLocation - FVector(0.f, 0.f, 2000.f),
 			FCollisionObjectQueryParams(ECC_WorldStatic)))
@@ -194,14 +266,24 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	}
 
 	// ---- Vertical: ballistic against the navmesh height --------------------------------
-	const float FloorZ = GroundZ + Params.HalfHeight;
 
 	if (Params.bCanFly)
 	{
+		// Roofs carry a flying mount. The navmesh does not know them.
+		float FloorZ = GroundZ + Params.HalfHeight;
+		TArray<FHitResult> Below;
+		if (World && !Loco.bGrounded && Loco.ClearRadius <= 0.f)
+		{
+			World->LineTraceMultiByObjectType(Below, NewLocation, NewLocation - FVector(0.0, 0.0, Params.MaxAltitude), FCollisionObjectQueryParams(ECC_WorldStatic));
+			for (const FHitResult& Hit : Below)
+			{
+				if (MMOWalls::Blocks(Hit.GetComponent()) && !Hit.bStartPenetrating) { FloorZ = FMath::Max(FloorZ, float(Hit.Location.Z) + Params.HalfHeight); }
+			}
+		}
 		// No momentum, so nothing has to be carried from step to step but the height itself.
 		const float Lift = (Input.HasButton(EMMOInputButton::Jump) ? 1.f : 0.f) - (Input.HasButton(EMMOInputButton::Crouch) ? 1.f : 0.f);
 		const float Height = Loco.bGrounded && Lift <= 0.f ? FloorZ : NewLocation.Z + Lift * Params.ClimbSpeed * StepSeconds;
-		NewLocation.Z = FMath::Clamp(Height, FloorZ, FloorZ + Params.MaxAltitude);
+		NewLocation.Z = FMath::Clamp(Height, FloorZ, FMath::Max(FloorZ, GroundZ + Params.HalfHeight + Params.MaxAltitude));
 		Loco.bGrounded = NewLocation.Z <= FloorZ + 1.f;
 		Loco.VelocityZ = 0.f;
 		Loco.Mode = Loco.bGrounded ? EMMOLocomotionMode::Walking : EMMOLocomotionMode::Falling;
@@ -210,6 +292,7 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 		return;
 	}
 
+	const float FloorZ = GroundZ + Params.HalfHeight;
 	if (Loco.bGrounded && Input.HasButton(EMMOInputButton::Jump))
 	{
 		Loco.VelocityZ = Params.JumpZVelocity;
@@ -239,6 +322,21 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 
 	InOutLocation = NewLocation;
 	++Loco.StepCounter;
+}
+
+namespace
+{
+	/**
+	 * Cosmetic body yaw: along the view, into the direction of a side step, and backwards without turning round. It does
+	 * not touch the position, so it stays out of the reconciliation. Host, owner and server compute it from the same input.
+	 */
+	void TurnBody(FMMOLocomotionFragment& Loco, const FMMOPlayerInputFragment& Facing, float DeltaSeconds)
+	{
+		FVector2f Step = Facing.InputVector;
+		if (Step.Y < 0.f) { Step = -Step; }
+		const float Side = Step.IsNearlyZero(0.01f) ? 0.f : FMath::RadiansToDegrees(FMath::Atan2(Step.X, Step.Y));
+		Loco.CurrentYaw = FMath::FixedTurn(Loco.CurrentYaw, Facing.ViewYaw + Side, 720.f * DeltaSeconds);
+	}
 }
 
 void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
@@ -299,7 +397,10 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				{
 					FMMOInputCmd Discard;
 					int32 DrainGuard = 0;
-					while (Character->DequeueServerCommand(Discard) && DrainGuard++ < 256) {}
+					bool bAny = false;
+					while (DrainGuard++ < 256 && Character->DequeueServerCommand(Discard)) { bAny = true; }
+					// Unacknowledged, they would pile up on the client until it lost track of where it is.
+					if (bAny) { Character->PublishServerMove(Character->GetActorLocation(), 0.f, true, Character->GetLastProcessedSeq()); }
 					continue;
 				}
 			}
@@ -348,6 +449,8 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 			FVector Location = (bClientOwned && Character && Character->HasClientPrediction())
 				? Character->GetClientPredictedLocation()
 				: Transforms[i].GetMutableTransform().GetLocation();
+			// On the host other plugins now and then copy the actor, which trails a step, back into the entity.
+			if (!bClientOwned && Character && Character->IsLocallyControlled() && Location.Equals(Loco.Shown, 0.01)) { Location = Loco.StepTo; }
 			const FVector PreLocation = Location;
 			bool bMoved = false;
 			FMMOPlayerInputFragment Facing = EffectiveInput;
@@ -400,10 +503,18 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 			{
 				// ACCUMULATOR path: owning client (predict) or host (authority+local).
 				Loco.StepAccumulator += FrameDelta;
+				if (!Location.Equals(Loco.StepTo, 0.01))
+				{
+					// Somebody else moved us. A small correction is worked off, everything else is a teleport.
+					const FVector Jump = Loco.StepTo - Location;
+					Loco.Lag = Jump.SizeSquared() < FMath::Square(150.0) ? (Loco.Lag + Jump).GetClampedToMaxSize(150.0) : FVector::ZeroVector;
+					Loco.StepFrom = Loco.StepTo = Location;
+				}
 
 				int32 Steps = 0;
 				while (Loco.StepAccumulator >= StepSeconds && Steps < MaxStepsPerFrame)
 				{
+					Loco.StepFrom = Location;
 					SimulateStep(EffectiveInput, Loco, Params, Location, StepSeconds, NavSys, World);
 					Loco.StepAccumulator -= StepSeconds;
 					++Steps;
@@ -411,6 +522,15 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				if (Steps == MaxStepsPerFrame)
 				{
 					Loco.StepAccumulator = 0.f; // drop hitch backlog rather than teleport
+				}
+				Loco.StepTo = Location;
+				Loco.Lag *= FMath::Exp(-10.f * FrameDelta);
+				Loco.Shown = FMath::Lerp(Loco.StepFrom, Loco.StepTo, FMath::Clamp(double(Loco.StepAccumulator) / StepSeconds, 0.0, 1.0)) + Loco.Lag;
+				if (Steps == 0 && Character && MMOLocomotionCVars::WriteActor)
+				{
+					// Faster than the simulation: only the picture moves on.
+					TurnBody(Loco, EffectiveInput, FrameDelta);
+					Character->SetActorLocationAndRotation(Loco.Shown, FRotator(0.f, Loco.CurrentYaw, 0.f), false, nullptr, ETeleportType::None);
 				}
 
 				if (Steps > 0)
@@ -449,14 +569,7 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 
 			Transforms[i].GetMutableTransform().SetLocation(Location);
 
-			// Cosmetic body yaw: along the view, into the direction of a side step, and backwards without turning
-			// round. It does not touch the position, so it stays out of the reconciliation. Host, owner and server
-			// compute it from the same input.
-			FVector2f Step = Facing.InputVector;
-			if (Step.Y < 0.f) { Step = -Step; }
-			const float Side = Step.IsNearlyZero(0.01f) ? 0.f : FMath::RadiansToDegrees(FMath::Atan2(Step.X, Step.Y));
-			const float DesiredYaw = Facing.ViewYaw + Side;
-			Loco.CurrentYaw = FMath::FixedTurn(Loco.CurrentYaw, DesiredYaw, 720.f * FrameDelta);
+			TurnBody(Loco, Facing, FrameDelta);
 			Transforms[i].GetMutableTransform().SetRotation(FQuat(FRotator(0.f, Loco.CurrentYaw, 0.f)));
 			if (Characteristics.Num() > 0)
 			{
@@ -469,8 +582,8 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 			{
 				if (AActor* Actor = Actors[i].GetMutable())
 				{
-					Actor->SetActorLocation(Location, /*bSweep*/ false, nullptr, ETeleportType::None);
-					Actor->SetActorRotation(FRotator(0.f, Loco.CurrentYaw, 0.f), ETeleportType::None);
+					const bool bGlides = Character && (bClientOwned || Character->IsLocallyControlled());
+					Actor->SetActorLocationAndRotation(bGlides ? Loco.Shown : Location, FRotator(0.f, Loco.CurrentYaw, 0.f), false, nullptr, ETeleportType::None);
 				}
 			}
 

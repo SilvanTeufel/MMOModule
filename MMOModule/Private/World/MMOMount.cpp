@@ -94,6 +94,12 @@ void AMMOMount::GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw
 	OutYaw = GetActorRotation().Yaw + Place.Yaw;
 }
 
+FVector AMMOMount::GetStepOffPoint(int32 Seat) const
+{
+	const float Side = Seats.IsValidIndex(Seat) && Seats[Seat].Location.Y > 1.f ? 1.f : -1.f;
+	return GetActorLocation() + GetActorRotation().RotateVector(FVector(0.f, Side * 170.f, 0.f));
+}
+
 bool AMMOMount::AddRider(AMMOPlayerCharacter* Player)
 {
 	const int32 Seat = FindFreeSeat();
@@ -123,8 +129,7 @@ void AMMOMount::RemoveRider(AMMOPlayerCharacter* Player)
 	SyncRiders();
 
 	// Step off to the side the seat is on.
-	const float Side = Seats.IsValidIndex(Seat) && Seats[Seat].Location.Y > 1.f ? 1.f : -1.f;
-	const FVector Feet = GetActorLocation() + GetActorRotation().RotateVector(FVector(0.f, Side * 170.f, 0.f));
+	const FVector Feet = GetStepOffPoint(Seat);
 	Player->TeleportServer(Feet + FVector(0.f, 0.f, Player->GetSimpleCollisionHalfHeight()));
 	if (Seat == 0)
 	{

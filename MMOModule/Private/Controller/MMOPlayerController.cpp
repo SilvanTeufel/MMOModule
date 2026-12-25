@@ -215,6 +215,10 @@ void AMMOPlayerController::SetupInputComponent()
 	LookAction = MakeAction(TEXT("Look"), EInputActionValueType::Axis2D);
 	ZoomAction = MakeAction(TEXT("Zoom"), EInputActionValueType::Axis1D);
 	CameraAction = MakeAction(TEXT("TurnCamera"), EInputActionValueType::Boolean);
+	SteerAction = MakeAction(TEXT("Steer"), EInputActionValueType::Boolean);
+	EIC->BindAction(SteerAction, ETriggerEvent::Started, this, &AMMOPlayerController::OnSteerDown);
+	EIC->BindAction(SteerAction, ETriggerEvent::Completed, this, &AMMOPlayerController::OnSteerUp);
+	EIC->BindAction(SteerAction, ETriggerEvent::Canceled, this, &AMMOPlayerController::OnSteerUp);
 	EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &AMMOPlayerController::OnLook);
 	EIC->BindAction(ZoomAction, ETriggerEvent::Triggered, this, &AMMOPlayerController::OnZoom);
 	EIC->BindAction(CameraAction, ETriggerEvent::Started, this, &AMMOPlayerController::OnCameraDown);
@@ -232,11 +236,13 @@ void AMMOPlayerController::BuildMapping()
 	for (int32 i = 0; i < CommandActions.Num(); ++i)
 	{
 		const FKey Key = Controls.GetKey(EMMOCommand(i));
-		if (Key.IsValid()) { Mapping->MapKey(CommandActions[i], Key); }
+		// The right button steers while it is held. OnSteerUp runs the command it carries after a short click.
+		if (Key.IsValid() && Key != EKeys::RightMouseButton) { Mapping->MapKey(CommandActions[i], Key); }
 	}
 	Mapping->MapKey(LookAction, EKeys::Mouse2D);
 	Mapping->MapKey(ZoomAction, EKeys::MouseWheelAxis);
 	Mapping->MapKey(CameraAction, EKeys::LeftMouseButton);
+	Mapping->MapKey(SteerAction, EKeys::RightMouseButton);
 	Subsystem->AddMappingContext(Mapping, MappingPriority);
 	MappedRevision = Controls.GetRevision();
 	HeldCommands = 0;
@@ -286,7 +292,14 @@ void AMMOPlayerController::ShowCursor(bool bShow)
 FVector2f AMMOPlayerController::GetMoveKeys() const
 {
 	auto Axis = [this](EMMOCommand Plus, EMMOCommand Minus) { return (IsHeld(Plus) ? 1.f : 0.f) - (IsHeld(Minus) ? 1.f : 0.f); };
-	return FVector2f(Axis(EMMOCommand::StrafeRight, EMMOCommand::StrafeLeft), Axis(EMMOCommand::Forward, EMMOCommand::Back));
+	FVector2f Move(Axis(EMMOCommand::StrafeRight, EMMOCommand::StrafeLeft), Axis(EMMOCommand::Forward, EMMOCommand::Back));
+	if (bSteering)
+	{
+		// The mouse turns, so the turn keys are free to step aside.
+		Move.X = FMath::Clamp(Move.X + Axis(EMMOCommand::TurnRight, EMMOCommand::TurnLeft), -1.f, 1.f);
+		if (bTurningCamera) { Move.Y = 1.f; }
+	}
+	return Move;
 }
 
 void AMMOPlayerController::UpdateView(float DeltaSeconds)
@@ -299,20 +312,22 @@ void AMMOPlayerController::UpdateView(float DeltaSeconds)
 		Orbit = 0.f;
 		if (LastView.Pitch > -500.f || !FMath::IsNearlyZero(Now.Pitch)) { ViewPitch = FRotator::NormalizeAxis(Now.Pitch); }
 	}
-	const float Turn = (IsHeld(EMMOCommand::TurnRight) ? 1.f : 0.f) - (IsHeld(EMMOCommand::TurnLeft) ? 1.f : 0.f);
+	const float Turn = bSteering ? 0.f : (IsHeld(EMMOCommand::TurnRight) ? 1.f : 0.f) - (IsHeld(EMMOCommand::TurnLeft) ? 1.f : 0.f);
 	Heading = FRotator::NormalizeAxis(Heading + Turn * TurnRate * DeltaSeconds);
-	if (!bTurningCamera) { Orbit = FMath::FInterpTo(Orbit, 0.f, DeltaSeconds, CameraReturnSpeed); }
+	if (!bTurningCamera && !bSteering) { Orbit = FMath::FInterpTo(Orbit, 0.f, DeltaSeconds, CameraReturnSpeed); }
 	SetControlRotation(FRotator(ViewPitch, Heading + Orbit, 0.f));
 	LastView = GetControlRotation();
 }
 
 void AMMOPlayerController::OnLook(const FInputActionValue& Value)
 {
-	if (!bTurningCamera) { return; }
+	if (!bTurningCamera && !bSteering) { return; }
 	const FVector2D Axis = Value.Get<FVector2D>();
 	const FMMOControls& Controls = FMMOControls::Get();
 	const float Degrees = 2.5f * Controls.Sensitivity; // what the engine's own look input uses
-	Orbit = FRotator::NormalizeAxis(Orbit + Axis.X * Degrees * (Controls.bInvertX ? -1.f : 1.f));
+	float& Turned = bSteering ? Heading : Orbit;
+	Turned = FRotator::NormalizeAxis(Turned + Axis.X * Degrees * (Controls.bInvertX ? -1.f : 1.f));
+	SteerTravel += Axis.Size();
 	ViewPitch = FMath::Clamp(ViewPitch + Axis.Y * Degrees * (Controls.bInvertY ? -1.f : 1.f), -80.f, 60.f);
 	CameraTravel += Axis.Size();
 }
@@ -332,18 +347,59 @@ void AMMOPlayerController::OnCameraDown()
 	bTurningCamera = true;
 	CameraTravel = 0.f;
 	CameraDownTime = FPlatformTime::Seconds();
+	HoldPointer();
+}
+
+void AMMOPlayerController::HoldPointer()
+{
+	if (bTurningCamera && bSteering) { return; } // already hidden by the other button
 	GetMousePosition(CursorBefore.X, CursorBefore.Y);
 	ShowCursor(false);
+}
+
+void AMMOPlayerController::ReleasePointer()
+{
+	if (bTurningCamera || bSteering) { return; }
+	ShowCursor(true);
+	SetMouseLocation(FMath::RoundToInt(CursorBefore.X), FMath::RoundToInt(CursorBefore.Y));
+}
+
+void AMMOPlayerController::OnSteerDown()
+{
+	const AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD());
+	if (Hud && Hud->IsPointerOnUI()) { return; }
+	bSteering = true;
+	SteerTravel = 0.f;
+	SteerDownTime = FPlatformTime::Seconds();
+	// The character turns to where the camera looks.
+	Heading = FRotator::NormalizeAxis(Heading + Orbit);
+	Orbit = 0.f;
+	HoldPointer();
+}
+
+void AMMOPlayerController::OnSteerUp()
+{
+	if (!bSteering) { return; }
+	bSteering = false;
+	ReleasePointer();
+	if (SteerTravel >= 1.5f || FPlatformTime::Seconds() - SteerDownTime >= 0.25) { return; }
+	for (int32 i = 0; i < int32(EMMOCommand::Count); ++i)
+	{
+		if (FMMOControls::Get().GetKey(EMMOCommand(i)) == EKeys::RightMouseButton)
+		{
+			OnCommandDown(EMMOCommand(i));
+			OnCommandUp(EMMOCommand(i));
+		}
+	}
 }
 
 void AMMOPlayerController::OnCameraUp()
 {
 	if (!bTurningCamera) { return; }
 	bTurningCamera = false;
-	ShowCursor(true);
-	SetMouseLocation(FMath::RoundToInt(CursorBefore.X), FMath::RoundToInt(CursorBefore.Y));
+	ReleasePointer();
 	// A short press without moving is a click: select what is there, or nothing.
-	if (CameraTravel < 1.5f && FPlatformTime::Seconds() - CameraDownTime < 0.35 && Targeting)
+	if (!bSteering && CameraTravel < 1.5f && FPlatformTime::Seconds() - CameraDownTime < 0.35 && Targeting)
 	{
 		Targeting->SelectTarget(FindUnitUnderCursor());
 	}
@@ -352,7 +408,7 @@ void AMMOPlayerController::OnCameraUp()
 AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
 {
 	FVector2D Cursor = CursorBefore;
-	if (!bTurningCamera) { GetMousePosition(Cursor.X, Cursor.Y); }
+	if (!bTurningCamera && !bSteering) { GetMousePosition(Cursor.X, Cursor.Y); }
 	FVector From, Direction;
 	if (!MMOCharacter || !DeprojectScreenPositionToWorld(Cursor.X, Cursor.Y, From, Direction)) { return nullptr; }
 

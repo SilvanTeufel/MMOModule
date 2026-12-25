@@ -130,6 +130,12 @@ bool FMMOPlayFeatures::RunTest(const FString&) { return RunInMap(*this, TEXT("Zo
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayZone, "MMOModule.Play.SleepingCamps", Flags)
 bool FMMOPlayZone::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.Zone"), 90.0); }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayVisuals, "MMOModule.Play.Visuals", Flags)
+bool FMMOPlayVisuals::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Visuals abilities gear"), 240.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayWalls, "MMOModule.Play.Walls", Flags)
+bool FMMOPlayWalls::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.Visuals walls"), 120.0); }
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayDungeon, "MMOModule.Play.Dungeon", Flags)
 bool FMMOPlayDungeon::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Features dungeon"), 240.0); }
 

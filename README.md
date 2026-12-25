@@ -60,7 +60,9 @@ All systems are implemented as replicated `UActorComponent`s on
   (→ `AUnitBase`), `AMMOPlayerController` (input; keys are rebindable, see `FMMOControls`).
 - **Progression** — XP-on-kill (proximity kill-credit), levels raise
   `DefaultMaxHealth`/`Mana` (survive death), XP/level HUD.
-- **Inventory / Items / Store** — 7 equip slots (visual + stat-only), bag,
+- **Abilities** — each has a `UMMOAbilityVisual`: montages per weapon style and freely combined layers of
+  Niagara, mesh material, decal, light and sound, shown by `UMMOEffectSubsystem` on clients.
+- **Inventory / Items / Store** — 8 equip slots around a live 3D figure, 30 bag slots (`BaseBagSlots`),
   item rarities, level requirements, tooltips, potions, vendors & sell-back,
   weighted loot drops (`DT_MMOItems`).
 - **Quests** — kill / collect / talk-to / escort objectives, quest chains,
@@ -79,15 +81,16 @@ All systems are implemented as replicated `UActorComponent`s on
 - **Spawning** — `AMMOMobSpawner` zones with respawning mobs (RTS runtime-spawn
   recipe) that return home beyond `LeashRadius` and are removed while no player is within `MobSleepRadius`. Needs a navmesh saved with the map.
 - **Mounts** — `AMMOMount`: rideable, drivable (seats for passengers) and flying mounts, predicted on the
-  rider's client; attacking dismounts.
-- **Visual** — equipment painted by material data (no extra meshes); own and near players are skeletal, the
+  rider's client; abilities are blocked while mounted.
+- **Visual** — equipment painted by material data, optionally with 3D parts (`FMMOItemPart`); own and near players are skeletal, the
   rest are instances with vertex animation (`UMMOCrowdSubsystem`). Mobs take part through `UMMOCrowdBodyComponent`.
 - **World** — `AMMOItemPickup` (interact with F).
 - **Persistence** — `UMMOPersistenceComponent` + `USaveGame`: level, XP, gear,
   bag, quests, talents, guild, achievements/titles restored on login
   (delta-fold / strip+reequip so restore is idempotent).
 - **Net / Mass** — Mass-driven player movement with client prediction & server
-  reconciliation; `ReplicationGraph`-friendly.
+  reconciliation; `ReplicationGraph`-friendly. Bodies have no collision: the movement step itself tests
+  against static shapes that block pawns, identically on client and server (`bWallsBlock`).
 - **Zone / Settings / System / GameModes / GameStates** — zone-per-process
   server setup, project settings, subsystems.
 

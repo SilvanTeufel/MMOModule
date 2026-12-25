@@ -26,6 +26,10 @@ class UMMOAchievementComponent;
 class UMMOGuildComponent;
 class UMMOTradeComponent;
 
+/** What Multicast_Ability reports. */
+UENUM()
+enum class EMMOAbilityEvent : uint8 { Cast, Release, Stop };
+
 /**
  * A player.
  *
@@ -165,7 +169,22 @@ public:
 
 	/** Server: everybody nearby sees this movement. Lost ones do not matter. */
 	UFUNCTION(NetMulticast, Unreliable)
-	void Multicast_Act(EMMOAction Action);
+	void Multicast_Ability(int8 Slot, EMMOAbilityEvent Event, AActor* Target, FVector_NetQuantize Location, float Seconds);
+
+	/** Server: everybody near sees the ability go off; its missile needs FlightSeconds to Target or Location. */
+	void ShowAbility(TSubclassOf<class UMMOGameplayAbility> Ability, AActor* Target, const FVector& Location, float FlightSeconds);
+
+	/** What the hands hold right now. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
+	EMMOWeaponStyle GetWeaponStyle() const;
+
+	/** Damage, seconds between two attacks and reach of what is in the hands. */
+	void GetAttackStats(float& OutDamage, float& OutInterval, float& OutRange) const;
+
+	/** Tell the player why something did not work. */
+	UFUNCTION(Client, Unreliable)
+	void Client_Notice(const FText& Text);
+	void ShowNotice(const FText& Text) const;
 
 	// ---- Distant look ------------------------------------------------------------------------
 
@@ -207,6 +226,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
 	int32 GetAbilityCount() const { return MMOAbilityBar.Num(); }
+	/** Defaults of the ability on this slot, or null. */
+	const class UMMOGameplayAbility* GetAbilityInfo(int32 Slot) const;
 
 	/** Display name of the ability in a slot (empty if the slot is invalid). */
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
@@ -351,6 +372,19 @@ private:
 	UPROPERTY(EditAnywhere, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
 	float AutoAttackInterval = 1.2f;
 
+	/**
+	 * Off: attacks with the WeaponModule weapon use its damage and ammunition, but the shot is ours and always reaches the
+	 * selected target. On: its own shoot ability fires, which aims at the height of the muzzle and misses on slopes.
+	 */
+	UPROPERTY(EditAnywhere, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
+	bool bUseWeaponModuleShot = false;
+
+	/** One automatic attack with whatever is in the hands. False if out of reach or out of ammunition. */
+	bool BasicAttack(AUnitBase* Target);
+	/** The WeaponModule draws its weapon by itself. Not while a weapon item is worn. */
+	void HideModuleWeapon();
+	float WeaponCheckTimer = 0.f;
+
 	/** One-shot: disable the RTS auto-detection/attack once the Mass entity exists (auto-attack is ours). */
 	bool bRtsAutoAttackSuppressed = false;
 
@@ -436,6 +470,7 @@ private:
 	bool bMoveParamsDirty = false;
 	bool bCrowdBody = false;
 	FTransform StandingMesh;
+	double MountedSince = 0.0;
 
 	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
 	void RefreshMoveParams();

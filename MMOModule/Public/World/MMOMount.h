@@ -88,6 +88,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount")
 	float ExtraCameraDistance = 250.f;
 
+	/** Width for walls while somebody rides. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Mount")
+	float BodyRadius = 60.f;
+
+	/** How long getting on takes to look at. The ride itself starts at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Mount")
+	float MountUpSeconds = 0.7f;
+
 	/** The first free seat (driver first), or INDEX_NONE. */
 	UFUNCTION(BlueprintPure, Category = "Mount")
 	int32 FindFreeSeat() const;
@@ -105,6 +113,9 @@ public:
 
 	/** World position and yaw of a seat (at the feet). */
 	void GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw) const;
+
+	/** On the ground beside a seat, where its rider gets on and off. */
+	FVector GetStepOffPoint(int32 Seat) const;
 
 protected:
 	/** Called on every machine except a dedicated server, for hoof beats, engine sounds and the like. */

@@ -47,6 +47,8 @@ protected:
 	/** Turns and floats. Custom primitive data 0-2 carries the colour of the item's rarity. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Pickup")
 	TObjectPtr<UStaticMeshComponent> Display;
+	/** Middle of the shown mesh, relative to its origin. */
+	FVector Middle = FVector::ZeroVector;
 
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_Taken)

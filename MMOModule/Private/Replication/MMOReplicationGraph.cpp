@@ -57,7 +57,7 @@ namespace
 	{
 		static const TSet<FName> Names = {
 			TEXT("FireEffects"), TEXT("MultiCastMeeleImpactEvent"), TEXT("FireEffectsAtLocation"), TEXT("MultiCastStartAttackEvent"), TEXT("MultiCastEndAttackEvent"),
-			TEXT("Multicast_Act"), TEXT("SpawnDamageIndicator"), TEXT("MulticastShowRangeRing"), TEXT("MulticastGroundShockwave") };
+			TEXT("Multicast_Ability"), TEXT("SpawnDamageIndicator"), TEXT("MulticastShowRangeRing"), TEXT("MulticastGroundShockwave") };
 		return Names.Contains(Function->GetFName());
 	}
 }

@@ -92,6 +92,18 @@ struct MMOMODULE_API FMMOLocomotionFragment : public FMassFragment
 	/** Cosmetic body facing (degrees). Follows movement direction; not part of reconciliation. */
 	float CurrentYaw = 0.f;
 
+	/** Where the last two fixed steps ended. The body is shown between them, so it glides at any frame rate. */
+	FVector StepFrom = FVector::ZeroVector;
+	FVector StepTo = FVector::ZeroVector;
+	/** What is left of a correction by the server; fades instead of jumping. */
+	FVector Lag = FVector::ZeroVector;
+	/** Last position given to the actor. */
+	FVector Shown = FVector::ZeroVector;
+
+	/** Around this point there is nothing solid within ClearRadius. Saves the wall check in the open. */
+	FVector ClearCenter = FVector::ZeroVector;
+	float ClearRadius = -1.f;
+
 	/** Smooth desired horizontal velocity, for the animation blend (not the spiky frame delta). */
 	FVector2f DesiredHorizontalVel = FVector2f::ZeroVector;
 };
@@ -115,6 +127,9 @@ struct MMOMODULE_API FMMOLocomotionParamsFragment : public FMassFragment
 
 	/** Capsule half-height, so the entity sits on the navmesh rather than in it. */
 	float HalfHeight = 88.f;
+
+	/** Width of the body for walls. */
+	float Radius = 34.f;
 
 	/** How far off-mesh a projection may reach before the step is refused. */
 	FVector NavProjectionExtent = FVector(80.f, 80.f, 250.f);

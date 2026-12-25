@@ -178,6 +178,7 @@ void UMMOCrowdSubsystem::Flush()
 			Mesh->SetNumCustomDataFloats(NumCustomData);
 			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Mesh->SetCanEverAffectNavigation(false);
+			Mesh->SetReceivesDecals(false);
 			Mesh->SetCastShadow(Look->bCastShadow);
 			Mesh->SetupAttachment(Holder->GetRootComponent());
 			Mesh->RegisterComponent();

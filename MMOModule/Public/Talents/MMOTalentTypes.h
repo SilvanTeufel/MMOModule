@@ -49,9 +49,9 @@ FORCEINLINE FText MMOGetTalentName(EMMOTalent T)
 {
 	switch (T)
 	{
-	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitality", "Vitalitaet");
+	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitality", "Vitalität");
 	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdom", "Weisheit");
-	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrength", "Staerke");
+	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrength", "Stärke");
 	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHaste", "Tempo");
 	case EMMOTalent::Regeneration: return NSLOCTEXT("MMO", "TalentRegen", "Regeneration");
 	default:                       return FText::GetEmpty();
@@ -65,7 +65,7 @@ FORCEINLINE FText MMOGetTalentDesc(EMMOTalent T)
 	{
 	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitalityD", "+30 Leben pro Rang");
 	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdomD", "+20 Mana pro Rang");
-	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrengthD", "+8% Faehigkeitsschaden pro Rang");
+	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrengthD", "+8% Fähigkeitsschaden pro Rang");
 	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHasteD", "-5% Abklingzeit pro Rang");
 	case EMMOTalent::Regeneration: return NSLOCTEXT("MMO", "TalentRegenD", "+2 Leben/Sek pro Rang");
 	default:                       return FText::GetEmpty();
