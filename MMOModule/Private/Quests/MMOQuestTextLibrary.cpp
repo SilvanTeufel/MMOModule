@@ -31,19 +31,19 @@ void UMMOQuestTextLibrary::MakeTemplateText(const FMMOQuestGenContext& Context, 
 	static const TArray<const TCHAR*> KillTasks = {
 		TEXT("Erlege {count} {enemy}, um die Ordnung wiederherzustellen."),
 		TEXT("Man bittet dich, {count} {enemy} zur Strecke zu bringen."),
-		TEXT("Toete {count} {enemy} und beende ihr Unwesen."),
-		TEXT("Beseitige {count} {enemy}, ehe es zu spaet ist."),
+		TEXT("Töte {count} {enemy} und beende ihr Unwesen."),
+		TEXT("Beseitige {count} {enemy}, ehe es zu spät ist."),
 	};
 	static const TArray<const TCHAR*> CollectTasks = {
-		TEXT("Sammle {count} {enemy} und bringe sie zurueck."),
-		TEXT("Beschaffe {count} {enemy} fuer den Auftraggeber."),
+		TEXT("Sammle {count} {enemy} und bringe sie zurück."),
+		TEXT("Beschaffe {count} {enemy} für den Auftraggeber."),
 		TEXT("Trage {count} {enemy} zusammen."),
 		TEXT("Finde {count} {enemy} in der Wildnis."),
 	};
 	static const TArray<const TCHAR*> TalkTasks = {
-		TEXT("Suche {enemy} auf und ueberbringe die Nachricht."),
+		TEXT("Suche {enemy} auf und überbringe die Nachricht."),
 		TEXT("Sprich mit {enemy}."),
-		TEXT("Finde {enemy} und hoere, was er zu sagen hat."),
+		TEXT("Finde {enemy} und höre, was er zu sagen hat."),
 		TEXT("Statte {enemy} einen Besuch ab."),
 	};
 	const bool bCollect = Context.ObjectiveType == EMMOObjectiveType::Collect;
@@ -97,11 +97,11 @@ FString UMMOQuestTextLibrary::BuildLLMPrompt(const FMMOQuestGenContext& Context)
 	}
 	// Ask for a strict, easy-to-parse shape and a fixed language/length so the reply is usable as-is.
 	return FString::Printf(
-		TEXT("Du bist ein Questschreiber fuer ein Fantasy-MMORPG. Schreibe auf Deutsch eine kurze Quest. ")
+		TEXT("Du bist ein Questschreiber für ein Fantasy-MMORPG. Schreibe auf Deutsch eine kurze Quest. ")
 		TEXT("Ziel: %s.%s%s ")
 		TEXT("Antworte EXAKT in diesem Format, ohne Zusatz:\n")
-		TEXT("Title: <max 6 Woerter>\n")
-		TEXT("Description: <2 bis 3 Saetze, atmosphaerisch, passend zum Ziel, nenne die %s>"),
+		TEXT("Title: <max 6 Wörter>\n")
+		TEXT("Description: <2 bis 3 Sätze, atmosphärisch, passend zum Ziel, nenne die %s>"),
 		*Goal,
 		Context.Theme.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" Thema: %s."), *Context.Theme),
 		Context.RewardGold > 0 ? *FString::Printf(TEXT(" Belohnung: %d Gold."), Context.RewardGold) : TEXT(""),

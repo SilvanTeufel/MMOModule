@@ -5,8 +5,10 @@
 #include "Animation/AnimInstance.h"
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Items/MMOItemTypes.h"
 #include "MMOAnimInstance.generated.h"
 
+class UAnimMontage;
 class UAnimSequence;
 
 /** A short movement of the upper body, or of the whole body while standing. */
@@ -34,6 +36,11 @@ public:
 	/** Loops until the cast ends. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Cast;
 
+	/** The automatic attack, for every kind of weapon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TMap<EMMOWeaponStyle, TObjectPtr<class UMMOAbilityVisual>> Attacks;
+	/** Whole body, while the character is lifted from the ground into the saddle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimMontage> MountUp;
+
 	/** Ground speed in cm/s at which the feet do not slide. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float WalkSpeed = 237.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float RunSpeed = 522.f;
@@ -54,6 +61,10 @@ class MMOMODULE_API UMMOAnimInstance : public UAnimInstance
 public:
 	/** A cast goes on until the next action, or None, ends it. */
 	void PlayAction(EMMOAction NewAction);
+
+	/** Moves the upper body, and the legs too while standing. Any slot name will do. A looping one ends with StopLoop. */
+	void PlayBodyMontage(UAnimMontage* Montage, bool bLoop);
+	void StopLoop();
 
 	/** For tests: what is on screen right now. */
 	EMMOAction GetAction() const { return Action; }
@@ -81,4 +92,6 @@ private:
 	float AirTime = 0.f;
 	float LastHealth = 0.f;
 	FName UpperBody;
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Looping;
+	bool bWholeBody = false;
 };

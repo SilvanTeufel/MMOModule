@@ -2,6 +2,7 @@
 
 #include "Animation/MMOAnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "GAS/AttributeSetBase.h"
@@ -23,6 +24,9 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 		ActionWeight = From->ActionWeight;
 		StandWeight = From->StandWeight;
 		UpperBody = From->UpperBody;
+		const UAnimMontage* Montage = From->GetCurrentActiveMontage();
+		Slot = Montage && Montage->SlotAnimTracks.Num() ? Montage->SlotAnimTracks[0].SlotName : Slot;
+		bWholeBody = From->bWholeBody;
 		if (BaseChanges != From->BaseChanges)
 		{
 			BaseChanges = From->BaseChanges;
@@ -57,7 +61,10 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 		Shown.SetNumUninitialized(Num);
 		for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex()) { Shown[Bone.GetInt()] = Pose[Bone]; }
 
-		if (Action)
+		float SlotWeight = 0.f, SourceWeight = 0.f, TotalWeight = 0.f;
+		if (!Slot.IsNone()) { GetSlotWeight(Slot, SlotWeight, SourceWeight, TotalWeight); }
+
+		if (Action || SlotWeight > 0.f)
 		{
 			const FBoneContainer& Bones = Pose.GetBoneContainer();
 			if (Upper.Num() != Num || UpperSerial != Bones.GetSerialNumber())
@@ -72,15 +79,34 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 					Upper[Bone.GetInt()] = Bone == First || (Parent.GetInt() != INDEX_NONE && Upper[Parent.GetInt()]);
 				}
 			}
-			FPoseContext Over(this);
-			Sample(*Action, ActionTime, bActionLoops, Over);
-			for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex())
+			auto Mix = [&](const FPoseContext& Over, float Amount, float Legs)
 			{
-				const float Weight = ActionWeight * (Upper[Bone.GetInt()] ? 1.f : StandWeight);
-				if (Weight <= UE_KINDA_SMALL_NUMBER) { continue; }
-				FTransform Mixed;
-				Mixed.Blend(Pose[Bone], Over.Pose[Bone], Weight);
-				Pose[Bone] = Mixed;
+				for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex())
+				{
+					const float Weight = Amount * (Upper[Bone.GetInt()] ? 1.f : Legs);
+					if (Weight <= UE_KINDA_SMALL_NUMBER) { continue; }
+					FTransform Mixed;
+					Mixed.Blend(Pose[Bone], Over.Pose[Bone], Weight);
+					Pose[Bone] = Mixed;
+				}
+			};
+			if (Action)
+			{
+				FPoseContext Over(this);
+				Sample(*Action, ActionTime, bActionLoops, Over);
+				Mix(Over, ActionWeight, StandWeight);
+			}
+			if (SlotWeight > 0.f)
+			{
+				// The slot already blends its montages with the pose underneath by their own blend times.
+				FPoseContext Over(this);
+				Over.ResetToRefPose();
+				const FAnimationPoseData Source(Output);
+				FAnimationPoseData Blended(Over);
+				SlotEvaluatePose(Slot, Source, SourceWeight, Blended, SlotWeight, TotalWeight);
+				const FCompactPoseBoneIndex Root(0);
+				Over.Pose[Root] = Over.Pose.GetRefPose(Root);
+				Mix(Over, 1.f, bWholeBody ? 1.f : StandWeight);
 			}
 		}
 		return true;
@@ -102,7 +128,8 @@ private:
 	float BaseTime = 0.f, ActionTime = 0.f, ActionWeight = 0.f, StandWeight = 0.f, Fade = 1.f;
 	bool bBaseLoops = true, bActionLoops = false;
 	int32 BaseChanges = 0;
-	FName UpperBody;
+	FName UpperBody, Slot;
+	bool bWholeBody = false;
 	TArray<FTransform> Shown, Frozen;
 	TBitArray<> Upper;
 	uint16 UpperSerial = 0;
@@ -135,11 +162,32 @@ void UMMOAnimInstance::PlayAction(EMMOAction NewAction)
 	const AMMOPlayerCharacter* Me = Cast<AMMOPlayerCharacter>(TryGetPawnOwner());
 	const UAnimSequence* Sequence = Me && Me->GetAnimSet() ? SequenceOf(*Me->GetAnimSet(), NewAction) : nullptr;
 	// Being hit does not break off a swing or a cast.
-	if (!Sequence || (NewAction == EMMOAction::Hit && Action != EMMOAction::None)) { return; }
+	if (!Sequence || (NewAction == EMMOAction::Hit && (Action != EMMOAction::None || IsAnyMontagePlaying()))) { return; }
 	Action = NewAction;
 	ActionSequence = Sequence;
 	ActionTime = 0.f;
 	CastSeconds = 6.f; // in case the message that ends it gets lost
+}
+
+void UMMOAnimInstance::PlayBodyMontage(UAnimMontage* Montage, bool bLoop)
+{
+	if (!Montage || Montage_Play(Montage) <= 0.f) { return; }
+	const AMMOPlayerCharacter* Me = Cast<AMMOPlayerCharacter>(TryGetPawnOwner());
+	bWholeBody = Me && Me->GetAnimSet() && Me->GetAnimSet()->MountUp == Montage;
+	Looping = bLoop ? Montage : nullptr;
+	if (bLoop && Montage->CompositeSections.Num())
+	{
+		const FName Section = Montage->CompositeSections[0].SectionName;
+		Montage_SetNextSection(Section, Section, Montage);
+	}
+	Action = EMMOAction::None;
+	ActionWeight = 0.f;
+}
+
+void UMMOAnimInstance::StopLoop()
+{
+	if (Looping) { Montage_Stop(0.2f, Looping); }
+	Looping = nullptr;
 }
 
 void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)

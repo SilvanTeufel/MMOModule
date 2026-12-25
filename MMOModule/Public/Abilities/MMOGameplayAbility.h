@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include "Animation/MMOAnimInstance.h"
 #include "CoreMinimal.h"
 #include "GAS/GameplayAbilityBase.h"
 #include "MMOGameplayAbility.generated.h"
@@ -43,9 +42,34 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
 	bool bTriggersGCD = true;
 
-	/** What the caster's body does when the ability goes off. */
+	/** Montages for every kind of weapon, and all effects. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
-	EMMOAction Action = EMMOAction::Shoot;
+	TObjectPtr<class UMMOAbilityVisual> Visual;
+
+	/** Shown on the action bar. Without one the interface draws Symbol. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	TObjectPtr<class UTexture2D> Icon;
+
+	/** Index in the symbol sheet of the interface, see EMMOIcon. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	uint8 Symbol = 0;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	FLinearColor SymbolColor = FLinearColor::White;
+
+	/** From the key press until the blow lands or the missile leaves the hand. Seconds. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	float HitDelay = 0.f;
+
+	/** Speed of the missile in cm/s. The damage arrives with it. 0 = no missile. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	float FlightSpeed = 0.f;
+
+	/** Whether the ability can be used right now, and if not, what to tell the player. Asked before anything is paid. */
+	virtual bool CanUse(const AMMOPlayerCharacter& Caster, const AActor* Target, FText& OutWhy) const { return true; }
+
+	/** Radius for effects that show the area. */
+	virtual float GetEffectRadius() const { return 0.f; }
 
 	/** Display name shown on the action bar / tooltips / cast bar. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
@@ -54,13 +78,6 @@ public:
 	/** Collect alive hostile AUnitBase within Radius of Center (server-side world scan). */
 	static void GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
 		const FVector& Center, float Radius, TArray<AActor*>& OutTargets);
-
-protected:
-	/** The casting player, or nullptr if the avatar is not an MMO player. */
-	AMMOPlayerCharacter* GetMMOCaster(const FGameplayAbilityActorInfo* ActorInfo) const;
-
-	/** The caster's current tab target (may be null). */
-	AActor* GetTargetActor(const FGameplayAbilityActorInfo* ActorInfo) const;
 
 	/** True if Target is non-null, alive, and within MaxRange of Caster (0 range = unlimited). */
 	static bool IsInRange(const AActor* Caster, const AActor* Target, float MaxRange);
@@ -74,4 +91,19 @@ protected:
 	 */
 	static void ApplyEffectDamage(AActor* Target, float SignedAmount, AActor* Instigator);
 
+	/** Server: ApplyEffectDamage once the blow or missile has arrived, if the target is still hostile by then. */
+	static void ApplyDamageAfter(AActor* Target, float Damage, AActor* Instigator, float Seconds);
+
+protected:
+	/** Selected, hostile, close enough. */
+	static bool CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy);
+
+	/** Server: tell everybody around what to show, and return after how many seconds it hits. */
+	float Launch(AMMOPlayerCharacter& Caster, AActor* Target, const FVector& Location) const;
+
+	/** The casting player, or nullptr if the avatar is not an MMO player. */
+	AMMOPlayerCharacter* GetMMOCaster(const FGameplayAbilityActorInfo* ActorInfo) const;
+
+	/** The caster's current tab target (may be null). */
+	AActor* GetTargetActor(const FGameplayAbilityActorInfo* ActorInfo) const;
 };

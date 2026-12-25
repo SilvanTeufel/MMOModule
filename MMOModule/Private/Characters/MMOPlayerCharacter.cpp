@@ -47,6 +47,9 @@
 #include "World/MMOItemPickup.h"
 #include "World/MMOMount.h"
 #include "Visual/MMOCrowdLook.h"
+#include "Visual/MMOEffects.h"
+#include "UI/MMOHUD.h"
+#include "Mass/MassWeaponFragment.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Engine/ActorChannel.h"
 #include "Engine/DataTable.h"
@@ -66,6 +69,17 @@ namespace MMOReconcileCVars
 	static int32 Debug = 0;
 	static FAutoConsoleVariableRef CVarDebug(TEXT("MMO.Pred.Debug"), Debug,
 		TEXT("1 = log reconciliation (ack, error, snap/damp)."), ECVF_Cheat);
+}
+
+namespace
+{
+	/** From the swing to the hit of an automatic attack; the montages are made for it. */
+	constexpr float BasicHitDelay = 0.25f;
+}
+
+namespace MMOTexts
+{
+	static FText NotMounted() { return NSLOCTEXT("MMO", "NotMounted", "Nicht vom Reittier aus möglich"); }
 }
 
 AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitializer)
@@ -236,6 +250,7 @@ void AMMOPlayerCharacter::BeginPlay()
 	{
 		MeshComp->SetVisibility(true, true);
 		MeshComp->SetHiddenInGame(false, true);
+		MeshComp->SetReceivesDecals(false); // circles on the ground stay on the ground
 		MeshComp->SetComponentTickEnabled(true);
 	}
 	MMOServerUnit::Reduce(*this);
@@ -350,20 +365,20 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 		if (!bIsDeadMMO)
 		{
 			AutoAttackTimer += DeltaSeconds;
-			if (AutoAttackTimer >= AutoAttackInterval)
+			float Damage = 0.f, Interval = 0.f, Range = 0.f;
+			AUnitBase* TargetUnit = Cast<AUnitBase>(CurrentTarget);
+			if (TargetUnit) { GetAttackStats(Damage, Interval, Range); }
+			// Neither from the saddle nor in the middle of a cast.
+			if (TargetUnit && AutoAttackTimer >= Interval && !Mount && ActiveCastSlot < 0 && UMMOGameplayAbility::IsHostile(this, TargetUnit)
+				&& UMMOGameplayAbility::IsInRange(this, TargetUnit, Range))
 			{
-				AActor* Target = CurrentTarget;
-				AUnitBase* TargetUnit = Cast<AUnitBase>(Target);
-				const bool bHostile = TargetUnit && TargetUnit->Attributes
-					&& TargetUnit->Attributes->GetHealth() > 0.f
-					&& TargetUnit->TeamId != TeamId;
-				// On a mount a selected target alone must not throw the rider off.
-				if (bHostile && !Mount && FVector::Dist(GetActorLocation(), Target->GetActorLocation()) <= AutoAttackRange)
+				if (bUseWeaponModuleShot && GetWeaponStyle() == EMMOWeaponStyle::Gun)
 				{
 					AutoAttackTimer = 0.f;
 					Progression->MarkEngaged(TargetUnit);
-					FirePrimaryAt(Target->GetActorLocation());
+					FirePrimaryAt(TargetUnit->GetActorLocation());
 				}
+				else if (BasicAttack(TargetUnit)) { AutoAttackTimer = 0.f; }
 			}
 		}
 
@@ -405,6 +420,12 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 				}
 			}
 		}
+	}
+
+	if (GetNetMode() != NM_DedicatedServer && (WeaponCheckTimer += DeltaSeconds) > 0.2f)
+	{
+		WeaponCheckTimer = 0.f;
+		HideModuleWeapon();
 	}
 
 	if (LocalRole == ROLE_AutonomousProxy)
@@ -548,34 +569,165 @@ void AMMOPlayerCharacter::RequestFirePrimary(const FVector& AimLocation)
 	{
 		return;
 	}
+	if (Mount) { ShowNotice(MMOTexts::NotMounted()); return; }
 	Server_FirePrimary(AimLocation);
 }
 
 void AMMOPlayerCharacter::Server_FirePrimary_Implementation(FVector_NetQuantize AimLocation)
 {
-	if (bIsDeadMMO)
+	if (bIsDeadMMO || Mount || ActiveCastSlot >= 0)
 	{
 		return;
 	}
-	DismountToAct();
-	// Aimed fire has no target. Whoever stands where the shot is aimed counts as engaged.
 	TArray<AActor*> Aimed;
 	UMMOGameplayAbility::GatherHostilesInRadius(this, this, AimLocation, 200.f, Aimed);
-	for (AActor* Hit : Aimed) { Progression->MarkEngaged(Cast<AUnitBase>(Hit)); }
-	FirePrimaryAt(AimLocation);
+	if (bUseWeaponModuleShot && GetWeaponStyle() == EMMOWeaponStyle::Gun)
+	{
+		// Aimed fire has no target. Whoever stands where the shot is aimed counts as engaged.
+		for (AActor* Hit : Aimed) { Progression->MarkEngaged(Cast<AUnitBase>(Hit)); }
+		FirePrimaryAt(AimLocation);
+		return;
+	}
+	Aimed.Sort([&AimLocation](const AActor& A, const AActor& B)
+	{
+		return FVector::DistSquared(A.GetActorLocation(), AimLocation) < FVector::DistSquared(B.GetActorLocation(), AimLocation);
+	});
+	float Damage = 0.f, Interval = 0.f, Range = 0.f;
+	GetAttackStats(Damage, Interval, Range);
+	if (Aimed.Num() && !UMMOGameplayAbility::IsInRange(this, Aimed[0], Range)) { Client_Notice(NSLOCTEXT("MMO", "TooFar", "Ziel ist zu weit entfernt")); return; }
+	if (Aimed.Num() && AutoAttackTimer >= Interval && BasicAttack(Cast<AUnitBase>(Aimed[0]))) { AutoAttackTimer = 0.f; }
 }
 
-void AMMOPlayerCharacter::Multicast_Act_Implementation(EMMOAction Action)
+EMMOWeaponStyle AMMOPlayerCharacter::GetWeaponStyle() const
 {
-	if (UMMOAnimInstance* Anim = GetNetMode() != NM_DedicatedServer && GetMesh() ? Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr)
+	if (Inventory && Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon))
 	{
-		Anim->PlayAction(Action);
+		return Inventory->GetItemDef(Inventory->GetEquippedId(EMMOEquipSlot::Weapon)).WeaponStyle;
+	}
+	return WeaponComp && WeaponComp->GetCurrentWeaponData().WeaponMesh ? EMMOWeaponStyle::Gun : EMMOWeaponStyle::Unarmed;
+}
+
+void AMMOPlayerCharacter::GetAttackStats(float& OutDamage, float& OutInterval, float& OutRange) const
+{
+	OutInterval = AutoAttackInterval;
+	OutRange = AutoAttackRange;
+	const EMMOWeaponStyle Style = GetWeaponStyle();
+	if (Style == EMMOWeaponStyle::Gun)
+	{
+		const FWeaponData Gun = WeaponComp->GetCurrentWeaponData();
+		OutDamage = Gun.BaseDamage * FMath::Max(1.f, Gun.DamageMultiplier);
+	}
+	else if (Inventory && Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon))
+	{
+		const FMMOItemDef Item = Inventory->GetItemDef(Inventory->GetEquippedId(EMMOEquipSlot::Weapon));
+		OutDamage = Item.WeaponDamage;
+		OutInterval = FMath::Max(0.2f, Item.WeaponInterval);
+		OutRange = Item.WeaponRange;
+	}
+	else
+	{
+		OutDamage = 6.f;
+		OutRange = 260.f;
+	}
+}
+
+bool AMMOPlayerCharacter::BasicAttack(AUnitBase* Target)
+{
+	float Damage = 0.f, Interval = 0.f, Range = 0.f;
+	GetAttackStats(Damage, Interval, Range);
+	if (!HasAuthority() || !UMMOGameplayAbility::IsHostile(this, Target) || !UMMOGameplayAbility::IsInRange(this, Target, Range)) { return false; }
+	const EMMOWeaponStyle Style = GetWeaponStyle();
+	if (Style == EMMOWeaponStyle::Gun)
+	{
+		const int32 Index = WeaponComp->CurrentWeaponIndex;
+		if (!WeaponComp->AvailableWeapons.IsValidIndex(Index) || WeaponComp->AvailableWeapons[Index].Ammo <= 0.f) { return false; } // Tick reloads
+		WeaponComp->AvailableWeapons[Index].Ammo -= 1.f;
+		WeaponComp->SyncAttributesFromWeapon(Index);
+	}
+	const float Flight = Range > 400.f ? float(FVector::Dist(GetActorLocation(), Target->GetActorLocation())) / 3200.f : 0.f;
+	Progression->MarkEngaged(Target);
+	Multicast_Ability(-1, EMMOAbilityEvent::Release, Target, Target->GetActorLocation(), Flight);
+	UMMOGameplayAbility::ApplyDamageAfter(Target, Damage, this, BasicHitDelay + Flight);
+	return true;
+}
+
+void AMMOPlayerCharacter::HideModuleWeapon()
+{
+	FMassEntityManager* EM = nullptr;
+	FMassEntityHandle Entity;
+	if (!WeaponComp || !GetMassEntityData(EM, Entity) || !EM || !Entity.IsSet() || !EM->IsEntityValid(Entity)) { return; }
+	if (FMassWeaponFragment* Weapon = EM->GetFragmentDataPtr<FMassWeaponFragment>(Entity))
+	{
+		const FTransform Wanted = WeaponComp->GetCurrentWeaponData().Offset;
+		Weapon->Offset.SetScale3D(GetWeaponStyle() == EMMOWeaponStyle::Gun && !bCrowdBody ? Wanted.GetScale3D() : FVector::ZeroVector);
+	}
+}
+
+void AMMOPlayerCharacter::ShowNotice(const FText& Text) const
+{
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	if (AMMOHUD* Hud = PC ? Cast<AMMOHUD>(PC->GetHUD()) : nullptr) { Hud->ShowNotice(Text); }
+}
+
+void AMMOPlayerCharacter::Client_Notice_Implementation(const FText& Text)
+{
+	ShowNotice(Text);
+}
+
+const UMMOGameplayAbility* AMMOPlayerCharacter::GetAbilityInfo(int32 Slot) const
+{
+	return MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot] ? Cast<UMMOGameplayAbility>(MMOAbilityBar[Slot]->GetDefaultObject()) : nullptr;
+}
+
+void AMMOPlayerCharacter::ShowAbility(TSubclassOf<UMMOGameplayAbility> Ability, AActor* Target, const FVector& Location, float FlightSeconds)
+{
+	const int32 Slot = MMOAbilityBar.IndexOfByPredicate([&Ability](const TSubclassOf<UGameplayAbilityBase>& Entry) { return Entry.Get() == Ability.Get(); });
+	if (!HasAuthority() || Slot == INDEX_NONE) { return; }
+	Multicast_Ability(int8(Slot), EMMOAbilityEvent::Release, Target, Location, FlightSeconds);
+	// The next automatic attack must not cut the movement of the ability short.
+	float Damage = 0.f, Interval = 0.f, Range = 0.f;
+	GetAttackStats(Damage, Interval, Range);
+	AutoAttackTimer = FMath::Min(AutoAttackTimer, Interval - 0.8f);
+}
+
+void AMMOPlayerCharacter::Multicast_Ability_Implementation(int8 Slot, EMMOAbilityEvent Event, AActor* Target, FVector_NetQuantize Location, float Seconds)
+{
+	UMMOEffectSubsystem* Effects = GetNetMode() != NM_DedicatedServer ? GetWorld()->GetSubsystem<UMMOEffectSubsystem>() : nullptr;
+	if (!Effects) { return; }
+	const EMMOWeaponStyle Style = GetWeaponStyle();
+	const UMMOGameplayAbility* Ability = GetAbilityInfo(Slot);
+	const UMMOAbilityVisual* Visual = Ability ? Ability->Visual : nullptr;
+	if (Slot < 0 && AnimSet)
+	{
+		const TObjectPtr<UMMOAbilityVisual>* Found = AnimSet->Attacks.Find(Style);
+		Visual = Found ? Found->Get() : nullptr;
+	}
+	UMMOAnimInstance* Anim = GetMesh() && !bCrowdBody ? Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	switch (Event)
+	{
+	case EMMOAbilityEvent::Cast:
+		Effects->PlayCast(Visual, this, Seconds);
+		if (Anim && Visual) { Anim->PlayBodyMontage(UMMOAbilityVisual::Find(Visual->CastMontages, Style), true); }
+		break;
+	case EMMOAbilityEvent::Release:
+		Effects->StopCast(this);
+		Effects->PlayRelease(Visual, this, Target, Location, Ability ? Ability->HitDelay : BasicHitDelay, Seconds, Ability ? Ability->GetEffectRadius() : 0.f);
+		if (Anim)
+		{
+			Anim->StopLoop();
+			if (Visual) { Anim->PlayBodyMontage(UMMOAbilityVisual::Find(Visual->Montages, Style), false); }
+		}
+		break;
+	case EMMOAbilityEvent::Stop:
+		Effects->StopCast(this);
+		if (Anim) { Anim->StopLoop(); }
+		break;
 	}
 }
 
 void AMMOPlayerCharacter::FirePrimaryAt(const FVector& AimLocation)
 {
-	Multicast_Act(EMMOAction::Shoot);
+	Multicast_Ability(-1, EMMOAbilityEvent::Release, nullptr, AimLocation, 0.f);
 	// The ShootAbility reads its aim from FMassAITargetFragment::AbilityTargetLocation, which
 	// AGASUnit::FireMouseHitAbility writes from the hit — but only when the hit is a valid BLOCKING
 	// hit. Synthesize one at the aim point (the controller already traced the world for us).
@@ -625,6 +777,7 @@ void AMMOPlayerCharacter::ActivateAbilitySlot(int32 Slot)
 	{
 		return;
 	}
+	if (Mount) { ShowNotice(MMOTexts::NotMounted()); return; }
 	Server_ActivateAbilitySlot(Slot);
 }
 
@@ -638,9 +791,9 @@ void AMMOPlayerCharacter::MMO_DebugActivateSlot(int32 Slot)
 
 void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 {
-	if (bIsDeadMMO || !AbilitySystemComponent || !MMOAbilityBar.IsValidIndex(Slot))
+	if (bIsDeadMMO || Mount || !AbilitySystemComponent || !MMOAbilityBar.IsValidIndex(Slot))
 	{
-		return;
+		return; // nobody fights from the saddle
 	}
 	const TSubclassOf<UGameplayAbilityBase> Ability = MMOAbilityBar[Slot];
 	if (!Ability)
@@ -676,6 +829,13 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 	const float ManaCost = CDO ? FMath::Max(0.f, CDO->ManaCost) : 0.f;
 	if (ManaCost > 0.f && Attributes && Attributes->GetMana() < ManaCost)
 	{
+		Client_Notice(NSLOCTEXT("MMO", "NoMana", "Nicht genug Mana"));
+		return;
+	}
+	FText Why;
+	if (CDO && !CDO->CanUse(*this, CurrentTarget, Why))
+	{
+		Client_Notice(Why);
 		return;
 	}
 
@@ -697,14 +857,13 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		ForceNetUpdate(); // cooldown, mana and cast bar belong to the key press
 	};
 
-	DismountToAct();
 	const float AbilityCastTime = CDO ? FMath::Max(0.f, CDO->CastTime) : 0.f;
 	if (AbilityCastTime > 0.f)
 	{
 		// Begin a cast; the effect fires when it completes (Tick -> CompleteCast).
 		Commit();
 		ActiveCastSlot = Slot;
-		Multicast_Act(EMMOAction::Cast);
+		Multicast_Ability(int8(Slot), EMMOAbilityEvent::Cast, CurrentTarget, GetActorLocation(), AbilityCastTime);
 		CastStartTime = Now;
 		CastEndTime = Now + AbilityCastTime;
 	}
@@ -713,8 +872,7 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		// Instant: the ability reads its target from GetCurrentTarget(), so no hit is needed.
 		if (AbilitySystemComponent->TryActivateAbilityByClass(Ability))
 		{
-			Commit();
-			if (CDO) { Multicast_Act(CDO->Action); }
+			Commit(); // the ability itself told everybody what to show
 		}
 	}
 }
@@ -733,14 +891,14 @@ void AMMOPlayerCharacter::CompleteCast()
 
 	if (MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot] && AbilitySystemComponent)
 	{
+		Multicast_Ability(int8(Slot), EMMOAbilityEvent::Stop, nullptr, GetActorLocation(), 0.f); // the target may be gone by now
 		AbilitySystemComponent->TryActivateAbilityByClass(MMOAbilityBar[Slot]);
-		if (const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(MMOAbilityBar[Slot]->GetDefaultObject())) { Multicast_Act(CDO->Action); }
 	}
 }
 
 void AMMOPlayerCharacter::InterruptCast()
 {
-	if (HasAuthority() && ActiveCastSlot >= 0) { Multicast_Act(EMMOAction::None); }
+	if (HasAuthority() && ActiveCastSlot >= 0) { Multicast_Ability(int8(ActiveCastSlot), EMMOAbilityEvent::Stop, nullptr, GetActorLocation(), 0.f); }
 	ActiveCastSlot = -1;
 	CastStartTime = 0.f;
 	CastEndTime = 0.f;
@@ -1146,7 +1304,7 @@ void AMMOPlayerCharacter::PublishServerMove(const FVector& Location, float Veloc
 
 void AMMOPlayerCharacter::Client_MoveAck_Implementation(FMMOMoveState State)
 {
-	if (IsPredictingPawn())
+	if (IsPredictingPawn() && static_cast<int16>(State.LastProcessedSeq - MMOServerMove.LastProcessedSeq) >= 0) // else late
 	{
 		MMOServerMove = State;
 		ReconcileWithServer();
@@ -1275,13 +1433,19 @@ void AMMOPlayerCharacter::ReconcileWithServer()
 		}
 	}
 
-	// If the acked command is no longer buffered (buffer overflowed), we cannot verify — accept
-	// the server and clear. Otherwise compare predicted-at-ack vs the server's result for it.
+	// If the acked command is no longer buffered we cannot verify it: start again from the server's position with
+	// everything it has not seen yet. Otherwise compare predicted-at-ack vs the server's result for it.
+	const bool bRebuild = AckIdx == INDEX_NONE && !PredictionBuffer.IsEmpty() && !IsPassenger();
+	if (bRebuild)
+	{
+		PredictionBuffer.Reset();
+		for (const FMMOInputCmd& Cmd : UnackedCommands) { PredictionBuffer.AddDefaulted_GetRef().Cmd = Cmd; }
+	}
 	// An empty buffer means everything is acknowledged: a client that stands still has to be where the server
 	// says, else a teleport (respawn) would go unnoticed until the next key press.
 	const FVector PredictedAtAck = (AckIdx != INDEX_NONE)
 		? PredictionBuffer[AckIdx].LocationAfter
-		: (PredictionBuffer.IsEmpty() && !IsPassenger()) ? GetActorLocation() : MMOServerMove.Location;
+		: (!bRebuild && PredictionBuffer.IsEmpty() && !IsPassenger()) ? (bHasClientPrediction ? ClientPredictedLocation : GetActorLocation()) : MMOServerMove.Location;
 
 	const float Error = FVector::Dist(PredictedAtAck, MMOServerMove.Location);
 
@@ -1300,7 +1464,7 @@ void AMMOPlayerCharacter::ReconcileWithServer()
 			MMOServerMove.Location.X, PredictedAtAck.X, GetActorLocation().X);
 	}
 
-	if (Error < MMOReconcileCVars::SoftThreshold)
+	if (!bRebuild && Error < MMOReconcileCVars::SoftThreshold)
 	{
 		// Prediction matched (determinism → the common case). Retire acked commands only.
 		if (AckIdx != INDEX_NONE)
@@ -1460,6 +1624,7 @@ void AMMOPlayerCharacter::RefreshMoveParams()
 			Params->bCanFly = Mount->bCanFly;
 			Params->ClimbSpeed = Mount->ClimbSpeed;
 			Params->MaxAltitude = Mount->MaxAltitude;
+			Params->Radius = Mount->BodyRadius;
 		}
 	}
 }
@@ -1483,6 +1648,9 @@ void AMMOPlayerCharacter::SetMountLocal(AMMOMount* NewMount, int32 Seat)
 	if (Mount)
 	{
 		StandingMesh = Body->GetRelativeTransform();
+		MountedSince = GetWorld()->GetTimeSeconds();
+		UMMOAnimInstance* Anim = Cast<UMMOAnimInstance>(Body->GetAnimInstance());
+		if (Anim && AnimSet && !bCrowdBody) { Anim->PlayBodyMontage(AnimSet->MountUp, false); }
 	}
 	else
 	{
@@ -1507,6 +1675,14 @@ void AMMOPlayerCharacter::UpdateSeat()
 	}
 	if (GetNetMode() != NM_DedicatedServer && GetMesh())
 	{
+		// Swing up from the side the seat is on.
+		const float Climb = float(GetWorld()->GetTimeSeconds() - MountedSince) / FMath::Max(0.05f, Mount->MountUpSeconds);
+		if (Climb < 1.f)
+		{
+			const FVector Beside = Mount->GetStepOffPoint(MountSeat);
+			const float Alpha = FMath::SmoothStep(0.15f, 1.f, Climb);
+			Feet = FMath::Lerp(Beside, Feet, double(Alpha)) + FVector(0.0, 0.0, 45.0 * FMath::Sin(UE_PI * Alpha));
+		}
 		GetMesh()->SetWorldLocationAndRotation(Feet, FQuat(FRotator(0.f, Yaw, 0.f)) * StandingMesh.GetRotation());
 	}
 }

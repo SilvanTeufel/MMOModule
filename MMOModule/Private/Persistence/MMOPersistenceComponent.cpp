@@ -291,6 +291,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 	else
 	{
 		UE_LOG(LogMMO, Log, TEXT("Persistence: no prior save — starting a fresh character."));
+		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); }
 	}
 
 	bLoaded = true; // even on "no save": the character is now the authoritative baseline to persist

@@ -121,6 +121,31 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 	TargetASC->ApplyGameplayEffectToSelf(GE, 1.f, Ctx);
 }
 
+bool UMMOGameplayAbility::CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy)
+{
+	if (!Target || !IsHostile(&Caster, Target)) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "Kein Gegner ausgewählt"); return false; }
+	if (!IsInRange(&Caster, Target, MaxRange)) { OutWhy = NSLOCTEXT("MMO", "TooFar", "Ziel ist zu weit entfernt"); return false; }
+	return true;
+}
+
+float UMMOGameplayAbility::Launch(AMMOPlayerCharacter& Caster, AActor* Target, const FVector& Location) const
+{
+	const float Flight = FlightSpeed > 0.f ? float(FVector::Dist(Caster.GetActorLocation(), Location)) / FlightSpeed : 0.f;
+	Caster.ShowAbility(GetClass(), Target, Location, Flight);
+	return HitDelay + Flight;
+}
+
+void UMMOGameplayAbility::ApplyDamageAfter(AActor* Target, float Damage, AActor* Instigator, float Seconds)
+{
+	if (!Target || !Instigator) { return; }
+	if (Seconds <= 0.f) { ApplyEffectDamage(Target, -Damage, Instigator); return; }
+	FTimerHandle Handle;
+	Instigator->GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Instigator, [Target = TWeakObjectPtr<AActor>(Target), Damage, Instigator]()
+	{
+		if (Target.IsValid() && IsHostile(Instigator, Target.Get())) { ApplyEffectDamage(Target.Get(), -Damage, Instigator); }
+	}), Seconds, false);
+}
+
 void UMMOGameplayAbility::GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
 	const FVector& Center, float Radius, TArray<AActor*>& OutTargets)
 {

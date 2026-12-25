@@ -3,195 +3,154 @@
 #include "Abilities/MMOCoreAbilities.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Characters/Unit/UnitBase.h"
-#include "Actors/Projectile.h"
 #include "GAS/AttributeSetBase.h"
+#include "UI/MMOIcons.h"
 #include "UObject/ConstructorHelpers.h"
-#include "MMOLog.h"
+#include "Visual/MMOEffects.h"
 
-// ---------------------------------------------------------------------------------------------
-// Projectile (key 1)
-// ---------------------------------------------------------------------------------------------
+/** Looks are content. A Blueprint of the ability can point to another one. */
+#define MMO_DEFAULT_VISUAL(Name) \
+	{ static ConstructorHelpers::FObjectFinder<UMMOAbilityVisual> Found(TEXT("/MMOModule/MMOModule/Effects/Abilities/" Name "." Name)); \
+	Visual = Found.Object; }
+
+// ---- 1: projectile ----------------------------------------------------------------------------
+
 UMMOProjectileAbility::UMMOProjectileAbility()
 {
 	CooldownSeconds = 0.8f;
-
-	// Default visual projectile (referencing RTSUnitTemplate content is allowed). If it fails to
-	// resolve, ProjectileClass stays null and the ability is a clean hitscan — damage still lands.
-	static ConstructorHelpers::FClassFinder<AProjectile> ProjBP(
-		TEXT("/RTSUnitTemplate/RTSUnitTemplate/Blueprints/Actors/Projectile/BP_Projectile_4"));
-	if (ProjBP.Succeeded())
-	{
-		ProjectileClass = ProjBP.Class;
-	}
-	DisplayName = NSLOCTEXT("MMO", "Ability_Projectile", "Projektil");
 	ManaCost = 10.f;
+	HitDelay = 0.2f;
+	FlightSpeed = 2600.f;
+	DisplayName = NSLOCTEXT("MMO", "Ability_Projectile", "Projektil");
+	Description = NSLOCTEXT("MMO", "Ability_Projectile_Desc", "Schleudert ein Geschoss auf das Ziel.");
+	Symbol = uint8(EMMOIcon::Bolt);
+	SymbolColor = FLinearColor(1.f, 0.42f, 0.08f);
+	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Projectile");
 }
 
 void UMMOProjectileAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
 	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
 	AActor* Target = GetTargetActor(ActorInfo);
-
-	if (Caster && Target && IsHostile(Caster, Target) && IsInRange(Caster, Target, MaxRange))
+	FText Unused;
+	if (Caster && CanUse(*Caster, Target, Unused))
 	{
-		const FVector Aim = Target->GetActorLocation();
-
-		// Cosmetic/real projectile (visual). Damage is applied directly below so it is deterministic.
-		if (ProjectileClass)
-		{
-			SpawnProjectileFromClass(Aim, Caster, ProjectileClass, /*MaxPierced*/1, /*Count*/1,
-				/*Spread*/0.f, /*BounceNext*/false, /*BounceBack*/false, /*ZOffset*/60.f, /*Scale*/1.f);
-		}
-
-		ApplyEffectDamage(Target, -Damage, Caster);
-		UE_LOG(LogMMO, Verbose, TEXT("%s projectile -> %s for %.0f"), *Caster->GetName(), *Target->GetName(), Damage);
+		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, Target->GetActorLocation()));
 	}
-
-	EndAbility(Handle, ActorInfo, ActivationInfo, /*bReplicateEnd*/true, /*bWasCancelled*/false);
+	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Melee (key 2)
-// ---------------------------------------------------------------------------------------------
+// ---- 5: heavy shot ----------------------------------------------------------------------------
+
+UMMOHeavyShotAbility::UMMOHeavyShotAbility()
+{
+	Damage = 150.f;
+	CooldownSeconds = 8.f;
+	ManaCost = 40.f;
+	CastTime = 2.f;
+	HitDelay = 0.12f;
+	FlightSpeed = 3400.f;
+	DisplayName = NSLOCTEXT("MMO", "Ability_HeavyShot", "Schwerer Schuss");
+	Description = NSLOCTEXT("MMO", "Ability_HeavyShot_Desc", "Nach langem Zielen ein Treffer mit großer Wucht.");
+	Symbol = uint8(EMMOIcon::HeavyShot);
+	SymbolColor = FLinearColor(0.35f, 0.6f, 1.f);
+	MMO_DEFAULT_VISUAL("DA_MMO_Ability_HeavyShot");
+}
+
+// ---- 2: melee ---------------------------------------------------------------------------------
+
 UMMOMeleeAbility::UMMOMeleeAbility()
 {
 	CooldownSeconds = 1.2f;
 	Damage = 70.f;
-	Action = EMMOAction::Melee;
-	DisplayName = NSLOCTEXT("MMO", "Ability_Melee", "Nahkampf");
 	ManaCost = 5.f;
+	HitDelay = 0.3f;
+	DisplayName = NSLOCTEXT("MMO", "Ability_Melee", "Nahkampf");
+	Description = NSLOCTEXT("MMO", "Ability_Melee_Desc", "Ein kräftiger Hieb aus nächster Nähe.");
+	Symbol = uint8(EMMOIcon::Slash);
+	SymbolColor = FLinearColor(0.95f, 0.2f, 0.12f);
+	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Melee");
 }
 
 void UMMOMeleeAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
 	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
 	AActor* Target = GetTargetActor(ActorInfo);
-
-	if (Caster && Target && IsHostile(Caster, Target) && IsInRange(Caster, Target, MeleeReach))
+	FText Unused;
+	if (Caster && CanUse(*Caster, Target, Unused))
 	{
-		ApplyEffectDamage(Target, -Damage, Caster);
-		UE_LOG(LogMMO, Verbose, TEXT("%s melee -> %s for %.0f"), *Caster->GetName(), *Target->GetName(), Damage);
+		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, Target->GetActorLocation()));
 	}
-
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }
 
-// ---------------------------------------------------------------------------------------------
-// AOE (key 3)
-// ---------------------------------------------------------------------------------------------
+// ---- 3: area ----------------------------------------------------------------------------------
+
 UMMOAoeAbility::UMMOAoeAbility()
 {
-	CooldownSeconds = 3.0f;
+	CooldownSeconds = 3.f;
 	Damage = 35.f;
-	Action = EMMOAction::Melee;
-	DisplayName = NSLOCTEXT("MMO", "Ability_AOE", "Flächenschlag");
 	ManaCost = 25.f;
+	HitDelay = 0.4f;
+	DisplayName = NSLOCTEXT("MMO", "Ability_AOE", "Flächenschlag");
+	Description = NSLOCTEXT("MMO", "Ability_AOE_Desc", "Trifft alle Gegner rund um das Ziel, ohne Ziel rund um dich.");
+	Symbol = uint8(EMMOIcon::Shockwave);
+	SymbolColor = FLinearColor(1.f, 0.62f, 0.1f);
+	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Aoe");
 }
 
 void UMMOAoeAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
-	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
-	AActor* Target = GetTargetActor(ActorInfo);
-
-	if (Caster)
+	if (AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo))
 	{
-		// Centre on the target if there is a valid in-range one, else on the caster (self-centred blast).
-		const bool bTargetValid = Target && IsHostile(Caster, Target) && IsInRange(Caster, Target, MaxRange);
-		const FVector Center = bTargetValid ? Target->GetActorLocation() : Caster->GetActorLocation();
-
-		TArray<AActor*> Hits;
-		GatherHostilesInRadius(Caster, Caster, Center, Radius, Hits);
-		for (AActor* Hit : Hits)
+		AActor* Target = GetTargetActor(ActorInfo);
+		AActor* Middle = Target && IsHostile(Caster, Target) && IsInRange(Caster, Target, MaxRange) ? Target : Caster;
+		const FVector Center = Middle->GetActorLocation();
+		const float Seconds = Launch(*Caster, Middle, Center);
+		// Who stands there when it goes off counts, not who stood there when the key was pressed.
+		FTimerHandle Timer;
+		Caster->GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(Caster, [Caster, Center, Radius = Radius, Damage = Damage]()
 		{
-			ApplyEffectDamage(Hit, -Damage, Caster);
-		}
-		UE_LOG(LogMMO, Verbose, TEXT("%s AOE at %s hit %d enemies for %.0f"),
-			*Caster->GetName(), *Center.ToCompactString(), Hits.Num(), Damage);
+			TArray<AActor*> Hits;
+			GatherHostilesInRadius(Caster, Caster, Center, Radius, Hits);
+			for (AActor* Hit : Hits) { ApplyEffectDamage(Hit, -Damage, Caster); }
+		}), FMath::Max(0.01f, Seconds), false);
 	}
-
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Heal (key 4)
-// ---------------------------------------------------------------------------------------------
+// ---- 4: heal ----------------------------------------------------------------------------------
+
 UMMOHealAbility::UMMOHealAbility()
 {
-	CooldownSeconds = 5.0f;
-	Action = EMMOAction::None; // the cast itself is the gesture
-	DisplayName = NSLOCTEXT("MMO", "Ability_Heal", "Heilung");
+	CooldownSeconds = 5.f;
 	ManaCost = 30.f;
-	CastTime = 1.5f; // channelled heal — shows a cast bar
+	CastTime = 1.5f;
+	DisplayName = NSLOCTEXT("MMO", "Ability_Heal", "Heilung");
+	Description = NSLOCTEXT("MMO", "Ability_Heal_Desc", "Heilt ein befreundetes Ziel, sonst dich selbst.");
+	Symbol = uint8(EMMOIcon::Heal);
+	SymbolColor = FLinearColor(0.25f, 0.9f, 0.35f);
+	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Heal");
 }
 
 void UMMOHealAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
-	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
-	if (Caster)
+	if (AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo))
 	{
-		// Heal a friendly (non-hostile, alive AUnitBase) target if selected and in range; otherwise self.
 		AActor* Target = GetTargetActor(ActorInfo);
-		const AUnitBase* TargetUnit = Cast<AUnitBase>(Target);
-		const bool bFriendlyTarget = TargetUnit && !IsHostile(Caster, Target)
-			&& TargetUnit->Attributes && TargetUnit->Attributes->GetHealth() > 0.f
-			&& IsInRange(Caster, Target, MaxRange);
-
-		AActor* HealTarget = bFriendlyTarget ? Target : Cast<AActor>(Caster);
-		ApplyEffectDamage(HealTarget, +HealAmount, Caster); // positive EffectDamage = heal
-		UE_LOG(LogMMO, Verbose, TEXT("%s heal -> %s for %.0f"), *Caster->GetName(), *HealTarget->GetName(), HealAmount);
+		const AUnitBase* Unit = Cast<AUnitBase>(Target);
+		const bool bFriend = Unit && !IsHostile(Caster, Target) && Unit->Attributes && Unit->Attributes->GetHealth() > 0.f && IsInRange(Caster, Target, MaxRange);
+		AActor* Healed = bFriend ? Target : Caster;
+		Launch(*Caster, Healed, Healed->GetActorLocation());
+		ApplyEffectDamage(Healed, HealAmount, Caster);
 	}
-
-	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Heavy Shot (key 5)
-// ---------------------------------------------------------------------------------------------
-UMMOHeavyShotAbility::UMMOHeavyShotAbility()
-{
-	CooldownSeconds = 8.0f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_HeavyShot", "Schwerer Schuss");
-	ManaCost = 40.f;
-	CastTime = 2.0f; // heavy wind-up — shows a cast bar
-
-	static ConstructorHelpers::FClassFinder<AProjectile> ProjBP(
-		TEXT("/RTSUnitTemplate/RTSUnitTemplate/Blueprints/Actors/Projectile/BP_Projectile_4"));
-	if (ProjBP.Succeeded())
-	{
-		ProjectileClass = ProjBP.Class;
-	}
-}
-
-void UMMOHeavyShotAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
-	const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
-{
-	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-
-	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
-	AActor* Target = GetTargetActor(ActorInfo);
-
-	if (Caster && Target && IsHostile(Caster, Target) && IsInRange(Caster, Target, MaxRange))
-	{
-		if (ProjectileClass)
-		{
-			SpawnProjectileFromClass(Target->GetActorLocation(), Caster, ProjectileClass,
-				1, 1, 0.f, false, false, 60.f, 1.6f); // bigger projectile
-		}
-		ApplyEffectDamage(Target, -Damage, Caster);
-		UE_LOG(LogMMO, Verbose, TEXT("%s heavy shot -> %s for %.0f"), *Caster->GetName(), *Target->GetName(), Damage);
-	}
-
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }

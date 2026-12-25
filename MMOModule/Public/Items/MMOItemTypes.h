@@ -23,7 +23,22 @@ enum class EMMOEquipSlot : uint8
 	Ring1,
 	Ring2,
 	Belt,
+	Weapon,
 	None UMETA(Hidden)
+};
+
+constexpr int32 MMONumEquipSlots = int32(EMMOEquipSlot::None);
+
+/** What the hands hold. Decides which movements an ability uses. */
+UENUM(BlueprintType)
+enum class EMMOWeaponStyle : uint8
+{
+	Unarmed,
+	Sword,
+	Staff,
+	Bow,
+	/** The weapon of the WeaponModule component, while no weapon item is worn. */
+	Gun
 };
 
 /** True for slots whose item shows a mesh on the character. */
@@ -121,6 +136,19 @@ struct MMOMODULE_API FMMOItemLook
 	float Glow = 0.f;
 };
 
+/** One mesh of an item, fixed to a bone. */
+USTRUCT(BlueprintType)
+struct MMOMODULE_API FMMOItemPart
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Part") TObjectPtr<UStaticMesh> Mesh;
+	/** Bone or socket of the character. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Part") FName Bone;
+	/** Relative to the bone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Part") FTransform Offset;
+};
+
 /**
  * One item definition (a DataTable row). Kept deliberately small: a slot, an optional visual, a couple
  * of stat bonuses, and — for belts — extra bag slots.
@@ -164,6 +192,32 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 	/** For VisualMode Material. Works on Helmet, Chest, Gloves and Belt. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual", meta = (EditCondition = "VisualMode == EMMOEquipVisualMode::Material"))
 	FMMOItemLook Look;
+
+	/**
+	 * Meshes worn on top of whatever VisualMode does, in any number and for every slot. Their materials receive the Look as
+	 * custom primitive data: 0-2 colour, 3 metallic, 4 roughness, 5 glow, 6 pattern, 7 fade-in.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
+	TArray<FMMOItemPart> Parts;
+
+	/** Shown in slots. Without one the interface draws a symbol that fits slot and pattern. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
+	TObjectPtr<UTexture2D> Icon;
+
+	// --- Weapon ---
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Weapon", meta = (EditCondition = "Slot == EMMOEquipSlot::Weapon"))
+	EMMOWeaponStyle WeaponStyle = EMMOWeaponStyle::Sword;
+
+	/** Of one automatic attack. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Weapon", meta = (EditCondition = "Slot == EMMOEquipSlot::Weapon"))
+	float WeaponDamage = 12.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Weapon", meta = (EditCondition = "Slot == EMMOEquipSlot::Weapon", Units = "s"))
+	float WeaponInterval = 1.4f;
+
+	/** Up to 400 cm it is a blow, beyond that something flies. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Weapon", meta = (EditCondition = "Slot == EMMOEquipSlot::Weapon", Units = "cm"))
+	float WeaponRange = 280.f;
 
 	/** Socket on the character mesh to attach the visual to. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")

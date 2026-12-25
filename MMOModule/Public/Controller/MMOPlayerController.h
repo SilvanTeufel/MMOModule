@@ -83,7 +83,10 @@ public:
 	/** The living enemy under the mouse pointer. */
 	class AUnitBase* FindUnitUnderCursor() const;
 
+	/** Left mouse button held: the camera goes round the character. */
 	bool IsTurningCamera() const { return bTurningCamera; }
+	/** Right mouse button held: the mouse turns the character. With the left one as well he runs. */
+	bool IsSteering() const { return bSteering; }
 
 	/**
 	 * Optional external locomotion override (e.g. a Virtualizer omnidirectional treadmill). A source
@@ -101,6 +104,11 @@ protected:
 	void OnZoom(const FInputActionValue& Value);
 	void OnCameraDown();
 	void OnCameraUp();
+	void OnSteerDown();
+	void OnSteerUp();
+	/** The pointer disappears while a mouse button turns something and comes back where it was. */
+	void HoldPointer();
+	void ReleasePointer();
 	/** One "accept" key for every kind of request. */
 	void AcceptInvitation();
 
@@ -136,6 +144,11 @@ private:
 	TObjectPtr<UInputAction> ZoomAction;
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> CameraAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> SteerAction;
+	bool bSteering = false;
+	float SteerTravel = 0.f;
+	double SteerDownTime = 0.0;
 	int32 MappedRevision = 0;
 	uint64 HeldCommands = 0;
 	EMMOCommand Waiting;

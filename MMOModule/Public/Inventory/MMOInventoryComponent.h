@@ -19,7 +19,7 @@ DECLARE_MULTICAST_DELEGATE(FMMOOnBagChanged);
 /**
  * Character inventory + equipment.
  *
- * Seven equip slots (Helmet/Chest/Gloves visual, Necklace/Ring1/Ring2/Belt stat-only) plus a bag whose
+ * Eight equip slots (see EMMOEquipSlot) plus a bag whose
  * capacity is BaseBagSlots + the equipped belt's ExtraBagSlots. Equipping a visual item attaches its mesh
  * to a body socket in one of three modes (per item): an InstancedStaticMesh (cheapest — one instance per
  * player, the WeaponModule-style ISM approach), a plain StaticMesh component, or a SkeletalMesh that
@@ -52,7 +52,7 @@ public:
 
 	/** Bag slots before any belt bonus. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
-	int32 BaseBagSlots = 8;
+	int32 BaseBagSlots = 30;
 
 	/** Chance [0..1] that a kill drops a loot item into the bag (used by the progression component). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
@@ -73,6 +73,19 @@ public:
 	static constexpr int32 FirstLookIndex = 4;
 
 	void GetLookData(float (&Out)[NumLookFloats]) const;
+
+	/**
+	 * Attach the meshes of everything that is worn to Body, which may belong to somebody else than the owner (the figure
+	 * in the inventory window). Components are added to Out.
+	 */
+	void Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const;
+
+	/** Put on once when the character starts without a saved game. The rest goes into the bag. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	TArray<FName> StartItems;
+
+	/** Server: hand out StartItems, unless something was loaded or earned before. */
+	void GiveStartItems();
 
 	// --- API (server-authoritative) ---
 	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
@@ -200,16 +213,17 @@ private:
 	FMMOItemDef LookupItem(FName ItemId) const;
 	void ApplyStats(const FMMOItemDef& Item, bool bAdd);
 	void RebuildVisuals();
-	void AttachVisual(const FMMOItemDef& Item);
-	void DetachVisual(EMMOEquipSlot Slot);
 	USkeletalMeshComponent* GetCharacterMesh() const;
 
 	/** Ensure EquippedIds is sized to hold every slot. */
 	void EnsureEquippedSized();
 
-	/** Live visual components per visual slot (rebuilt from EquippedIds). */
+	/** Meshes on the character (rebuilt from EquippedIds). */
 	UPROPERTY(Transient)
-	TMap<EMMOEquipSlot, TObjectPtr<USceneComponent>> VisualComps;
+	TArray<TObjectPtr<USceneComponent>> VisualComps;
+	TArray<FName> DressedIds;
+	/** New meshes appear bit by bit. */
+	float PartsFade = 1.f;
 
 	/** One painted-on piece. While Item differs from what is equipped it fades out, then the new one fades in. */
 	struct FLookState
