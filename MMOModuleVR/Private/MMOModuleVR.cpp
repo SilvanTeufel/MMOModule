@@ -3,6 +3,9 @@
 #include "MMOModuleVR.h"
 #include "System/MMOViewModeSubsystem.h"
 #include "Core/MMOTypes.h"
+#include "Engine/World.h"
+#include "Misc/CoreDelegates.h"
+#include "MMOVRRigComponent.h"
 
 #define LOCTEXT_NAMESPACE "FMMOModuleVR"
 
@@ -10,15 +13,21 @@ DEFINE_LOG_CATEGORY(LogMMOVR);
 
 void FMMOModuleVR::StartupModule()
 {
-	// M6 registers UMMOVRRigComponent here:
-	//   UMMOViewModeSubsystem::RegisterViewModeProvider(EMMOViewMode::VR, UMMOVRRigComponent::StaticClass());
-	// Until then the module loads and does nothing, so EMMOViewMode::VR stays unavailable
-	// rather than half-working.
-	UE_LOG(LogMMOVR, Log, TEXT("MMOModuleVR started (no rig registered yet — M6)."));
+	UMMOViewModeSubsystem::RegisterViewModeProvider(EMMOViewMode::VR, UMMOVRRigComponent::StaticClass());
+	// OpenXR takes the buttons only before a session starts: when the engine is ready, and again before every game, because
+	// the end of a session forgets them.
+	EngineReady = FCoreDelegates::OnPostEngineInit.AddLambda([]() { FMMOVRInput::Get().Create(); FMMOVRInput::Get().Attach(); });
+	WorldMade = FWorldDelegates::OnPreWorldInitialization.AddLambda([](UWorld* World, const UWorld::InitializationValues)
+	{
+		if (World && World->IsGameWorld() && FMMOVRInput::Get().Context) { FMMOVRInput::Get().Attach(); }
+	});
 }
 
 void FMMOModuleVR::ShutdownModule()
 {
+	FCoreDelegates::OnPostEngineInit.Remove(EngineReady);
+	FWorldDelegates::OnPreWorldInitialization.Remove(WorldMade);
+	FMMOVRInput::Get().Release();
 	UMMOViewModeSubsystem::UnregisterViewModeProvider(EMMOViewMode::VR);
 }
 
