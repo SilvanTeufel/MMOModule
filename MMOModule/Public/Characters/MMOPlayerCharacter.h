@@ -8,6 +8,7 @@
 #include "Core/MMOVRPoseState.h"
 #include "Net/MMONetTypes.h"
 #include "Mass/MMOMovementFragments.h"
+#include "Animation/MMOAnimInstance.h"
 #include "MMOPlayerCharacter.generated.h"
 
 class USpringArmComponent;
@@ -55,6 +56,8 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual bool ReplicateSubobjects(UActorChannel* Channel, FOutBunch* Bunch, FReplicationFlags* RepFlags) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UFUNCTION(BlueprintPure, Category = "MMO")
@@ -125,6 +128,56 @@ public:
 
 	/** Player-to-player trading. */
 	UMMOTradeComponent* GetTrade() const { return Trade; }
+
+	// ---- Mounts and interaction --------------------------------------------------------------
+
+	/** What this player rides, or null. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Mount")
+	class AMMOMount* GetMount() const { return Mount; }
+
+	/** Rides along without steering. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Mount")
+	bool IsPassenger() const { return Mount && MountSeat > 0; }
+
+	/** Every machine: called by the mount when this player gets on or off. */
+	void SetMountLocal(class AMMOMount* NewMount, int32 Seat);
+
+	/** Every machine: called by the mount after it moved. Carries a passenger along and seats the body. */
+	void UpdateSeat();
+
+	/** Server: put the pawn somewhere at once. The owning client follows with the next acknowledgement. */
+	void TeleportServer(const FVector& Location);
+
+	/** Nearest mount with a free seat, item or vendor within reach, or null. The mount itself while mounted. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Interaction")
+	AActor* FindInteractable() const;
+
+	/** Client entry for the interact key: get on or off, pick up. Vendors open on the client, see the controller. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Interaction")
+	void Server_Interact(AActor* Thing);
+
+	// ---- Animation -----------------------------------------------------------------------------
+
+	/** What UMMOAnimInstance plays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Animation")
+	TObjectPtr<class UMMOAnimSet> AnimSet;
+	const class UMMOAnimSet* GetAnimSet() const { return AnimSet; }
+
+	/** Server: everybody nearby sees this movement. Lost ones do not matter. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void Multicast_Act(EMMOAction Action);
+
+	// ---- Distant look ------------------------------------------------------------------------
+
+	class UMMOCrowdLook* GetCrowdLook() const { return CrowdLook; }
+
+	/** Client: true hides the skeletal mesh because UMMOCrowdSubsystem draws an instance instead. */
+	void SetCrowdBody(bool bCrowd);
+	bool IsCrowdBody() const { return bCrowdBody; }
+
+	/** The instanced double for the distance. Empty = always skeletal. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
+	TObjectPtr<class UMMOCrowdLook> CrowdLook;
 
 	// ---- Vendor / store --------------------------------------------------------------------
 
@@ -216,7 +269,7 @@ public:
 
 	// ---- Death / respawn (Task 3, all MMOModule-side) ---------------------------------------
 
-	/** Seconds the body stays frozen/hidden after a lethal hit before it reappears at a PlayerStart. */
+	/** Seconds the body lies where it fell before it reappears at a PlayerStart. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Stats")
 	float RespawnDelay = 3.f;
 
@@ -351,6 +404,9 @@ public:
 	 */
 	bool DequeueServerCommand(FMMOInputCmd& Out);
 
+	/** Server: queue input commands for replay (the body of Server_SendCommands; the load test uses it directly). */
+	void EnqueueCommands(TConstArrayView<FMMOInputCmd> Cmds);
+
 	/** Server: seq of the last command the processor consumed (for the ack). */
 	uint16 GetLastProcessedSeq() const { return LastProcessedSeq; }
 
@@ -373,6 +429,20 @@ public:
 	void SetClientPredictedLocation(const FVector& Loc) { ClientPredictedLocation = Loc; bHasClientPrediction = true; }
 
 private:
+	UPROPERTY(Transient)
+	TObjectPtr<class AMMOMount> Mount;
+
+	int32 MountSeat = INDEX_NONE;
+	bool bMoveParamsDirty = false;
+	bool bCrowdBody = false;
+	FTransform StandingMesh;
+
+	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
+	void RefreshMoveParams();
+
+	/** Server: attacks are made on foot. */
+	void DismountToAct();
+
 	/** Held button bits (edge-driven via SetInputButton) and the per-frame input sequence. */
 	uint8 PendingButtons = 0;
 	uint16 InputSeqCounter = 0;
@@ -406,9 +476,24 @@ private:
 	FVector ClientPredictedLocation = FVector::ZeroVector;
 	bool bHasClientPrediction = false;
 
-	/** Non-owning client: where the server says this pawn is. Tick interpolates toward it. */
-	FVector InterpTargetLocation = FVector::ZeroVector;
-	bool bHasInterpTarget = false;
+	/** Non-owning client: received positions, shown a little late so there is always a next one to move to. */
+	struct FMoveSnapshot
+	{
+		double Time = 0.0;
+		FVector Location = FVector::ZeroVector;
+		float Yaw = 0.f;
+	};
+	TArray<FMoveSnapshot> Snapshots;
+	float SnapshotInterval = 0.1f;
+	void UpdateInterpolation(float DeltaSeconds);
+
+	/** Server: when the owner last got a movement acknowledgement, and the health it last saw. */
+	double LastAckTime = 0.0;
+	float LastSentHealth = 0.f;
+
+	/** Server: fixed steps the client may still consume. Refilled in real time, so a faster clock gains nothing. */
+	float StepBudget = 0.f;
+	double StepBudgetTime = 0.0;
 
 	/** Reconcile the local prediction against the just-received server state. */
 	void ReconcileWithServer();
@@ -460,14 +545,21 @@ protected:
 	UFUNCTION(Server, Unreliable)
 	void Server_SendCommands(const TArray<FMMOInputCmd>& Cmds);
 
-	/** Server authoritative move state. Owner reconciles against it; others interpolate to it. */
-	UPROPERTY(ReplicatedUsing = OnRep_ServerMove)
+	/**
+	 * Server authoritative move state. Only the owner needs it, about 15 times a second, so it travels in its own small
+	 * RPC: replicating it as a property made the server compare the whole pawn with all its components for
+	 * every movement step. Other clients read the position from the unit stream, see UpdateInterpolation.
+	 */
+	UPROPERTY(Transient)
 	FMMOMoveState MMOServerMove;
 
-	UFUNCTION()
-	void OnRep_ServerMove();
+	UFUNCTION(Client, Unreliable)
+	void Client_MoveAck(FMMOMoveState State);
 
 private:
+	/** Server: point the weapon at a location and pull the trigger. */
+	void FirePrimaryAt(const FVector& AimLocation);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USpringArmComponent> SpringArm;
 

@@ -13,6 +13,7 @@
 
 #include "NavigationSystem.h"
 #include "NavigationData.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -99,6 +100,7 @@ void UMMOPlayerLocomotionProcessor::ConfigureQueries(const TSharedRef<FMassEntit
 	// ReadWrite, not ReadOnly: we call SetActorLocation, and a const view hands back a
 	// const AActor*.
 	EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
+	EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
 
 	// Dead players stop moving; the RTS death pipeline owns that tag already.
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
@@ -129,7 +131,8 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 
 	float Speed = Params.WalkSpeed;
 	if (Input.HasButton(EMMOInputButton::Sprint))      Speed = Params.SprintSpeed;
-	else if (Input.HasButton(EMMOInputButton::Crouch)) Speed = Params.CrouchSpeed;
+	else if (Input.HasButton(EMMOInputButton::Crouch) && !Params.bCanFly) Speed = Params.CrouchSpeed;
+	if (In.Y < 0.f) { Speed = FMath::Min(Speed, Params.WalkSpeed) * 0.65f; } // walking backwards, never a sprint
 
 	// Input is camera-relative: X = right, Y = forward.
 	const FRotator YawOnly(0.f, Input.ViewYaw, 0.f);
@@ -167,15 +170,45 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	if (NavSys)
 	{
 		FNavLocation Projected;
-		if (NavSys->ProjectPointToNavigation(NewLocation, Projected, Params.NavProjectionExtent))
+		// From the air the ground is far below the usual reach.
+		const FVector Extent = Params.NavProjectionExtent + FVector(0.f, 0.f, Params.bCanFly ? Params.MaxAltitude : 0.f);
+		if (NavSys->ProjectPointToNavigation(NewLocation, Projected, Extent))
 		{
 			GroundZ = Projected.Location.Z;
+			Loco.LastGroundZ = GroundZ;
+			Loco.bGroundKnown = true;
+		}
+	}
+
+	if (!Loco.bGroundKnown)
+	{
+		// Right after joining the navmesh may not be there yet; do not stand in the floor until it is.
+		const UWorld* World = NavContext ? NavContext->GetWorld() : nullptr;
+		FHitResult Hit;
+		if (World && World->LineTraceSingleByObjectType(Hit, NewLocation + FVector(0.f, 0.f, 200.f), NewLocation - FVector(0.f, 0.f, 2000.f),
+			FCollisionObjectQueryParams(ECC_WorldStatic)))
+		{
+			GroundZ = Hit.Location.Z;
 			Loco.LastGroundZ = GroundZ;
 		}
 	}
 
 	// ---- Vertical: ballistic against the navmesh height --------------------------------
 	const float FloorZ = GroundZ + Params.HalfHeight;
+
+	if (Params.bCanFly)
+	{
+		// No momentum, so nothing has to be carried from step to step but the height itself.
+		const float Lift = (Input.HasButton(EMMOInputButton::Jump) ? 1.f : 0.f) - (Input.HasButton(EMMOInputButton::Crouch) ? 1.f : 0.f);
+		const float Height = Loco.bGrounded && Lift <= 0.f ? FloorZ : NewLocation.Z + Lift * Params.ClimbSpeed * StepSeconds;
+		NewLocation.Z = FMath::Clamp(Height, FloorZ, FloorZ + Params.MaxAltitude);
+		Loco.bGrounded = NewLocation.Z <= FloorZ + 1.f;
+		Loco.VelocityZ = 0.f;
+		Loco.Mode = Loco.bGrounded ? EMMOLocomotionMode::Walking : EMMOLocomotionMode::Falling;
+		InOutLocation = NewLocation;
+		++Loco.StepCounter;
+		return;
+	}
 
 	if (Loco.bGrounded && Input.HasButton(EMMOInputButton::Jump))
 	{
@@ -233,6 +266,7 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 		const TArrayView<FMMOLocomotionFragment> Locos = Ctx.GetMutableFragmentView<FMMOLocomotionFragment>();
 		const TConstArrayView<FMMOLocomotionParamsFragment> ParamsList = Ctx.GetFragmentView<FMMOLocomotionParamsFragment>();
 		const TArrayView<FTransformFragment> Transforms = Ctx.GetMutableFragmentView<FTransformFragment>();
+		const TArrayView<FMassAgentCharacteristicsFragment> Characteristics = Ctx.GetMutableFragmentView<FMassAgentCharacteristicsFragment>();
 		const TArrayView<FMassActorFragment> Actors = Ctx.GetMutableFragmentView<FMassActorFragment>();
 
 		for (int32 i = 0; i < Num; ++i)
@@ -270,6 +304,26 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				}
 			}
 
+			// Passengers do not move, they are moved (AMMOMount). Their commands still count as consumed.
+			if (Character && Character->IsPassenger())
+			{
+				if (Character->HasAuthority() && !Character->IsLocallyControlled())
+				{
+					FMMOInputCmd Discard;
+					int32 DrainGuard = 0;
+					bool bAny = false;
+					while (DrainGuard++ < 256 && Character->DequeueServerCommand(Discard)) { bAny = true; }
+					if (bAny) { Character->PublishServerMove(Character->GetActorLocation(), 0.f, true, Character->GetLastProcessedSeq()); }
+				}
+				if (Character->HasAuthority())
+				{
+					// Other clients must know the seat's position, else a passenger who gets off appears where he got on.
+					Transforms[i].GetMutableTransform().SetLocation(Character->GetActorLocation());
+					if (Characteristics.Num() > 0) { Characteristics[i].PositionedTransform = Transforms[i].GetTransform(); }
+				}
+				continue;
+			}
+
 			// Three roles:
 			//   - Owning client (predict): run the accumulator, generate a command per frame,
 			//     record it for reconciliation. bPredicting && !bAuthority.
@@ -296,6 +350,7 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				: Transforms[i].GetMutableTransform().GetLocation();
 			const FVector PreLocation = Location;
 			bool bMoved = false;
+			FMMOPlayerInputFragment Facing = EffectiveInput;
 			uint16 AckSeq = 0; // set per-branch below
 
 			if (bAuthority && Character && !Character->IsLocallyControlled())
@@ -312,12 +367,13 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 					StepInput.ViewYaw = Cmd.ViewYaw;
 					StepInput.Buttons = Cmd.Buttons;
 
-					const int32 K = FMath::Max<int32>(1, Cmd.StepCount);
+					const int32 K = Cmd.StepCount; // already limited by DequeueServerCommand, may be 0
 					for (int32 s = 0; s < K; ++s)
 					{
 						SimulateStep(StepInput, Loco, Params, Location, StepSeconds, NavSys, World);
 					}
 					bMoved = true;
+					Facing = StepInput;
 				}
 				AckSeq = Character->GetLastProcessedSeq();
 
@@ -393,15 +449,21 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 
 			Transforms[i].GetMutableTransform().SetLocation(Location);
 
-			// Cosmetic body yaw: face the horizontal movement direction. Purely visual — it does
-			// not touch the position, so it stays out of the reconciliation entirely (a wrong
-			// facing for a frame is invisible next to a wrong position). Each machine computes it
-			// from the same deterministic motion, so facings agree without replication.
-			const FVector HorizDelta(Location.X - PreLocation.X, Location.Y - PreLocation.Y, 0.f);
-			const float DesiredYaw = (HorizDelta.SizeSquared() > 1.f)
-				? FMath::RadiansToDegrees(FMath::Atan2(HorizDelta.Y, HorizDelta.X))
-				: Loco.CurrentYaw;
+			// Cosmetic body yaw: along the view, into the direction of a side step, and backwards without turning
+			// round. It does not touch the position, so it stays out of the reconciliation. Host, owner and server
+			// compute it from the same input.
+			FVector2f Step = Facing.InputVector;
+			if (Step.Y < 0.f) { Step = -Step; }
+			const float Side = Step.IsNearlyZero(0.01f) ? 0.f : FMath::RadiansToDegrees(FMath::Atan2(Step.X, Step.Y));
+			const float DesiredYaw = Facing.ViewYaw + Side;
 			Loco.CurrentYaw = FMath::FixedTurn(Loco.CurrentYaw, DesiredYaw, 720.f * FrameDelta);
+			Transforms[i].GetMutableTransform().SetRotation(FQuat(FRotator(0.f, Loco.CurrentYaw, 0.f)));
+			if (Characteristics.Num() > 0)
+			{
+				// This, not the transform, is what the host sends to other clients. Its own movers keep it up to
+				// date, but they do not run for players.
+				Characteristics[i].PositionedTransform = Transforms[i].GetTransform();
+			}
 
 			if (MMOLocomotionCVars::WriteActor)
 			{

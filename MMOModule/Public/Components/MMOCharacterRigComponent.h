@@ -62,7 +62,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
 	FVector FirstPersonOffset = FVector(0.f, 0.f, 64.f);
 
+	/** On a mount the camera stands back farther. */
+	void SetExtraDistance(float Distance);
+
 private:
+	float ExtraDistance = 0.f;
+
 	void ApplyThirdPerson();
 	void ApplyFirstPerson();
 

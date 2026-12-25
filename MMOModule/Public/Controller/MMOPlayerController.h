@@ -7,8 +7,9 @@
 #include "Core/MMOTypes.h"
 #include "MMOPlayerController.generated.h"
 
-class UInputConfig;
+class UInputAction;
 class UInputMappingContext;
+enum class EMMOCommand : uint8;
 class AMMOPlayerCharacter;
 class UMMOTargetingComponent;
 struct FInputActionValue;
@@ -45,24 +46,44 @@ class MMOMODULE_API AMMOPlayerController : public ACustomControllerBase
 public:
 	AMMOPlayerController();
 
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	/** Print-string output has no place on a player's screen. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "MMO|UI")
+	bool bHideDebugMessages = true;
+	bool bHadDebugMessages = false;
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupInputComponent() override;
 	virtual void OnPossess(APawn* InPawn) override;
 
-	/** Reused from RTSUnitTemplate: a tag -> UInputAction map. Read-only use, no changes. */
-	UPROPERTY(EditDefaultsOnly, Category = "MMO|Input")
-	TObjectPtr<UInputConfig> InputConfig;
-
-	/** Keyboard/mouse and gamepad share this one — Enhanced Input resolves both. */
-	UPROPERTY(EditDefaultsOnly, Category = "MMO|Input")
-	TObjectPtr<UInputMappingContext> FlatMappingContext;
-
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Input")
 	int32 MappingPriority = 0;
 
+	/** Degrees per second while a turn key is held. */
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Input")
-	float LookSensitivity = 1.f;
+	float TurnRate = 170.f;
+
+	/** How fast the camera swings back behind the character once the mouse button is up. */
+	UPROPERTY(EditDefaultsOnly, Category = "MMO|Input")
+	float CameraReturnSpeed = 6.f;
+
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+
+	/** What the key does, also for the buttons of the menu. */
+	void RunCommand(EMMOCommand Command);
+
+	/** The next key pressed is bound to this command. Escape cancels. */
+	void WaitForKey(EMMOCommand Command);
+	/** The command waiting for a key, or Count. */
+	EMMOCommand GetWaitingCommand() const { return Waiting; }
+
+	/** The living enemy under the mouse pointer. */
+	class AUnitBase* FindUnitUnderCursor() const;
+
+	bool IsTurningCamera() const { return bTurningCamera; }
 
 	/**
 	 * Optional external locomotion override (e.g. a Virtualizer omnidirectional treadmill). A source
@@ -74,33 +95,14 @@ public:
 	void SetExternalMoveInput(FVector2f Move, float ViewYaw);
 
 protected:
-	void Input_Move(const FInputActionValue& Value);
-	void Input_Look(const FInputActionValue& Value);
-	void Input_Jump(const FInputActionValue& Value);
-	void Input_Sprint(const FInputActionValue& Value);
-	void Input_Crouch(const FInputActionValue& Value);
-	void Input_ToggleViewMode(const FInputActionValue& Value);
-	void Input_Zoom(const FInputActionValue& Value);
-	void Input_Attack(const FInputActionValue& Value);
-	void Input_CycleTarget(const FInputActionValue& Value);
-
-	/** Ability-bar keys 1..5 — thin wrappers so each maps to a fixed slot with the tag-bind helper. */
-	void Input_Ability1(const FInputActionValue& Value);
-	void Input_Ability2(const FInputActionValue& Value);
-	void Input_Ability3(const FInputActionValue& Value);
-	void Input_Ability4(const FInputActionValue& Value);
-	void Input_Ability5(const FInputActionValue& Value);
-	void Input_ToggleInventory(const FInputActionValue& Value);
-	void Input_ToggleStore(const FInputActionValue& Value);
-	void Input_ToggleQuestLog(const FInputActionValue& Value);
-	void Input_ToggleTalents(const FInputActionValue& Value);
-	void Input_PartyInvite(const FInputActionValue& Value);
-	void Input_PartyAccept(const FInputActionValue& Value);
-	void Input_PartyLeave(const FInputActionValue& Value);
-	void Input_DuelChallenge(const FInputActionValue& Value);
-	void Input_ToggleAchievements(const FInputActionValue& Value);
-	void Input_ToggleGuild(const FInputActionValue& Value);
-	void Input_TradeRequest(const FInputActionValue& Value);
+	void OnCommandDown(EMMOCommand Command);
+	void OnCommandUp(EMMOCommand Command);
+	void OnLook(const FInputActionValue& Value);
+	void OnZoom(const FInputActionValue& Value);
+	void OnCameraDown();
+	void OnCameraUp();
+	/** One "accept" key for every kind of request. */
+	void AcceptInvitation();
 
 	/** Tab targeting (client-side selection). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Targeting")
@@ -111,21 +113,41 @@ protected:
 	/** Keep MMOCharacter current from GetPawn(). Needed because OnPossess is authority-only. */
 	void ResolveMMOCharacter();
 
-	/**
-	 * Latest move axis, flushed to the entity once per Tick.
-	 *
-	 * Enhanced Input only fires Triggered while a key is held, so writing straight from the
-	 * handler would never deliver the "key released" edge and the entity would walk forever on
-	 * the last non-zero vector.
-	 */
-	FVector2f CachedMoveInput = FVector2f::ZeroVector;
-
 	/** External override state (see SetExternalMoveInput). Consumed + cleared each Tick. */
 	FVector2f ExternalMove = FVector2f::ZeroVector;
 	float ExternalViewYaw = 0.f;
 	bool bExternalMoveActive = false;
 
 private:
-	void BindTaggedAction(class UEnhancedInputComponent* EIC, const struct FGameplayTag& Tag,
-		ETriggerEvent Event, void (AMMOPlayerController::*Func)(const FInputActionValue&));
+	/** Maps the current keys. Built here and not from an asset, because the player can change every one of them. */
+	void BuildMapping();
+	void ShowCursor(bool bShow);
+	void UpdateView(float DeltaSeconds);
+	FVector2f GetMoveKeys() const;
+	bool IsHeld(EMMOCommand Command) const { return (HeldCommands & (1ull << uint8(Command))) != 0; }
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> Mapping;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInputAction>> CommandActions;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> LookAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> ZoomAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> CameraAction;
+	int32 MappedRevision = 0;
+	uint64 HeldCommands = 0;
+	EMMOCommand Waiting;
+
+	/** Where the character faces. The camera looks along it, plus the orbit while the mouse turns it. */
+	float Heading = 0.f;
+	float Orbit = 0.f;
+	float ViewPitch = -14.f;
+	FRotator LastView = FRotator(-1000.f, 0.f, 0.f);
+
+	bool bTurningCamera = false;
+	float CameraTravel = 0.f;
+	double CameraDownTime = 0.0;
+	FVector2D CursorBefore = FVector2D::ZeroVector;
 };

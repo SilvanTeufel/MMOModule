@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "Animation/MMOAnimInstance.h"
 #include "CoreMinimal.h"
 #include "GAS/GameplayAbilityBase.h"
 #include "MMOGameplayAbility.generated.h"
@@ -42,9 +43,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
 	bool bTriggersGCD = true;
 
+	/** What the caster's body does when the ability goes off. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
+	EMMOAction Action = EMMOAction::Shoot;
+
 	/** Display name shown on the action bar / tooltips / cast bar. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "MMO|Ability")
 	FText DisplayName;
+
+	/** Collect alive hostile AUnitBase within Radius of Center (server-side world scan). */
+	static void GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
+		const FVector& Center, float Radius, TArray<AActor*>& OutTargets);
 
 protected:
 	/** The casting player, or nullptr if the avatar is not an MMO player. */
@@ -65,7 +74,4 @@ protected:
 	 */
 	static void ApplyEffectDamage(AActor* Target, float SignedAmount, AActor* Instigator);
 
-	/** Collect alive hostile AUnitBase within Radius of Center (server-side world scan). */
-	static void GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
-		const FVector& Center, float Radius, TArray<AActor*>& OutTargets);
 };

@@ -4,8 +4,13 @@
 #include "Components/MMOInertMovementComponent.h"
 #include "Components/MMOCharacterRigComponent.h"
 #include "System/MMOViewModeSubsystem.h"
+#include "System/MMOServerUnit.h"
+#include "Abilities/MMOGameplayAbility.h"
 #include "Mass/MMOMovementFragments.h"
 #include "Mass/MassActorBindingComponent.h"
+#include "Mass/Replication/RTSWorldCacheSubsystem.h"
+#include "Mass/Replication/UnitClientBubbleInfo.h"
+#include "MassReplicationFragments.h"
 #include "Mass/UnitMassTag.h"
 #include "MassEntityManager.h"
 #include "GAS/AttributeSetBase.h"
@@ -28,7 +33,6 @@
 #include "GAS/GameplayAbilityBase.h"
 #include "GAS/GAS.h"
 #include "Abilities/MMOCoreAbilities.h"
-#include "Abilities/MMOGameplayAbility.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Persistence/MMOPersistenceComponent.h"
@@ -40,6 +44,11 @@
 #include "Guild/MMOGuildComponent.h"
 #include "Trade/MMOTradeComponent.h"
 #include "Store/MMOVendor.h"
+#include "World/MMOItemPickup.h"
+#include "World/MMOMount.h"
+#include "Visual/MMOCrowdLook.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Engine/ActorChannel.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/GameStateBase.h"
 
@@ -197,6 +206,10 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 
 void AMMOPlayerCharacter::BeginPlay()
 {
+	// RTSUnitTemplate destroys a unit some seconds after it died. A player is revived instead, and a
+	// despawn already on its way would delete the living pawn. Set here so no Blueprint default wins.
+	DestroyAfterDeath = false;
+
 	Super::BeginPlay();
 
 	// RTSUnitTemplate creates a unit's Mass entity from SetupMassOnActor, which is
@@ -225,6 +238,10 @@ void AMMOPlayerCharacter::BeginPlay()
 		MeshComp->SetHiddenInGame(false, true);
 		MeshComp->SetComponentTickEnabled(true);
 	}
+	MMOServerUnit::Reduce(*this);
+	// Units tick four times a second. A player sends input and glides between snapshots in Tick: every frame where
+	// somebody watches, and often enough on a server that casts end on time.
+	SetActorTickInterval(GetNetMode() == NM_DedicatedServer ? 0.1f : 0.f);
 
 	if (IsLocallyControlled())
 	{
@@ -252,6 +269,7 @@ namespace
 void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bMoveParamsDirty) { RefreshMoveParams(); }
 
 	// Role-gated, matching IsPredictingPawn: an AutonomousProxy predicts and sends; a SimulatedProxy
 	// interpolates. Using role (not IsLocallyControlled) keeps the owned pawn out of the interp
@@ -264,6 +282,10 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 	// gates out the ~6 s startup window where Health/MaxHealth are still 0 (that is not a death).
 	if (HasAuthority() && Attributes)
 	{
+		// The pawn itself replicates only a few times a second. A hit must show at once.
+		if (Attributes->GetHealth() < LastSentHealth) { ForceNetUpdate(); }
+		LastSentHealth = Attributes->GetHealth();
+
 		if (bIsDeadMMO)
 		{
 			// Respawn recovery window: hold at full health so a lingering attacker cannot re-kill
@@ -313,6 +335,10 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			FMassEntityHandle Entity;
 			if (GetMassEntityData(EM, Entity) && EM && Entity.IsSet() && EM->IsEntityValid(Entity))
 			{
+				// Every hit puts the unit through the host's state machine, which hands the detection tag back to
+				// whoever may attack. So "may attack" goes as well: it only means "acquires targets by itself".
+				CanAttack = false;
+				if (FMassAIStateFragment* State = EM->GetFragmentDataPtr<FMassAIStateFragment>(Entity)) { State->CanAttack = false; }
 				EditUnitDetection(false);
 				ResetTarget();
 				bRtsAutoAttackSuppressed = true;
@@ -327,14 +353,16 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			if (AutoAttackTimer >= AutoAttackInterval)
 			{
 				AActor* Target = CurrentTarget;
-				const AUnitBase* TargetUnit = Cast<AUnitBase>(Target);
+				AUnitBase* TargetUnit = Cast<AUnitBase>(Target);
 				const bool bHostile = TargetUnit && TargetUnit->Attributes
 					&& TargetUnit->Attributes->GetHealth() > 0.f
 					&& TargetUnit->TeamId != TeamId;
-				if (bHostile && FVector::Dist(GetActorLocation(), Target->GetActorLocation()) <= AutoAttackRange)
+				// On a mount a selected target alone must not throw the rider off.
+				if (bHostile && !Mount && FVector::Dist(GetActorLocation(), Target->GetActorLocation()) <= AutoAttackRange)
 				{
 					AutoAttackTimer = 0.f;
-					Server_FirePrimary_Implementation(Target->GetActorLocation());
+					Progression->MarkEngaged(TargetUnit);
+					FirePrimaryAt(Target->GetActorLocation());
 				}
 			}
 		}
@@ -400,29 +428,13 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			Server_SendCommands(Batch);
 		}
 	}
-	else if (LocalRole == ROLE_SimulatedProxy && bHasInterpTarget)
+	else if (LocalRole == ROLE_SimulatedProxy && IsPassenger())
 	{
-		// Other player's pawn on a client: the locomotion processor does NOT simulate it (no
-		// local input), so ease the actor toward the last server position. Fixed rate keeps it
-		// deterministic-looking without a velocity estimate.
-		const FVector Cur = GetActorLocation();
-		const FVector New = FMath::VInterpConstantTo(Cur, InterpTargetLocation, DeltaSeconds, 1200.f);
-		SetActorLocation(New, false, nullptr, ETeleportType::None);
-
-		// Cosmetic facing toward the direction it is being eased.
-		const FVector Step(New.X - Cur.X, New.Y - Cur.Y, 0.f);
-		if (Step.SizeSquared() > 1.f)
-		{
-			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Step.Y, Step.X));
-			SetActorRotation(FRotator(0.f, Yaw, 0.f), ETeleportType::None);
-		}
-
-		// Feed the interp velocity to the movement component so the AnimBP plays walk on other
-		// players' pawns too (the locomotion processor does not run for them).
-		if (UCharacterMovementComponent* CMC = GetCharacterMovement())
-		{
-			CMC->Velocity = Step / FMath::Max(DeltaSeconds, 1e-4f);
-		}
+		Snapshots.Reset(); // the seat moves him; old positions must not be played back after getting off
+	}
+	else if (LocalRole == ROLE_SimulatedProxy && !IsPassenger())
+	{
+		UpdateInterpolation(DeltaSeconds);
 	}
 
 	// Diagnostic (2026-07-17): the exclusion plan relies on FMassStateStopMovementTag being
@@ -545,7 +557,25 @@ void AMMOPlayerCharacter::Server_FirePrimary_Implementation(FVector_NetQuantize 
 	{
 		return;
 	}
+	DismountToAct();
+	// Aimed fire has no target. Whoever stands where the shot is aimed counts as engaged.
+	TArray<AActor*> Aimed;
+	UMMOGameplayAbility::GatherHostilesInRadius(this, this, AimLocation, 200.f, Aimed);
+	for (AActor* Hit : Aimed) { Progression->MarkEngaged(Cast<AUnitBase>(Hit)); }
+	FirePrimaryAt(AimLocation);
+}
 
+void AMMOPlayerCharacter::Multicast_Act_Implementation(EMMOAction Action)
+{
+	if (UMMOAnimInstance* Anim = GetNetMode() != NM_DedicatedServer && GetMesh() ? Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr)
+	{
+		Anim->PlayAction(Action);
+	}
+}
+
+void AMMOPlayerCharacter::FirePrimaryAt(const FVector& AimLocation)
+{
+	Multicast_Act(EMMOAction::Shoot);
 	// The ShootAbility reads its aim from FMassAITargetFragment::AbilityTargetLocation, which
 	// AGASUnit::FireMouseHitAbility writes from the hit — but only when the hit is a valid BLOCKING
 	// hit. Synthesize one at the aim point (the controller already traced the world for us).
@@ -664,14 +694,17 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		{
 			GCDEnd = Now + GCDDuration * Haste;
 		}
+		ForceNetUpdate(); // cooldown, mana and cast bar belong to the key press
 	};
 
+	DismountToAct();
 	const float AbilityCastTime = CDO ? FMath::Max(0.f, CDO->CastTime) : 0.f;
 	if (AbilityCastTime > 0.f)
 	{
 		// Begin a cast; the effect fires when it completes (Tick -> CompleteCast).
 		Commit();
 		ActiveCastSlot = Slot;
+		Multicast_Act(EMMOAction::Cast);
 		CastStartTime = Now;
 		CastEndTime = Now + AbilityCastTime;
 	}
@@ -681,6 +714,7 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		if (AbilitySystemComponent->TryActivateAbilityByClass(Ability))
 		{
 			Commit();
+			if (CDO) { Multicast_Act(CDO->Action); }
 		}
 	}
 }
@@ -700,11 +734,13 @@ void AMMOPlayerCharacter::CompleteCast()
 	if (MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot] && AbilitySystemComponent)
 	{
 		AbilitySystemComponent->TryActivateAbilityByClass(MMOAbilityBar[Slot]);
+		if (const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(MMOAbilityBar[Slot]->GetDefaultObject())) { Multicast_Act(CDO->Action); }
 	}
 }
 
 void AMMOPlayerCharacter::InterruptCast()
 {
+	if (HasAuthority() && ActiveCastSlot >= 0) { Multicast_Act(EMMOAction::None); }
 	ActiveCastSlot = -1;
 	CastStartTime = 0.f;
 	CastEndTime = 0.f;
@@ -792,6 +828,7 @@ void AMMOPlayerCharacter::HandleMMODeath()
 
 	bIsDeadMMO = true; // freezes input (ApplyPlayerInput) + the locomotion processor (IsMMODead)
 	InterruptCast();   // a death cancels any in-progress cast
+	DismountToAct();
 
 	// RTSUnitTemplate has already reacted to Health<=0 this same frame: PostGameplayEffectExecute
 	// called SwitchEntityTagByState(Dead) + DeadEffectsAndEvents(), so the Mass entity now carries
@@ -835,20 +872,9 @@ void AMMOPlayerCharacter::HandleMMODeath()
 	Attributes->SetAttributeHealth(DefaultMaxHealth);
 	UpdateEntityHealth(DefaultMaxHealth, Attributes->GetShield());
 
-	// 5) Drop the attacker's lock and our own command backlog, then teleport to a PlayerStart.
+	// 5) Lie there. FinishRespawn moves the pawn to a PlayerStart.
 	ResetTarget();
-	ServerCommandQueue.Reset();
-	PredictionBuffer.Reset();
-	UnackedCommands.Reset();
-
-	const FTransform SpawnXf = FindRespawnTransform();
-	const FVector SpawnLoc = SpawnXf.GetLocation();
-	ForcePredictionTo(SpawnLoc, 0.f, true);
-	SetActorRotation(SpawnXf.Rotator(), ETeleportType::TeleportPhysics);
-	PublishServerMove(SpawnLoc, 0.f, true, LastProcessedSeq);
-
-	UE_LOG(LogMMO, Log, TEXT("%s died — revived at %s, recovering for %.1fs."),
-		*GetName(), *SpawnLoc.ToCompactString(), RespawnDelay);
+	UE_LOG(LogMMO, Log, TEXT("%s died, back in %.1fs."), *GetName(), RespawnDelay);
 
 	// End the recovery window (unfreezes input). Health is held full until then by Tick.
 	GetWorldTimerManager().SetTimer(
@@ -861,7 +887,18 @@ void AMMOPlayerCharacter::FinishRespawn()
 	{
 		return;
 	}
-	bIsDeadMMO = false; // unfreeze; the pawn is already alive and standing at the PlayerStart
+	ServerCommandQueue.Reset();
+	PredictionBuffer.Reset();
+	UnackedCommands.Reset();
+
+	const FTransform SpawnXf = FindRespawnTransform();
+	const FVector SpawnLoc = SpawnXf.GetLocation();
+	ForcePredictionTo(SpawnLoc, 0.f, true);
+	SetActorRotation(SpawnXf.Rotator(), ETeleportType::TeleportPhysics);
+	PublishServerMove(SpawnLoc, 0.f, true, LastProcessedSeq);
+	ResetTarget(); // whoever still stands over the body lets go
+	bIsDeadMMO = false;
+	ForceNetUpdate();
 	UE_LOG(LogMMO, Log, TEXT("%s recovery complete — controllable again."), *GetName());
 }
 
@@ -967,6 +1004,11 @@ bool AMMOPlayerCharacter::IsPredictingPawn() const
 
 void AMMOPlayerCharacter::Server_SendCommands_Implementation(const TArray<FMMOInputCmd>& Cmds)
 {
+	EnqueueCommands(Cmds);
+}
+
+void AMMOPlayerCharacter::EnqueueCommands(TConstArrayView<FMMOInputCmd> Cmds)
+{
 	// Enqueue anything not yet processed and not already queued. Dedup is by LastProcessedSeq (not
 	// a highest-ever mark) so a RESENT command that filled a gap — one that arrived out of order
 	// after a loss — is still accepted. The old highest-ever dedup permanently dropped such gap
@@ -1024,6 +1066,18 @@ bool AMMOPlayerCharacter::DequeueServerCommand(FMMOInputCmd& Out)
 	Out = ServerCommandQueue[Idx];
 	ServerCommandQueue.RemoveAt(Idx, 1, EAllowShrinking::No);
 	LastProcessedSeq = Out.Seq;
+
+	// The client says how many steps a command lasts. Hold it to real time: ten percent of slack for clock
+	// drift, two seconds of reserve for hitches and packet bursts. What is over is not simulated, and the next
+	// acknowledgement pulls the client back.
+	const float StepsPerSecond = 1.f / FMath::Max(0.001f, UMMOModuleSettings::Get()->FixedStepSeconds);
+	const double Now = GetWorld()->GetTimeSeconds();
+	StepBudget = StepBudgetTime == 0.0 ? 2.f * StepsPerSecond
+		: FMath::Min(2.f * StepsPerSecond, StepBudget + float(Now - StepBudgetTime) * StepsPerSecond * 1.1f);
+	StepBudgetTime = Now;
+	const int32 Allowed = FMath::Min<int32>(FMath::Max<int32>(1, Out.StepCount), FMath::FloorToInt(StepBudget));
+	StepBudget -= Allowed;
+	Out.StepCount = static_cast<uint8>(Allowed);
 	return true;
 }
 
@@ -1061,6 +1115,8 @@ void AMMOPlayerCharacter::PublishServerMove(const FVector& Location, float Veloc
 		return;
 	}
 
+	const bool bJumped = FVector::DistSquared(MMOServerMove.Location, Location) > FMath::Square(200.f);
+
 	// Diagnostic (2026-07-17): catch a suspicious jump in the AUTHORITATIVE position. If the
 	// server itself publishes a big discontinuity, the client's rare teleport is server-side
 	// (a bad server value); if the server is always smooth, the corruption is client-side.
@@ -1079,20 +1135,84 @@ void AMMOPlayerCharacter::PublishServerMove(const FVector& Location, float Veloc
 	MMOServerMove.VelocityZ = VelocityZ;
 	MMOServerMove.bGrounded = bGrounded ? 1 : 0;
 	MMOServerMove.LastProcessedSeq = InAckSeq;
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!IsLocallyControlled() && GetNetConnection() && (bJumped || Now - LastAckTime >= 1.0 / 15.0))
+	{
+		LastAckTime = Now;
+		Client_MoveAck(MMOServerMove);
+	}
 }
 
-void AMMOPlayerCharacter::OnRep_ServerMove()
+void AMMOPlayerCharacter::Client_MoveAck_Implementation(FMMOMoveState State)
 {
 	if (IsPredictingPawn())
 	{
-		// Owning client: correct the local prediction.
+		MMOServerMove = State;
 		ReconcileWithServer();
 	}
-	else
+}
+
+void AMMOPlayerCharacter::UpdateInterpolation(float DeltaSeconds)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+
+	URTSWorldCacheSubsystem* Cache = GetWorld()->GetSubsystem<URTSWorldCacheSubsystem>();
+	const AUnitClientBubbleInfo* Bubble = Cache ? Cache->GetBubble(false) : nullptr;
+	FMassEntityManager* EM = nullptr;
+	FMassEntityHandle Entity;
+	if (Bubble && GetMassEntityData(EM, Entity) && EM && EM->IsEntityValid(Entity))
 	{
-		// Other client: this is where the pawn actually is. Tick eases toward it.
-		InterpTargetLocation = MMOServerMove.Location;
-		bHasInterpTarget = true;
+		const FMassNetworkIDFragment* Id = EM->GetFragmentDataPtr<FMassNetworkIDFragment>(Entity);
+		const int32 Index = Id ? Bubble->Agents.FindIndexByNetID(Id->NetID) : INDEX_NONE;
+		if (Index != INDEX_NONE)
+		{
+			const FUnitReplicationItem& Item = Bubble->Agents.Items[Index];
+			const FVector Location(Item.Location);
+			const float Yaw = FRotator::DecompressAxisFromShort(static_cast<uint16>(Item.PackedBits & 0xFFFF));
+			if (Snapshots.IsEmpty() || FVector::DistSquared(Snapshots.Last().Location, Location) > FMath::Square(1500.f))
+			{
+				Snapshots.Reset(); // first sight, or a respawn: appear there
+				Snapshots.Add({ Now, Location, Yaw });
+			}
+			else if (!Snapshots.Last().Location.Equals(Location, 0.5f) || FMath::Abs(FRotator::NormalizeAxis(Snapshots.Last().Yaw - Yaw)) > 1.f)
+			{
+				const double Gap = Now - Snapshots.Last().Time;
+				if (Gap < 0.6) { SnapshotInterval = FMath::Lerp(SnapshotInterval, FMath::Max(0.05f, float(Gap)), 0.2f); }
+				else
+				{
+					// It stood still until just now. Without this the first step would be spread over the whole pause.
+					FMoveSnapshot Hold = Snapshots.Last();
+					Hold.Time = Now - SnapshotInterval;
+					Snapshots.Add(Hold);
+				}
+				Snapshots.Add({ Now, Location, Yaw });
+			}
+		}
+	}
+	if (Snapshots.IsEmpty())
+	{
+		return;
+	}
+
+	const double ShowTime = Now - FMath::Clamp(1.5f * SnapshotInterval, 0.1f, 0.6f);
+	while (Snapshots.Num() > 1 && Snapshots[1].Time <= ShowTime) { Snapshots.RemoveAt(0, 1, EAllowShrinking::No); }
+
+	FVector Location = Snapshots[0].Location;
+	float Yaw = Snapshots[0].Yaw;
+	if (Snapshots.Num() > 1 && ShowTime > Snapshots[0].Time)
+	{
+		const float Alpha = (ShowTime - Snapshots[0].Time) / FMath::Max(1e-4, Snapshots[1].Time - Snapshots[0].Time);
+		Location = FMath::Lerp(Snapshots[0].Location, Snapshots[1].Location, Alpha);
+		Yaw += Alpha * FRotator::NormalizeAxis(Snapshots[1].Yaw - Yaw);
+	}
+
+	const FVector Velocity = (Location - GetActorLocation()) / FMath::Max(DeltaSeconds, 1e-4f);
+	SetActorLocationAndRotation(Location, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::None);
+	if (UCharacterMovementComponent* CMC = GetCharacterMovement())
+	{
+		// The locomotion processor does not run for this pawn; the AnimBP reads its walk speed from here.
+		CMC->Velocity = Velocity.SizeSquared() > FMath::Square(5000.f) ? FVector::ZeroVector : FMath::Lerp(CMC->Velocity, Velocity, 0.3f);
 	}
 }
 
@@ -1157,9 +1277,11 @@ void AMMOPlayerCharacter::ReconcileWithServer()
 
 	// If the acked command is no longer buffered (buffer overflowed), we cannot verify — accept
 	// the server and clear. Otherwise compare predicted-at-ack vs the server's result for it.
+	// An empty buffer means everything is acknowledged: a client that stands still has to be where the server
+	// says, else a teleport (respawn) would go unnoticed until the next key press.
 	const FVector PredictedAtAck = (AckIdx != INDEX_NONE)
 		? PredictionBuffer[AckIdx].LocationAfter
-		: MMOServerMove.Location;
+		: (PredictionBuffer.IsEmpty() && !IsPassenger()) ? GetActorLocation() : MMOServerMove.Location;
 
 	const float Error = FVector::Dist(PredictedAtAck, MMOServerMove.Location);
 
@@ -1261,10 +1383,6 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, VRPose, COND_SkipOwner);
 	DOREPLIFETIME(AMMOPlayerCharacter, ReplicatedViewMode);
 
-	// To everyone: the owner reconciles against it, other clients interpolate toward it. The
-	// owner still receives it — that is the whole point, it is the correction signal.
-	DOREPLIFETIME(AMMOPlayerCharacter, MMOServerMove);
-
 	// To everyone: drives the death presentation (hide corpse) and the owning client's input freeze.
 	DOREPLIFETIME(AMMOPlayerCharacter, bIsDeadMMO);
 
@@ -1280,6 +1398,182 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	// Owner only: the HUD offers the store toggle / prompt when this is set (the player is at a vendor).
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, CurrentVendor, COND_OwnerOnly);
+}
+
+void AMMOPlayerCharacter::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (HasAuthority() && Mount && Reason == EEndPlayReason::Destroyed) { Mount->RemoveRider(this); }
+	Super::EndPlay(Reason);
+}
+
+bool AMMOPlayerCharacter::ReplicateSubobjects(UActorChannel* Channel, FOutBunch* Bunch, FReplicationFlags* RepFlags)
+{
+	if (RepFlags->bNetOwner)
+	{
+		return Super::ReplicateSubobjects(Channel, Bunch, RepFlags);
+	}
+	// Weapon data, talents and quest log are only shown to their owner. With hundreds of players around, comparing
+	// them for every viewer was a good part of the server's time. The loop itself is AActor's.
+	bool bWrote = false;
+	for (UActorComponent* Component : GetReplicatedComponents())
+	{
+		if (!Component || Component == WeaponComp || Component == Talents || Component == Quests
+			|| Component->GetReplicationCondition() == COND_Never)
+		{
+			continue;
+		}
+		UActorChannel::SetCurrentSubObjectOwner(Component);
+		bWrote |= Component->ReplicateSubobjects(Channel, Bunch, RepFlags);
+		UActorChannel::SetCurrentSubObjectOwner(this);
+		bWrote |= Channel->ReplicateSubobject(Component, *Bunch, *RepFlags);
+	}
+	return bWrote;
+}
+
+// ---- Mounts and interaction --------------------------------------------------------------------
+
+void AMMOPlayerCharacter::TeleportServer(const FVector& Location)
+{
+	if (HasAuthority())
+	{
+		// Falls the rest of the way if this is above the ground.
+		ForcePredictionTo(Location, 0.f, false);
+		PublishServerMove(Location, 0.f, false, LastProcessedSeq);
+	}
+}
+
+void AMMOPlayerCharacter::RefreshMoveParams()
+{
+	FMassEntityManager* EM = nullptr;
+	FMassEntityHandle Entity;
+	FMMOLocomotionParamsFragment* Params = GetMassEntityData(EM, Entity) && EM && Entity.IsSet() && EM->IsEntityValid(Entity)
+		? EM->GetFragmentDataPtr<FMMOLocomotionParamsFragment>(Entity) : nullptr;
+	bMoveParamsDirty = Params == nullptr;
+	if (Params)
+	{
+		*Params = FMMOLocomotionParamsFragment();
+		if (Mount && MountSeat == 0)
+		{
+			Params->WalkSpeed = Mount->Speed;
+			Params->CrouchSpeed = Mount->Speed;
+			Params->SprintSpeed = Mount->SprintSpeed;
+			Params->bCanFly = Mount->bCanFly;
+			Params->ClimbSpeed = Mount->ClimbSpeed;
+			Params->MaxAltitude = Mount->MaxAltitude;
+		}
+	}
+}
+
+void AMMOPlayerCharacter::SetMountLocal(AMMOMount* NewMount, int32 Seat)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	const bool bWasMounted = Mount != nullptr;
+	Mount = NewMount;
+	MountSeat = Seat;
+	RefreshMoveParams();
+	Snapshots.Reset();
+	PredictionBuffer.Reset(); // recorded with other speeds, or before being carried along
+	if (HasAuthority()) { InterruptCast(); }
+
+	if (Rig && IsLocallyControlled()) { Rig->SetExtraDistance(Mount ? Mount->ExtraCameraDistance : 0.f); }
+	if (!Body || GetNetMode() == NM_DedicatedServer || bWasMounted == (Mount != nullptr))
+	{
+		return;
+	}
+	if (Mount)
+	{
+		StandingMesh = Body->GetRelativeTransform();
+	}
+	else
+	{
+		Body->SetRelativeTransform(StandingMesh);
+	}
+}
+
+void AMMOPlayerCharacter::UpdateSeat()
+{
+	if (!Mount)
+	{
+		return;
+	}
+	FVector Feet;
+	float Yaw;
+	Mount->GetSeatTransform(MountSeat, Feet, Yaw);
+	if (IsPassenger())
+	{
+		const FVector Location = Feet + FVector(0.f, 0.f, GetSimpleCollisionHalfHeight());
+		if (HasAuthority() || IsPredictingPawn()) { ForcePredictionTo(Location, 0.f, false); }
+		SetActorLocationAndRotation(Location, FRotator(0.f, Yaw, 0.f));
+	}
+	if (GetNetMode() != NM_DedicatedServer && GetMesh())
+	{
+		GetMesh()->SetWorldLocationAndRotation(Feet, FQuat(FRotator(0.f, Yaw, 0.f)) * StandingMesh.GetRotation());
+	}
+}
+
+void AMMOPlayerCharacter::DismountToAct()
+{
+	if (HasAuthority() && Mount) { Mount->RemoveRider(this); }
+}
+
+AActor* AMMOPlayerCharacter::FindInteractable() const
+{
+	if (Mount)
+	{
+		return Mount;
+	}
+	AActor* Best = CurrentVendor;
+	double BestDistance = CurrentVendor ? FVector::Dist2D(CurrentVendor->GetActorLocation(), GetActorLocation()) : TNumericLimits<double>::Max();
+	auto Consider = [&](AActor* Thing, float Reach)
+	{
+		const double Distance = FVector::Dist2D(Thing->GetActorLocation(), GetActorLocation());
+		if (Distance <= Reach && Distance < BestDistance
+			&& FMath::Abs(Thing->GetActorLocation().Z - GetActorLocation().Z) < 400.0)
+		{
+			Best = Thing;
+			BestDistance = Distance;
+		}
+	};
+	for (TActorIterator<AMMOMount> It(GetWorld()); It; ++It)
+	{
+		if (It->FindFreeSeat() != INDEX_NONE) { Consider(*It, It->InteractRadius); }
+	}
+	for (TActorIterator<AMMOItemPickup> It(GetWorld()); It; ++It)
+	{
+		if (It->IsAvailable()) { Consider(*It, It->InteractRadius); }
+	}
+	return Best;
+}
+
+void AMMOPlayerCharacter::Server_Interact_Implementation(AActor* Thing)
+{
+	if (bIsDeadMMO)
+	{
+		return;
+	}
+	if (Mount)
+	{
+		Mount->RemoveRider(this);
+	}
+	else if (AMMOMount* Ride = Cast<AMMOMount>(Thing))
+	{
+		// A little slack: the client saw both a moment ago.
+		if (FVector::Dist2D(Ride->GetActorLocation(), GetActorLocation()) <= Ride->InteractRadius + 200.f) { Ride->AddRider(this); }
+	}
+	else if (AMMOItemPickup* Pickup = Cast<AMMOItemPickup>(Thing))
+	{
+		Pickup->Collect(this);
+	}
+}
+
+void AMMOPlayerCharacter::SetCrowdBody(bool bCrowd)
+{
+	if (bCrowdBody != bCrowd && GetMesh())
+	{
+		bCrowdBody = bCrowd;
+		GetMesh()->SetVisibility(!bCrowd, true);
+		GetMesh()->SetComponentTickEnabled(!bCrowd);
+	}
 }
 
 void AMMOPlayerCharacter::SetCurrentVendor(AMMOVendor* Vendor)

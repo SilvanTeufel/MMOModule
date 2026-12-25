@@ -83,7 +83,42 @@ enum class EMMOEquipVisualMode : uint8
 	/** Plain static mesh component at a socket — simplest; use when ISM batching is not wanted. */
 	StaticMesh,
 	/** Skeletal mesh that follows the body animation via a leader pose — highest quality, heaviest. */
-	SkeletalMesh
+	SkeletalMesh,
+	/** No extra mesh: the body material paints the piece on (see FMMOItemLook) and fades it in. Costs nothing per player. */
+	Material
+};
+
+/** Surface relief a material piece uses, one channel each of the pattern texture. */
+UENUM(BlueprintType)
+enum class EMMOEquipPattern : uint8
+{
+	Leather,
+	Chain,
+	Plate,
+	Runes
+};
+
+/** How a piece of equipment looks when the body material draws it. */
+USTRUCT(BlueprintType)
+struct MMOMODULE_API FMMOItemLook
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	FLinearColor Color = FLinearColor(0.25f, 0.13f, 0.06f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	EMMOEquipPattern Pattern = EMMOEquipPattern::Leather;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "0", ClampMax = "1"))
+	float Metallic = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "0", ClampMax = "1"))
+	float Roughness = 0.7f;
+
+	/** Makes the pattern shine in the item's colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "0", ClampMax = "1"))
+	float Glow = 0.f;
 };
 
 /**
@@ -125,6 +160,10 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
 	TObjectPtr<USkeletalMesh> SkeletalMeshVisual;
+
+	/** For VisualMode Material. Works on Helmet, Chest, Gloves and Belt. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual", meta = (EditCondition = "VisualMode == EMMOEquipVisualMode::Material"))
+	FMMOItemLook Look;
 
 	/** Socket on the character mesh to attach the visual to. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")

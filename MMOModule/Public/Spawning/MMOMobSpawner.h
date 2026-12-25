@@ -55,13 +55,36 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	float SpawnZOffset = 120.f;
 
+	/** Farther than this from the spawner a mob gives up the chase and returns. 0 = never. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float LeashRadius = 2000.f;
+
 	/** State the mob starts in. Patrol lets its detection/aggro acquire the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	TEnumAsByte<UnitData::EState> InitialState = UnitData::Patrol;
 
+	/**
+	 * Server: spawn one mob as a full RTS/Mass unit at Location. This is the one place the runtime-spawn
+	 * recipe lives (deferred spawn, team/state, attributes, UnitIndex); returns null off-authority or when
+	 * the game mode is not an ARTSGameModeBase.
+	 */
+	static AUnitBase* SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
+		TEnumAsByte<UnitData::EState> State = UnitData::Patrol, float LeashRadius = 0.f, const FVector& Home = FVector::ZeroVector);
+
+	/** Mobs are out. False while no player is near, see UMMOModuleSettings::MobSleepRadius. */
+	bool IsAwake() const { return bAwake; }
+	int32 GetNumAlive() const;
+	const TArray<TWeakObjectPtr<AUnitBase>>& GetMobs() const { return Spawned; }
+
 private:
-	/** Prune dead/invalid entries, then spawn until MaxAlive. */
+	/** Prune dead/invalid entries, then refill the camp. */
 	void TopUp();
+
+	/** Twice a second: is a player near enough to need this camp? */
+	void CheckPlayers();
+	/** Sets out one mob per frame, so a camp never costs a hitch. */
+	void Refill();
+	bool IsPlayerNear(const FVector& Location, float Distance) const;
 
 	/** Spawn one mob via the RTS recipe. Returns the unit, or null on failure. */
 	AUnitBase* SpawnOne();
@@ -70,4 +93,8 @@ private:
 	TArray<TWeakObjectPtr<AUnitBase>> Spawned;
 
 	FTimerHandle TopUpTimer;
+	FTimerHandle CheckTimer;
+	FTimerHandle RefillTimer;
+	bool bAwake = false;
+	float LonelySeconds = 0.f;
 };

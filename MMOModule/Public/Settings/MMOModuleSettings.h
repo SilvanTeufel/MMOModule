@@ -48,6 +48,52 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Zone")
 	int32 DefaultLayerIndex = 0;
 
+	/**
+	 * A spawner with no player this near removes its mobs, and sets them out again once somebody approaches. Nobody can
+	 * see the difference as long as it lies beyond RelevancyRadius. 0 = mobs are always there.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (ClampMin = "0", Units = "cm"))
+	float MobSleepRadius = 10000.f;
+
+	// ---- Replication ----------------------------------------------------------------------
+
+	/** How far a player receives other units, in cm. The main lever for zone capacity. */
+	UPROPERTY(config, EditAnywhere, Category = "Replication", meta = (ClampMin = "1500.0", Units = "cm"))
+	float RelevancyRadius = 6000.f;
+
+	/**
+	 * Upper bound of other units per player; the nearest win. Keeps a crowded market square affordable:
+	 * without it the cost of N players in one spot grows with N squared. Group and target always count.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Replication", meta = (ClampMin = "20", ClampMax = "1000"))
+	int32 MaxRelevantUnits = 120;
+
+	/** Units inside this radius move at the full UnitStreamHz, farther ones at a third of it. Also the reach of effects. */
+	UPROPERTY(config, EditAnywhere, Category = "Replication", meta = (ClampMin = "500.0", Units = "cm"))
+	float NearRadius = 2500.f;
+
+	/** Movement updates per second for other units. */
+	UPROPERTY(config, EditAnywhere, Category = "Replication", meta = (ClampMin = "1.0", ClampMax = "30.0"))
+	float UnitStreamHz = 10.f;
+
+	/** How often a second each client is served with everything but RPCs. The clients take turns over the server frames. */
+	UPROPERTY(EditAnywhere, Config, Category = "Replication", meta = (ClampMin = "1"))
+	float ConnectionHz = 10.f;
+
+	/** Updates per second for the remaining state of other units (health, equipment, casts). */
+	UPROPERTY(config, EditAnywhere, Category = "Replication", meta = (ClampMin = "0.5", ClampMax = "30.0"))
+	float UnitActorHz = 1.f;
+
+	// ---- Rendering ------------------------------------------------------------------------
+
+	/** Other players nearer than this keep their skeletal mesh; the rest are instances with vertex animation. */
+	UPROPERTY(config, EditAnywhere, Category = "Rendering", meta = (ClampMin = "0", Units = "cm"))
+	float SkeletalRadius = 2000.f;
+
+	/** And never more than this many skeletal ones, however close they stand. */
+	UPROPERTY(config, EditAnywhere, Category = "Rendering", meta = (ClampMin = "0", ClampMax = "200"))
+	int32 MaxSkeletalPlayers = 25;
+
 	// ---- Persistence ----------------------------------------------------------------------
 
 	/**

@@ -17,12 +17,16 @@
 namespace
 {
 	const EMMOEquipSlot GVisualSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves };
+	/** Painted by the body material, in the order the material expects. */
+	const EMMOEquipSlot GLookSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves, EMMOEquipSlot::Belt };
 	constexpr int32 GNumSlots = (int32)EMMOEquipSlot::Belt + 1;
 }
 
 UMMOInventoryComponent::UMMOInventoryComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false;
+	// Ticks only while a look fades.
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
 	SetIsReplicatedByDefault(true);
 }
 
@@ -518,6 +522,12 @@ void UMMOInventoryComponent::OnRep_Equipped()
 void UMMOInventoryComponent::RebuildVisuals()
 {
 	EnsureEquippedSized();
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return; // nobody looks
+	}
+	SetComponentTickEnabled(true);
+	if (!bVisualsBuilt) { StepLooks(LookFadeSeconds * 2.f); } // seen for the first time: already dressed
 	// Tear down all visual pieces, then rebuild from the current equipped ids (equip changes are rare,
 	// so a full rebuild is simplest and avoids per-slot swap bookkeeping).
 	for (EMMOEquipSlot S : GVisualSlots)
@@ -530,13 +540,63 @@ void UMMOInventoryComponent::RebuildVisuals()
 		if (!Id.IsNone())
 		{
 			const FMMOItemDef Item = LookupItem(Id);
-			if (Item.IsValid() && MMOIsVisualSlot(Item.Slot))
+			if (Item.IsValid() && MMOIsVisualSlot(Item.Slot) && Item.VisualMode != EMMOEquipVisualMode::Material)
 			{
 				AttachVisual(Item);
 			}
 		}
 	}
 	bVisualsBuilt = true;
+}
+
+void UMMOInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, TickFunction);
+	if (StepLooks(DeltaTime)) { SetComponentTickEnabled(false); }
+}
+
+bool UMMOInventoryComponent::StepLooks(float DeltaTime)
+{
+	const float Step = DeltaTime / FMath::Max(0.01f, LookFadeSeconds);
+	bool bDone = true;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Looks); ++i)
+	{
+		FLookState& State = Looks[i];
+		const FName Wanted = GetEquippedId(GLookSlots[i]);
+		if (State.Item != Wanted)
+		{
+			State.Fade = FMath::Max(0.f, State.Fade - 2.f * Step);
+			if (State.Fade <= 0.f)
+			{
+				State.Item = Wanted;
+				State.Look = LookupItem(Wanted).Look;
+			}
+		}
+		const bool bPainted = !State.Item.IsNone() && LookupItem(State.Item).VisualMode == EMMOEquipVisualMode::Material;
+		if (State.Item == Wanted) { State.Fade = bPainted ? FMath::Min(1.f, State.Fade + Step) : 0.f; }
+		bDone &= State.Item == Wanted && (!bPainted || State.Fade >= 1.f);
+	}
+
+	if (USkeletalMeshComponent* Mesh = GetCharacterMesh())
+	{
+		float Data[NumLookFloats];
+		GetLookData(Data);
+		for (int32 i = 0; i < NumLookFloats; ++i) { Mesh->SetCustomPrimitiveDataFloat(FirstLookIndex + i, Data[i]); }
+	}
+	return bDone;
+}
+
+void UMMOInventoryComponent::GetLookData(float (&Out)[NumLookFloats]) const
+{
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Looks); ++i)
+	{
+		const FMMOItemLook& L = Looks[i].Look;
+		auto Bits = [](float V, int32 Max) { return FMath::RoundToInt(FMath::Clamp(V, 0.f, 1.f) * Max); };
+		// Whole numbers below 2^24 survive a float exactly.
+		Out[i * 2] = float(Bits(L.Color.R, 255) * 65536 + Bits(L.Color.G, 255) * 256 + Bits(L.Color.B, 255));
+		Out[i * 2 + 1] = float(int32(L.Pattern) + Bits(L.Metallic, 15) * 4 + Bits(L.Roughness, 15) * 64
+			+ Bits(L.Glow, 15) * 1024 + Bits(Looks[i].Fade, 63) * 16384);
+	}
 }
 
 void UMMOInventoryComponent::AttachVisual(const FMMOItemDef& Item)

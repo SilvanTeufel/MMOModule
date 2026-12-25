@@ -10,7 +10,6 @@
 #include "Components/WeaponComponent.h"
 #include "GAS/AttributeSetBase.h"
 #include "Net/UnrealNetwork.h"
-#include "EngineUtils.h"
 #include "MMOLog.h"
 
 UMMOProgressionComponent::UMMOProgressionComponent()
@@ -124,61 +123,40 @@ void UMMOProgressionComponent::RestoreState(int32 InLevel, int32 InXP)
 	OnRep_Progress();
 }
 
-void UMMOProgressionComponent::ShareXPWithParty(int32 KillXP)
+void UMMOProgressionComponent::ShareXPWithParty(int32 KillXP, const AUnitBase* Victim)
 {
-	AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
-	if (!Player || !Player->HasAuthority() || KillXP <= 0)
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	UMMOPartyComponent* Party = Player && Player->HasAuthority() ? Player->GetParty() : nullptr;
+	if (!Party || !Party->IsInParty() || KillXP <= 0)
 	{
 		return;
 	}
-	UMMOPartyComponent* Party = Player->GetParty();
-	if (!Party || !Party->IsInParty())
-	{
-		return; // solo — nothing to share
-	}
 	const int32 ShareXP = FMath::Max(1, FMath::RoundToInt(KillXP * SharedXPFraction));
-	const float RangeSq = SharedXPRange * SharedXPRange;
-	const FVector Origin = Player->GetActorLocation();
 	for (AMMOPlayerCharacter* Member : Party->GetPartyMembers())
 	{
-		if (!Member || Member == Player)
+		UMMOProgressionComponent* MemberProg = Member && Member != Player ? Member->GetProgression() : nullptr;
+		if (!MemberProg || (Victim && MemberProg->HasEngaged(Victim))
+			|| FVector::DistSquared(Player->GetActorLocation(), Member->GetActorLocation()) > FMath::Square(SharedXPRange))
 		{
 			continue;
 		}
-		if (FVector::DistSquared(Origin, Member->GetActorLocation()) > RangeSq)
-		{
-			continue;
-		}
-		if (UMMOProgressionComponent* MemberProg = Member->GetProgression())
-		{
-			MemberProg->GrantXP(ShareXP); // direct grant — does not re-trigger sharing
-		}
+		MemberProg->GrantXP(ShareXP); // direct grant, does not share again
 	}
 }
 
-void UMMOProgressionComponent::ShareQuestKillsWithParty(int32 Count)
+void UMMOProgressionComponent::ShareQuestKillsWithParty(int32 Count, const AUnitBase* Victim)
 {
-	AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
-	if (!Player || !Player->HasAuthority() || Count <= 0)
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	UMMOPartyComponent* Party = Player && Player->HasAuthority() ? Player->GetParty() : nullptr;
+	if (!Party || !Party->IsInParty() || Count <= 0)
 	{
 		return;
 	}
-	UMMOPartyComponent* Party = Player->GetParty();
-	if (!Party || !Party->IsInParty())
-	{
-		return;
-	}
-	const float NearSq = KillCreditRange * KillCreditRange; // members closer than this scanned it themselves
-	const FVector Origin = Player->GetActorLocation();
 	for (AMMOPlayerCharacter* Member : Party->GetPartyMembers())
 	{
-		if (!Member || Member == Player)
+		if (!Member || Member == Player || (Victim && Member->GetProgression() && Member->GetProgression()->HasEngaged(Victim)))
 		{
 			continue;
-		}
-		if (FVector::DistSquared(Origin, Member->GetActorLocation()) <= NearSq)
-		{
-			continue; // near member already credited these kills via its own scan
 		}
 		if (UMMOQuestComponent* MemberQuests = Member->GetQuests())
 		{
@@ -187,81 +165,88 @@ void UMMOProgressionComponent::ShareQuestKillsWithParty(int32 Count)
 	}
 }
 
+void UMMOProgressionComponent::MarkEngaged(AUnitBase* Unit)
+{
+	if (!Unit || Unit == GetOwner() || !GetOwner()->HasAuthority() || !Unit->Attributes || Unit->Attributes->GetHealth() <= 0.f)
+	{
+		return;
+	}
+	FEngagement& Engagement = Engaged.FindOrAdd(Unit);
+	Engagement.Time = GetWorld()->GetTimeSeconds();
+	Engagement.bCredited = false; // a revived opponent counts again
+}
+
+bool UMMOProgressionComponent::HasEngaged(const AUnitBase* Unit) const
+{
+	return Engaged.Contains(const_cast<AUnitBase*>(Unit));
+}
+
 void UMMOProgressionComponent::ScanKills()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	TArray<AUnitBase*, TInlineAllocator<8>> Dead;
+	for (auto It = Engaged.CreateIterator(); It; ++It)
+	{
+		AUnitBase* Unit = It->Key.Get();
+		FEngagement& Engagement = It->Value;
+		if (!Unit || !Unit->Attributes || Now - Engagement.Time > KillCreditSeconds)
+		{
+			It.RemoveCurrent(); // despawned or left alone; neither is a kill
+		}
+		else if (!Engagement.bCredited && Unit->Attributes->GetHealth() <= 0.f)
+		{
+			// The entry stays for a while: party members ask it whether this player fought the victim too.
+			Engagement.bCredited = true;
+			Engagement.Time = Now;
+			Dead.Add(Unit);
+		}
+	}
+	for (const AUnitBase* Victim : Dead) { CreditKill(Victim); }
+}
+
+void UMMOProgressionComponent::CreditKill(const AUnitBase* Victim)
 {
 	AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
 	if (!Player)
 	{
 		return;
 	}
-	const AUnitBase* SelfUnit = Player;
-	const int32 SelfTeam = SelfUnit->TeamId;
-	const FVector Origin = Player->GetActorLocation();
-	const float RangeSq = KillCreditRange * KillCreditRange;
+	GrantXP(XPPerKill);
+	ShareXPWithParty(XPPerKill, Victim);
+	ShareQuestKillsWithParty(1, Victim);
+	OnKillsCredited.Broadcast(1); // own quests and achievements
 
-	// 1) Credit kills among tracked hostiles that are now dead / gone.
-	int32 Kills = 0;
-	for (auto It = Tracked.CreateIterator(); It; ++It)
+	if (UWeaponComponent* Wallet = GoldPerKill > 0 ? Player->GetWeaponComponent() : nullptr)
 	{
-		const AUnitBase* U = It->Get();
-		if (!U || !U->Attributes || U->Attributes->GetHealth() <= 0.f)
-		{
-			++Kills;
-			It.RemoveCurrent();
-		}
+		Wallet->AddGold(GoldPerKill);
 	}
-	if (Kills > 0)
+
+	// One drop per kill and party, however many of its members fought the victim.
+	UMMOPartyComponent* Party = Player->GetParty();
+	const bool bInParty = Party && Party->IsInParty();
+	if (bInParty)
 	{
-		GrantXP(Kills * XPPerKill);
-		ShareXPWithParty(Kills * XPPerKill);  // party members nearby share the kill XP
-		ShareQuestKillsWithParty(Kills);      // distant party-mates get shared quest progress
-		OnKillsCredited.Broadcast(Kills);     // own quests (and anything else) tally from here
-
-		// Gold: a flat reward per kill into the WeaponModule wallet (funds the vendor economy).
-		if (GoldPerKill > 0)
+		for (const AMMOPlayerCharacter* Member : Party->GetPartyMembers())
 		{
-			if (UWeaponComponent* Wallet = Player->GetWeaponComponent())
+			if (Member && Member->GetUniqueID() < Player->GetUniqueID() && Member->GetProgression() && Member->GetProgression()->HasEngaged(Victim))
 			{
-				Wallet->AddGold(Kills * GoldPerKill);
-			}
-		}
-
-		// Loot: roll once per kill; in a party the drop is distributed (round-robin), else it is the
-		// killer's. Members receive it in their own bag.
-		if (UMMOInventoryComponent* Inv = Player->GetInventory())
-		{
-			UMMOPartyComponent* Party = Player->GetParty();
-			for (int32 k = 0; k < Kills; ++k)
-			{
-				const FName Dropped = Inv->RollLootId();
-				if (Dropped.IsNone())
-				{
-					continue;
-				}
-				AMMOPlayerCharacter* Recipient = (Party && Party->IsInParty())
-					? Party->NextLootRecipient(Player->GetActorLocation(), KillCreditRange) : Player;
-				UMMOInventoryComponent* RecvInv = Recipient ? Recipient->GetInventory() : Inv;
-				if (RecvInv && RecvInv->AddToBagById(Dropped))
-				{
-					UE_LOG(LogMMO, Log, TEXT("%s looted '%s' for %s (%d/%d bag)."),
-						*Player->GetName(), *Dropped.ToString(), *Recipient->GetName(), RecvInv->GetBagCount(), RecvInv->GetBagCapacity());
-				}
+				return;
 			}
 		}
 	}
-
-	// 2) Refresh the tracked set with alive hostiles in credit range.
-	for (TActorIterator<AUnitBase> ActorIt(GetWorld()); ActorIt; ++ActorIt)
+	UMMOInventoryComponent* Inv = Player->GetInventory();
+	const FName Dropped = Inv ? Inv->RollLootId() : NAME_None;
+	if (Dropped.IsNone())
 	{
-		AUnitBase* U = *ActorIt;
-		if (!U || U == Player || U->TeamId == SelfTeam || !U->Attributes || U->Attributes->GetHealth() <= 0.f)
-		{
-			continue;
-		}
-		if (FVector::DistSquared(Origin, U->GetActorLocation()) <= RangeSq)
-		{
-			Tracked.Add(U);
-		}
+		return;
+	}
+	AMMOPlayerCharacter* Recipient = bInParty ? Party->NextLootRecipient(Player->GetActorLocation(), SharedXPRange) : nullptr;
+	if (!Recipient) { Recipient = Player; }
+	UMMOInventoryComponent* RecvInv = Recipient->GetInventory();
+	if (RecvInv && RecvInv->AddToBagById(Dropped))
+	{
+		UE_LOG(LogMMO, Log, TEXT("%s looted '%s' for %s (%d/%d bag)."),
+			*Player->GetName(), *Dropped.ToString(), *Recipient->GetName(), RecvInv->GetBagCount(), RecvInv->GetBagCapacity());
 	}
 }
 
@@ -275,7 +260,7 @@ void UMMOProgressionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	}
 
 	ScanTimer += DeltaTime;
-	if (ScanTimer >= 0.5f)
+	if (ScanTimer >= 0.25f)
 	{
 		ScanTimer = 0.f;
 		ScanKills();

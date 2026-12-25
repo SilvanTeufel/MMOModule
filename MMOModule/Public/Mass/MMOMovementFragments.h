@@ -78,6 +78,9 @@ struct MMOMODULE_API FMMOLocomotionFragment : public FMassFragment
 	/** Ground height from the last successful navmesh projection. Fallback when a step misses. */
 	float LastGroundZ = 0.f;
 
+	/** LastGroundZ came from the navmesh at least once. */
+	bool bGroundKnown = false;
+
 	EMMOLocomotionMode Mode = EMMOLocomotionMode::Walking;
 
 	/** Leftover time carried into the next frame's fixed-step loop. */
@@ -115,4 +118,9 @@ struct MMOMODULE_API FMMOLocomotionParamsFragment : public FMassFragment
 
 	/** How far off-mesh a projection may reach before the step is refused. */
 	FVector NavProjectionExtent = FVector(80.f, 80.f, 250.f);
+
+	/** On a flying mount: jump climbs, crouch sinks, neither hovers. */
+	bool bCanFly = false;
+	float ClimbSpeed = 0.f;
+	float MaxAltitude = 0.f;
 };
