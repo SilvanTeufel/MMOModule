@@ -61,7 +61,7 @@ public:
 	void OnEscortFailed(FName QuestId);
 
 	/** Server: advance every active Kill objective by Count (own kills OR shared from a party-mate). */
-	void AdvanceKillQuests(int32 Count);
+	void AdvanceKillQuests(int32 Count, const AActor* Victim = nullptr);
 
 	/** Fires (server) when a quest is completed via turn-in. */
 	FMMOOnQuestCompleted OnQuestCompleted;
@@ -125,9 +125,6 @@ private:
 
 	/** True if the quest is Completed (for prerequisite checks). */
 	bool IsQuestCompleted(FName QuestId) const;
-
-	/** Server: bound to the progression kill delegate; advances active kill objectives. */
-	void HandleKillsCredited(int32 Count);
 
 	/** Server: bound to the inventory bag-changed delegate; recomputes Collect objective progress. */
 	void RefreshCollectObjectives();

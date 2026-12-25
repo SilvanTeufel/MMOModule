@@ -155,21 +155,28 @@ bool UMMOPartyComponent::AcceptInvite()
 		return false;
 	}
 	AMMOPlayerCharacter* Inviter = PendingInviter.Get();
-	UMMOPartyComponent* InviterParty = Inviter ? Inviter->GetParty() : nullptr;
-	if (!InviterParty)
+	if (Inviter && Join(*Inviter)) { return true; }
+	DeclineInvite();
+	return false;
+}
+
+bool UMMOPartyComponent::Join(AMMOPlayerCharacter& Leader)
+{
+	AMMOPlayerCharacter* Me = GetPlayer();
+	UMMOPartyComponent* Theirs = Leader.GetParty();
+	if (!Me || !Me->HasAuthority() || !Theirs || Theirs == this) { return false; }
+	if (Theirs->GetPartyMembers().Num() >= MaxMembers)
 	{
-		DeclineInvite();
+		Me->Client_Notice(NSLOCTEXT("MMO", "PartyFull", "Die Gruppe ist voll"));
 		return false;
 	}
-	// Form a new party on the inviter if they have none; the inviter leads it.
-	if (!InviterParty->PartyId.IsValid())
-	{
-		InviterParty->SetParty(FGuid::NewGuid(), /*bLeader*/true);
-	}
-	SetParty(InviterParty->PartyId, /*bLeader*/false);
+	if (IsInParty()) { LeaveParty(); }
+	if (!Theirs->PartyId.IsValid()) { Theirs->SetParty(FGuid::NewGuid(), /*bLeader*/true); }
+	SetParty(Theirs->PartyId, /*bLeader*/false);
+	LootMode = Theirs->LootMode;
 	PendingInviterName.Reset();
 	PendingInviter = nullptr;
-	UE_LOG(LogMMO, Log, TEXT("Party: %s joined %s's party (%s)."), *Me->GetName(), *Inviter->GetName(), *PartyId.ToString());
+	UE_LOG(LogMMO, Log, TEXT("Party: %s joined %s's party (%s)."), *Me->GetName(), *Leader.GetName(), *PartyId.ToString());
 	return true;
 }
 

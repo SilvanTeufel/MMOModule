@@ -65,6 +65,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Vendor|Quests")
 	TArray<FName> QuestsForOffer;
 
+	/** A quest board: offers the contracts of the map, see UMMOContractSubsystem, instead of wares. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Vendor|Quests")
+	bool bContractBoard = false;
+
 	UFUNCTION(BlueprintPure, Category = "MMO|Vendor")
 	const TArray<FName>& GetItemsForSale() const { return ItemsForSale; }
 

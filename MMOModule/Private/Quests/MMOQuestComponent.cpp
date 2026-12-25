@@ -1,6 +1,8 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Quests/MMOQuestComponent.h"
+#include "Quests/MMOContracts.h"
+#include "Spawning/MMOMobSpawner.h"
 #include "Quests/MMOQuestTextService.h"
 #include "Quests/MMOQuestTextLibrary.h"
 #include "Quests/MMOEscortNpc.h"
@@ -13,6 +15,7 @@
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Algo/Count.h"
 #include "Net/UnrealNetwork.h"
 #include "MMOLog.h"
 
@@ -36,10 +39,6 @@ void UMMOQuestComponent::BeginPlay()
 	{
 		if (AMMOPlayerCharacter* P = GetPlayer())
 		{
-			if (UMMOProgressionComponent* Prog = P->GetProgression())
-			{
-				Prog->OnKillsCredited.AddUObject(this, &UMMOQuestComponent::HandleKillsCredited);
-			}
 			if (UMMOInventoryComponent* Inv = P->GetInventory())
 			{
 				Inv->OnBagChanged.AddUObject(this, &UMMOQuestComponent::RefreshCollectObjectives);
@@ -92,7 +91,9 @@ FMMOQuestDef UMMOQuestComponent::GetQuestDef(FName QuestId) const
 			return Copy;
 		}
 	}
-	return FMMOQuestDef();
+	FMMOQuestDef Contract;
+	if (UMMOContractSubsystem* Contracts = UMMOContractSubsystem::Get(this)) { Contracts->MakeQuest(QuestId, Contract); }
+	return Contract;
 }
 
 bool UMMOQuestComponent::IsQuestCompleted(FName QuestId) const
@@ -111,6 +112,12 @@ bool UMMOQuestComponent::IsQuestAvailable(FName QuestId) const
 	if (!Def.IsValid())
 	{
 		return false;
+	}
+	if (!Def.Objective.KillTag.IsNone() && Def.bRepeatable)
+	{
+		const UMMOProgressionComponent* Progress = GetPlayer() ? GetPlayer()->GetProgression() : nullptr;
+		const int32 Taken = Algo::CountIf(ActiveQuests, [](const FMMOActiveQuest& Q) { return UMMOContractSubsystem::IsContract(Q.QuestId); });
+		if (!Progress || Progress->Level + UMMOContractSubsystem::LevelsAbove < Def.Level || Taken >= UMMOContractSubsystem::MaxActive) { return false; }
 	}
 	// Prerequisite chain gate.
 	return Def.RequiredQuestId.IsNone() || IsQuestCompleted(Def.RequiredQuestId);
@@ -143,7 +150,8 @@ bool UMMOQuestComponent::AcceptQuestInternal(FName QuestId, bool bBypassVendor)
 	if (!bBypassVendor)
 	{
 		const AMMOVendor* Vendor = P->GetCurrentVendor();
-		if (!Vendor || !Vendor->GetQuestsForOffer().Contains(QuestId))
+		const bool bOffered = Vendor && (UMMOContractSubsystem::IsContract(QuestId) ? Vendor->bContractBoard && IsQuestAvailable(QuestId) : Vendor->GetQuestsForOffer().Contains(QuestId));
+		if (!bOffered)
 		{
 			UE_LOG(LogMMO, Log, TEXT("Accept quest '%s' refused: not offered here."), *QuestId.ToString());
 			return false;
@@ -186,7 +194,7 @@ void UMMOQuestComponent::MaybeComplete(FMMOActiveQuest& Q, const FMMOQuestDef& D
 	}
 }
 
-void UMMOQuestComponent::AdvanceKillQuests(int32 Count)
+void UMMOQuestComponent::AdvanceKillQuests(int32 Count, const AActor* Victim)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || Count <= 0)
 	{
@@ -199,18 +207,13 @@ void UMMOQuestComponent::AdvanceKillQuests(int32 Count)
 			continue;
 		}
 		const FMMOQuestDef Def = GetQuestDef(Q.QuestId);
-		if (Def.Objective.Type != EMMOObjectiveType::Kill)
+		if (Def.Objective.Type != EMMOObjectiveType::Kill || (!Def.Objective.KillTag.IsNone() && !(Victim && Victim->ActorHasTag(Def.Objective.KillTag))))
 		{
 			continue;
 		}
 		Q.Progress = FMath::Min(Q.Progress + Count, FMath::Max(1, Def.Objective.Count));
 		MaybeComplete(Q, Def);
 	}
-}
-
-void UMMOQuestComponent::HandleKillsCredited(int32 Count)
-{
-	AdvanceKillQuests(Count); // own kills
 }
 
 void UMMOQuestComponent::RefreshCollectObjectives()
@@ -264,7 +267,12 @@ AActor* UMMOQuestComponent::GetQuestMarkerTarget(const FMMOActiveQuest& Q) const
 		}
 		return FindVendorById(Def.Objective.TalkToVendorId);
 	}
-	return nullptr; // Kill / Collect have no fixed world location
+	if (Def.Objective.Type == EMMOObjectiveType::Kill && !Def.Objective.KillTag.IsNone())
+	{
+		const UMMOContractSubsystem* Contracts = UMMOContractSubsystem::Get(this);
+		return Contracts ? Contracts->FindNearest(Def.Objective.KillTag, GetOwner()->GetActorLocation()) : nullptr;
+	}
+	return nullptr; // other Kill / Collect quests have no fixed world location
 }
 
 AMMOVendor* UMMOQuestComponent::FindVendorById(FName VendorId) const
@@ -404,6 +412,7 @@ bool UMMOQuestComponent::TurnInQuest(FName QuestId, int32 RewardChoice)
 		return false;
 	}
 	const FMMOQuestDef Def = GetQuestDef(QuestId);
+	if (!Def.IsValid() || (UMMOContractSubsystem::IsContract(QuestId) && !P->GetCurrentVendor()->bContractBoard)) { return false; }
 
 	// Resolve the reward item: a chosen one from RewardItemChoices, else the fixed RewardItemId.
 	FName RewardItem = Def.RewardItemId;
@@ -440,6 +449,7 @@ bool UMMOQuestComponent::TurnInQuest(FName QuestId, int32 RewardChoice)
 	}
 
 	Q->State = EMMOQuestState::Completed;
+	if (Def.bRepeatable) { ActiveQuests.RemoveAll([QuestId](const FMMOActiveQuest& One) { return One.QuestId == QuestId; }); }
 	OnQuestCompleted.Broadcast(QuestId); // achievements tally from here
 	UE_LOG(LogMMO, Log, TEXT("Quest '%s' completed: +%d gold, +%d XP%s."),
 		*QuestId.ToString(), Def.RewardGold, Def.RewardXP,
@@ -453,7 +463,7 @@ bool UMMOQuestComponent::TurnInQuest(FName QuestId, int32 RewardChoice)
 	return true;
 }
 
-void UMMOQuestComponent::MMO_DebugCreditKills(int32 Count) { HandleKillsCredited(Count); }
+void UMMOQuestComponent::MMO_DebugCreditKills(int32 Count) { AdvanceKillQuests(Count); }
 
 void UMMOQuestComponent::Server_AcceptQuest_Implementation(FName QuestId) { AcceptQuest(QuestId); }
 void UMMOQuestComponent::Server_TurnInQuest_Implementation(FName QuestId, int32 RewardChoice) { TurnInQuest(QuestId, RewardChoice); }
