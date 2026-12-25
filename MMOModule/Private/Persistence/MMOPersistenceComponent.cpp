@@ -114,6 +114,14 @@ void UMMOPersistenceComponent::ResolveKey()
 				CharacterId = PS->CharacterId;
 				bUsingSharedDevKey = false; // real per-character slot; no sharing, safe for every player
 			}
+			// No handoff ticket, but a platform account: one character per account. The Null platform is left out, its
+			// ids change with every start and would leave a new save behind each time.
+			else if (const FUniqueNetIdRepl& NetId = PS->GetUniqueId(); NetId.IsValid() && NetId.GetType() != FName(TEXT("NULL")))
+			{
+				AccountId = FString::Printf(TEXT("%s_%08x"), *NetId.GetType().ToString(), GetTypeHash(NetId.ToString()));
+				CharacterId = FGuid::NewDeterministicGuid(NetId.GetType().ToString() + NetId.ToString());
+				bUsingSharedDevKey = false;
+			}
 		}
 	}
 	bKeyResolved = true;

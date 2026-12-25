@@ -1,0 +1,94 @@
+// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+
+#include "World/MMOItemPickup.h"
+#include "Characters/MMOPlayerCharacter.h"
+#include "Components/StaticMeshComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/MMOInventoryComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
+#include "MMOLog.h"
+
+AMMOItemPickup::AMMOItemPickup()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	SetNetUpdateFrequency(5.f);
+	SetNetCullDistanceSquared(FMath::Square(6000.f));
+
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	SetRootComponent(Root);
+	Display = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Display"));
+	Display->SetupAttachment(Root);
+	Display->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Display->SetCanEverAffectNavigation(false);
+	Display->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
+	Display->SetRelativeScale3D(FVector(0.35f));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (Cube.Succeeded()) { Display->SetStaticMesh(Cube.Object); }
+}
+
+void AMMOItemPickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AMMOItemPickup, ItemId);
+	DOREPLIFETIME(AMMOItemPickup, bTaken);
+}
+
+void AMMOItemPickup::BeginPlay()
+{
+	Super::BeginPlay();
+	SetActorTickEnabled(GetNetMode() != NM_DedicatedServer);
+}
+
+void AMMOItemPickup::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const float Time = GetWorld()->GetTimeSeconds();
+	Display->SetRelativeLocationAndRotation(FVector(0.f, 0.f, 60.f + 8.f * FMath::Sin(2.f * Time)), FRotator(20.f, 60.f * Time, 0.f));
+
+	if (!bColoured)
+	{
+		// The item table hangs on the player, who may arrive after this actor.
+		const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+		const AMMOPlayerCharacter* Player = PC ? Cast<AMMOPlayerCharacter>(PC->GetPawn()) : nullptr;
+		if (Player && Player->GetInventory())
+		{
+			const FLinearColor Color = MMOGetRarityColor(Player->GetInventory()->GetItemDef(ItemId).Rarity);
+			Display->SetCustomPrimitiveDataVector3(0, FVector(Color.R, Color.G, Color.B));
+			bColoured = true;
+		}
+	}
+}
+
+bool AMMOItemPickup::Collect(AMMOPlayerCharacter* Player)
+{
+	if (!HasAuthority() || bTaken || !Player || !Player->GetInventory() || Player->IsMMODead()
+		|| FVector::Dist2D(Player->GetActorLocation(), GetActorLocation()) > InteractRadius + 100.f
+		|| !Player->GetInventory()->AddToBagById(ItemId))
+	{
+		return false;
+	}
+	bTaken = true;
+	OnRep_Taken();
+	ForceNetUpdate();
+	UE_LOG(LogMMO, Log, TEXT("%s picked up %s."), *Player->GetName(), *ItemId.ToString());
+	if (RespawnSeconds > 0.f)
+	{
+		GetWorldTimerManager().SetTimer(RespawnTimer, this, &AMMOItemPickup::Restore, RespawnSeconds, false);
+	}
+	return true;
+}
+
+void AMMOItemPickup::Restore()
+{
+	bTaken = false;
+	OnRep_Taken();
+	ForceNetUpdate();
+}
+
+void AMMOItemPickup::OnRep_Taken()
+{
+	Display->SetVisibility(!bTaken, true);
+}

@@ -115,9 +115,11 @@ void UMMOTargetingComponent::CycleTarget()
 
 void UMMOTargetingComponent::ClearTarget()
 {
-	LastSelected = nullptr;
-	if (AMMOPlayerCharacter* Self = GetOwnerCharacter())
-	{
-		Self->Server_SetTarget(nullptr);
-	}
+	SelectTarget(nullptr);
+}
+
+void UMMOTargetingComponent::SelectTarget(AActor* Target)
+{
+	LastSelected = Target;
+	if (AMMOPlayerCharacter* Self = GetOwnerCharacter()) { Self->Server_SetTarget(Target); }
 }

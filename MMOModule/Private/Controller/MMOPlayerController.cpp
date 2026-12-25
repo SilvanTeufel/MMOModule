@@ -8,14 +8,20 @@
 #include "Party/MMOPartyComponent.h"
 #include "Combat/MMODuelComponent.h"
 #include "Guild/MMOGuildComponent.h"
+#include "Store/MMOVendor.h"
 #include "Trade/MMOTradeComponent.h"
-#include "Core/MMOGameplayTags.h"
-#include "Controller/Input/InputConfig.h"
+#include "Input/MMOControls.h"
+#include "Characters/Unit/UnitBase.h"
+#include "Components/CapsuleComponent.h"
+#include "GAS/AttributeSetBase.h"
 #include "System/PlayerTeamSubsystem.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "InputKeyEventArgs.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
 #include "MMOLog.h"
 
 namespace MMOTestInputCVars
@@ -36,8 +42,37 @@ AMMOPlayerController::AMMOPlayerController()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
+	Waiting = EMMOCommand::Count;
+
 	// Client-side tab-target selection. Cheap component; only its owning client ever uses it.
 	Targeting = CreateDefaultSubobject<UMMOTargetingComponent>(TEXT("Targeting"));
+}
+
+void AMMOPlayerController::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+
+	// UMassLODSubsystem keys its viewers by the 32-bit hash of the controller's name and asserts when two
+	// match. For numbered names that hash is not unique: with 250 players about 3 % of all server starts
+	// contain a colliding pair. Pick another name while nobody knows this one yet.
+	if (GetNetMode() == NM_Client)
+	{
+		return;
+	}
+	auto Collides = [this]()
+	{
+		const uint32 Hash = GetTypeHash(GetFName());
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* Other = It->Get();
+			if (Other && Other != this && GetTypeHash(Other->GetFName()) == Hash) { return true; }
+		}
+		return false;
+	};
+	for (int32 Attempt = 0; Attempt < 16 && Collides(); ++Attempt)
+	{
+		Rename(*MakeUniqueObjectName(GetOuter(), GetClass()).ToString(), nullptr, REN_DontCreateRedirectors | REN_NonTransactional);
+	}
 }
 
 void AMMOPlayerController::BeginPlay()
@@ -59,23 +94,23 @@ void AMMOPlayerController::BeginPlay()
 
 	if (IsLocalController())
 	{
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem =
-			ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+		// Tab targeting needs a pointer. It only disappears while the left button turns the camera.
+		bEnableClickEvents = true;
+		bEnableMouseOverEvents = true;
+		ShowCursor(true);
+		if (GEngine && bHideDebugMessages)
 		{
-			if (FlatMappingContext)
-			{
-				Subsystem->AddMappingContext(FlatMappingContext, MappingPriority);
-			}
-			else
-			{
-				UE_LOG(LogMMO, Warning, TEXT("%s has no FlatMappingContext — no input will reach this controller."), *GetName());
-			}
+			bHadDebugMessages = GEngine->bEnableOnScreenDebugMessages;
+			GEngine->bEnableOnScreenDebugMessages = false; // the weapon Blueprints print their ammo
 		}
-
-		// An RPG needs a free look, not a cursor.
-		SetShowMouseCursor(false);
-		SetInputMode(FInputModeGameOnly());
 	}
+}
+
+void AMMOPlayerController::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (GEngine && bHadDebugMessages) { GEngine->bEnableOnScreenDebugMessages = true; } // an editor setting outlives the game
+	bHadDebugMessages = false;
+	Super::EndPlay(Reason);
 }
 
 void AMMOPlayerController::Tick(float DeltaSeconds)
@@ -88,13 +123,12 @@ void AMMOPlayerController::Tick(float DeltaSeconds)
 	// OnPossess is server-only, so the client owner's pawn must be resolved here every frame.
 	ResolveMMOCharacter();
 
-	// Push intent once per frame rather than per input event: Enhanced Input fires Move only
-	// while a key is held, so an event-driven write would never deliver the "released, stop"
-	// edge, and the entity would keep walking on the last non-zero vector.
 	if (IsLocalController() && MMOCharacter)
 	{
-		FVector2f MoveInput = CachedMoveInput;
-		float ViewYaw = GetControlRotation().Yaw;
+		if (MappedRevision != FMMOControls::Get().GetRevision()) { BuildMapping(); }
+		UpdateView(DeltaSeconds);
+		FVector2f MoveInput = GetMoveKeys();
+		float ViewYaw = Heading;
 
 		if (MMOTestInputCVars::CtrlForward != 0.f)
 		{
@@ -109,7 +143,6 @@ void AMMOPlayerController::Tick(float DeltaSeconds)
 		}
 
 		MMOCharacter->ApplyPlayerInput(MoveInput, ViewYaw);
-		CachedMoveInput = FVector2f::ZeroVector;
 		bExternalMoveActive = false; // require a fresh call next tick
 	}
 }
@@ -149,26 +182,6 @@ void AMMOPlayerController::ResolveMMOCharacter()
 	MMOCharacter = Cast<AMMOPlayerCharacter>(GetPawn());
 }
 
-void AMMOPlayerController::BindTaggedAction(UEnhancedInputComponent* EIC, const FGameplayTag& Tag,
-	ETriggerEvent Event, void (AMMOPlayerController::*Func)(const FInputActionValue&))
-{
-	if (!InputConfig)
-	{
-		return;
-	}
-
-	if (const UInputAction* Action = InputConfig->FindInputActionForTag(Tag))
-	{
-		EIC->BindAction(Action, Event, this, Func);
-	}
-	else
-	{
-		// Loud, because a silently unbound action looks exactly like broken hardware.
-		UE_LOG(LogMMO, Warning, TEXT("InputConfig '%s' has no action for tag '%s'."),
-			*InputConfig->GetName(), *Tag.ToString());
-	}
-}
-
 void AMMOPlayerController::SetupInputComponent()
 {
 	// APlayerController::SetupInputComponent creates the component. AControllerBase's override
@@ -183,104 +196,128 @@ void AMMOPlayerController::SetupInputComponent()
 		return;
 	}
 
-	if (!InputConfig)
+	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type)
 	{
-		UE_LOG(LogMMO, Warning, TEXT("%s has no InputConfig — no actions bound."), *GetName());
-		return;
-	}
-
-	// Tags are qualified rather than pulled in with `using namespace`: the handlers share their
-	// names, and a member function shadows a namespace-scope name, so the unqualified form
-	// silently resolves to the method and fails to compile.
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Move,           ETriggerEvent::Triggered, &AMMOPlayerController::Input_Move);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Look,           ETriggerEvent::Triggered, &AMMOPlayerController::Input_Look);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleViewMode, ETriggerEvent::Started,   &AMMOPlayerController::Input_ToggleViewMode);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Zoom,           ETriggerEvent::Triggered, &AMMOPlayerController::Input_Zoom);
-
-	// Buttons need both edges: Started sets the bit, Completed clears it. Binding only Started
-	// would latch sprint/crouch on forever.
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Jump,   ETriggerEvent::Started,   &AMMOPlayerController::Input_Jump);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Jump,   ETriggerEvent::Completed, &AMMOPlayerController::Input_Jump);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Sprint, ETriggerEvent::Started,   &AMMOPlayerController::Input_Sprint);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Sprint, ETriggerEvent::Completed, &AMMOPlayerController::Input_Sprint);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Crouch, ETriggerEvent::Started,   &AMMOPlayerController::Input_Crouch);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Crouch, ETriggerEvent::Completed, &AMMOPlayerController::Input_Crouch);
-
-	// Fire on press. The weapon's own fire-rate/cooldown (WeaponModule) rate-limits held-down fire,
-	// so binding Started (not Triggered) is enough and avoids one activation attempt per frame.
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Attack, ETriggerEvent::Started,   &AMMOPlayerController::Input_Attack);
-
-	// Tab targeting.
-	BindTaggedAction(EIC, MMOGameplayTags::Input_CycleTarget, ETriggerEvent::Started, &AMMOPlayerController::Input_CycleTarget);
-
-	// Ability bar 1..5 → slots 0..4.
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Ability1, ETriggerEvent::Started, &AMMOPlayerController::Input_Ability1);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Ability2, ETriggerEvent::Started, &AMMOPlayerController::Input_Ability2);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Ability3, ETriggerEvent::Started, &AMMOPlayerController::Input_Ability3);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Ability4, ETriggerEvent::Started, &AMMOPlayerController::Input_Ability4);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_Ability5, ETriggerEvent::Started, &AMMOPlayerController::Input_Ability5);
-
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleInventory, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleInventory);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleStore, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleStore);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleQuestLog, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleQuestLog);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleTalents, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleTalents);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_PartyInvite, ETriggerEvent::Started, &AMMOPlayerController::Input_PartyInvite);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_PartyAccept, ETriggerEvent::Started, &AMMOPlayerController::Input_PartyAccept);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_PartyLeave, ETriggerEvent::Started, &AMMOPlayerController::Input_PartyLeave);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_DuelChallenge, ETriggerEvent::Started, &AMMOPlayerController::Input_DuelChallenge);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleAchievements, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleAchievements);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_ToggleGuild, ETriggerEvent::Started, &AMMOPlayerController::Input_ToggleGuild);
-	BindTaggedAction(EIC, MMOGameplayTags::Input_TradeRequest, ETriggerEvent::Started, &AMMOPlayerController::Input_TradeRequest);
-}
-
-void AMMOPlayerController::Input_Move(const FInputActionValue& Value)
-{
-	// Intent only — never AddMovementInput (that would drive the CMC that
-	// UMMOInertMovementComponent exists to silence) and never a position. The fixed-step
-	// processor turns this into motion, identically on client and server.
-	CachedMoveInput = FVector2f(Value.Get<FVector2D>());
-}
-
-void AMMOPlayerController::Input_Jump(const FInputActionValue& Value)
-{
-	if (MMOCharacter)
+		UInputAction* Action = NewObject<UInputAction>(this, Name, RF_Transient);
+		Action->ValueType = Type;
+		return Action;
+	};
+	CommandActions.Reset();
+	for (int32 i = 0; i < int32(EMMOCommand::Count); ++i)
 	{
-		MMOCharacter->SetInputButton(EMMOInputButton::Jump, Value.Get<bool>());
+		const EMMOCommand Command = EMMOCommand(i);
+		UInputAction* Action = MakeAction(FMMOControls::Info(Command).Id, EInputActionValueType::Boolean);
+		CommandActions.Add(Action);
+		EIC->BindAction(Action, ETriggerEvent::Started, this, &AMMOPlayerController::OnCommandDown, Command);
+		EIC->BindAction(Action, ETriggerEvent::Completed, this, &AMMOPlayerController::OnCommandUp, Command);
+		EIC->BindAction(Action, ETriggerEvent::Canceled, this, &AMMOPlayerController::OnCommandUp, Command);
 	}
+	LookAction = MakeAction(TEXT("Look"), EInputActionValueType::Axis2D);
+	ZoomAction = MakeAction(TEXT("Zoom"), EInputActionValueType::Axis1D);
+	CameraAction = MakeAction(TEXT("TurnCamera"), EInputActionValueType::Boolean);
+	EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &AMMOPlayerController::OnLook);
+	EIC->BindAction(ZoomAction, ETriggerEvent::Triggered, this, &AMMOPlayerController::OnZoom);
+	EIC->BindAction(CameraAction, ETriggerEvent::Started, this, &AMMOPlayerController::OnCameraDown);
+	EIC->BindAction(CameraAction, ETriggerEvent::Completed, this, &AMMOPlayerController::OnCameraUp);
+	EIC->BindAction(CameraAction, ETriggerEvent::Canceled, this, &AMMOPlayerController::OnCameraUp);
 }
 
-void AMMOPlayerController::Input_Sprint(const FInputActionValue& Value)
+void AMMOPlayerController::BuildMapping()
 {
-	if (MMOCharacter)
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
+	if (!Subsystem || CommandActions.IsEmpty()) { return; }
+	if (Mapping) { Subsystem->RemoveMappingContext(Mapping); }
+	Mapping = NewObject<UInputMappingContext>(this, NAME_None, RF_Transient);
+	const FMMOControls& Controls = FMMOControls::Get();
+	for (int32 i = 0; i < CommandActions.Num(); ++i)
 	{
-		MMOCharacter->SetInputButton(EMMOInputButton::Sprint, Value.Get<bool>());
+		const FKey Key = Controls.GetKey(EMMOCommand(i));
+		if (Key.IsValid()) { Mapping->MapKey(CommandActions[i], Key); }
 	}
+	Mapping->MapKey(LookAction, EKeys::Mouse2D);
+	Mapping->MapKey(ZoomAction, EKeys::MouseWheelAxis);
+	Mapping->MapKey(CameraAction, EKeys::LeftMouseButton);
+	Subsystem->AddMappingContext(Mapping, MappingPriority);
+	MappedRevision = Controls.GetRevision();
+	HeldCommands = 0;
 }
 
-void AMMOPlayerController::Input_Crouch(const FInputActionValue& Value)
+bool AMMOPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
-	if (MMOCharacter)
+	AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD());
+	if (Params.Event == IE_Pressed && Waiting != EMMOCommand::Count)
 	{
-		MMOCharacter->SetInputButton(EMMOInputButton::Crouch, Value.Get<bool>());
+		if (Params.Key == EKeys::Escape || FMMOControls::CanBind(Params.Key))
+		{
+			if (Params.Key != EKeys::Escape) { FMMOControls::Get().SetKey(Waiting, Params.Key); }
+			Waiting = EMMOCommand::Count;
+			return true;
+		}
+	}
+	else if (Params.Event == IE_Pressed && Params.Key == EKeys::Escape && Hud)
+	{
+		Hud->OnEscape();
+		return true;
+	}
+	return Super::InputKey(Params);
+}
+
+void AMMOPlayerController::WaitForKey(EMMOCommand Command)
+{
+	Waiting = Command;
+}
+
+void AMMOPlayerController::ShowCursor(bool bShow)
+{
+	SetShowMouseCursor(bShow);
+	if (bShow)
+	{
+		FInputModeGameAndUI Mode;
+		Mode.SetHideCursorDuringCapture(false);
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		SetInputMode(Mode);
+	}
+	else
+	{
+		SetInputMode(FInputModeGameOnly());
 	}
 }
 
-void AMMOPlayerController::Input_Look(const FInputActionValue& Value)
+FVector2f AMMOPlayerController::GetMoveKeys() const
 {
+	auto Axis = [this](EMMOCommand Plus, EMMOCommand Minus) { return (IsHeld(Plus) ? 1.f : 0.f) - (IsHeld(Minus) ? 1.f : 0.f); };
+	return FVector2f(Axis(EMMOCommand::StrafeRight, EMMOCommand::StrafeLeft), Axis(EMMOCommand::Forward, EMMOCommand::Back));
+}
+
+void AMMOPlayerController::UpdateView(float DeltaSeconds)
+{
+	// Somebody else turned the view: a respawn, the server, a test. That is the new heading.
+	const FRotator Now = GetControlRotation();
+	if (!Now.Equals(LastView, 0.05f))
+	{
+		Heading = Now.Yaw;
+		Orbit = 0.f;
+		if (LastView.Pitch > -500.f || !FMath::IsNearlyZero(Now.Pitch)) { ViewPitch = FRotator::NormalizeAxis(Now.Pitch); }
+	}
+	const float Turn = (IsHeld(EMMOCommand::TurnRight) ? 1.f : 0.f) - (IsHeld(EMMOCommand::TurnLeft) ? 1.f : 0.f);
+	Heading = FRotator::NormalizeAxis(Heading + Turn * TurnRate * DeltaSeconds);
+	if (!bTurningCamera) { Orbit = FMath::FInterpTo(Orbit, 0.f, DeltaSeconds, CameraReturnSpeed); }
+	SetControlRotation(FRotator(ViewPitch, Heading + Orbit, 0.f));
+	LastView = GetControlRotation();
+}
+
+void AMMOPlayerController::OnLook(const FInputActionValue& Value)
+{
+	if (!bTurningCamera) { return; }
 	const FVector2D Axis = Value.Get<FVector2D>();
-	AddYawInput(Axis.X * LookSensitivity);
-	AddPitchInput(Axis.Y * LookSensitivity);
+	const FMMOControls& Controls = FMMOControls::Get();
+	const float Degrees = 2.5f * Controls.Sensitivity; // what the engine's own look input uses
+	Orbit = FRotator::NormalizeAxis(Orbit + Axis.X * Degrees * (Controls.bInvertX ? -1.f : 1.f));
+	ViewPitch = FMath::Clamp(ViewPitch + Axis.Y * Degrees * (Controls.bInvertY ? -1.f : 1.f), -80.f, 60.f);
+	CameraTravel += Axis.Size();
 }
 
-void AMMOPlayerController::Input_ToggleViewMode(const FInputActionValue& /*Value*/)
-{
-	if (MMOCharacter && MMOCharacter->GetRig())
-	{
-		MMOCharacter->GetRig()->ToggleFlatViewMode();
-	}
-}
-
-void AMMOPlayerController::Input_Zoom(const FInputActionValue& Value)
+void AMMOPlayerController::OnZoom(const FInputActionValue& Value)
 {
 	if (MMOCharacter && MMOCharacter->GetRig())
 	{
@@ -288,82 +325,122 @@ void AMMOPlayerController::Input_Zoom(const FInputActionValue& Value)
 	}
 }
 
-void AMMOPlayerController::Input_Attack(const FInputActionValue& /*Value*/)
+void AMMOPlayerController::OnCameraDown()
 {
-	if (!MMOCharacter)
+	const AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD());
+	if (Hud && Hud->IsPointerOnUI()) { return; }
+	bTurningCamera = true;
+	CameraTravel = 0.f;
+	CameraDownTime = FPlatformTime::Seconds();
+	GetMousePosition(CursorBefore.X, CursorBefore.Y);
+	ShowCursor(false);
+}
+
+void AMMOPlayerController::OnCameraUp()
+{
+	if (!bTurningCamera) { return; }
+	bTurningCamera = false;
+	ShowCursor(true);
+	SetMouseLocation(FMath::RoundToInt(CursorBefore.X), FMath::RoundToInt(CursorBefore.Y));
+	// A short press without moving is a click: select what is there, or nothing.
+	if (CameraTravel < 1.5f && FPlatformTime::Seconds() - CameraDownTime < 0.35 && Targeting)
 	{
-		return;
+		Targeting->SelectTarget(FindUnitUnderCursor());
 	}
+}
 
-	// Aim down the camera view: trace from the eye forward and fire at whatever it hits, or at the
-	// far endpoint if the trace hits nothing. Works identically in first- and third-person because
-	// GetPlayerViewPoint returns the active camera POV either way.
-	FVector ViewLoc;
-	FRotator ViewRot;
-	GetPlayerViewPoint(ViewLoc, ViewRot);
+AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
+{
+	FVector2D Cursor = CursorBefore;
+	if (!bTurningCamera) { GetMousePosition(Cursor.X, Cursor.Y); }
+	FVector From, Direction;
+	if (!MMOCharacter || !DeprojectScreenPositionToWorld(Cursor.X, Cursor.Y, From, Direction)) { return nullptr; }
 
-	const FVector TraceEnd = ViewLoc + ViewRot.Vector() * 20000.f;
-	FVector AimPoint = TraceEnd;
-
-	if (UWorld* World = GetWorld())
+	// By shape and not by a trace: distant bodies are instances without collision.
+	AUnitBase* Best = nullptr;
+	double BestDistance = 12000.0;
+	for (TActorIterator<AUnitBase> It(GetWorld()); It; ++It)
 	{
-		FHitResult Hit;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOAttackAim), /*bTraceComplex*/ false, MMOCharacter);
-		if (World->LineTraceSingleByChannel(Hit, ViewLoc, TraceEnd, ECC_Visibility, Params) && Hit.bBlockingHit)
+		if (*It == MMOCharacter || It->TeamId == MMOCharacter->TeamId || !It->Attributes || It->Attributes->GetHealth() <= 0.f) { continue; }
+		float Radius = 50.f, HalfHeight = 90.f;
+		It->GetSimpleCollisionCylinder(Radius, HalfHeight);
+		const FVector Center = It->GetActorLocation();
+		const double Along = FVector::DotProduct(Center - From, Direction);
+		if (Along <= 0.0 || Along >= BestDistance) { continue; }
+		FVector OnRay, OnBody;
+		FMath::SegmentDistToSegmentSafe(From, From + Direction * 15000.0, Center - FVector(0, 0, HalfHeight), Center + FVector(0, 0, HalfHeight), OnRay, OnBody);
+		// A far enemy is only a few pixels wide; be generous.
+		if (FVector::Dist(OnRay, OnBody) <= Radius + 20.0 + Along * 0.008) { Best = *It; BestDistance = Along; }
+	}
+	return Best;
+}
+
+void AMMOPlayerController::OnCommandDown(EMMOCommand Command)
+{
+	HeldCommands |= 1ull << uint8(Command);
+	RunCommand(Command);
+}
+
+void AMMOPlayerController::OnCommandUp(EMMOCommand Command)
+{
+	HeldCommands &= ~(1ull << uint8(Command));
+	if (!MMOCharacter) { return; }
+	switch (Command)
+	{
+	case EMMOCommand::Jump:   MMOCharacter->SetInputButton(EMMOInputButton::Jump, false); break;
+	case EMMOCommand::Sprint: MMOCharacter->SetInputButton(EMMOInputButton::Sprint, false); break;
+	case EMMOCommand::Crouch: MMOCharacter->SetInputButton(EMMOInputButton::Crouch, false); break;
+	default: break;
+	}
+}
+
+void AMMOPlayerController::RunCommand(EMMOCommand Command)
+{
+	AMMOPlayerCharacter* Me = MMOCharacter;
+	AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD());
+	if (!Me) { return; }
+	switch (Command)
+	{
+	case EMMOCommand::Jump:   Me->SetInputButton(EMMOInputButton::Jump, true); break;
+	case EMMOCommand::Sprint: Me->SetInputButton(EMMOInputButton::Sprint, true); break;
+	case EMMOCommand::Crouch: Me->SetInputButton(EMMOInputButton::Crouch, true); break;
+	case EMMOCommand::ViewMode: if (Me->GetRig()) { Me->GetRig()->ToggleFlatViewMode(); } break;
+	case EMMOCommand::NextTarget: if (Targeting) { Targeting->CycleTarget(); } break;
+	case EMMOCommand::Attack:
+	{
+		AUnitBase* Unit = Hud && Hud->IsPointerOnUI() ? nullptr : FindUnitUnderCursor();
+		if (Unit && Targeting) { Targeting->SelectTarget(Unit); }
+		if (!Unit) { Unit = Cast<AUnitBase>(Me->GetCurrentTarget()); }
+		if (Unit) { Me->RequestFirePrimary(Unit->GetActorLocation()); }
+		break;
+	}
+	case EMMOCommand::Interact:
+		if (AActor* Thing = Me->FindInteractable())
 		{
-			AimPoint = Hit.ImpactPoint;
+			if (Thing->IsA<AMMOVendor>()) { if (Hud) { Hud->ToggleStore(); } }
+			else { Me->Server_Interact(Thing); }
 		}
-	}
-
-	MMOCharacter->RequestFirePrimary(AimPoint);
-}
-
-void AMMOPlayerController::Input_CycleTarget(const FInputActionValue& /*Value*/)
-{
-	if (Targeting)
-	{
-		Targeting->CycleTarget();
-	}
-}
-
-void AMMOPlayerController::Input_ToggleInventory(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()))
-	{
-		Hud->ToggleInventory();
-	}
-}
-
-void AMMOPlayerController::Input_ToggleStore(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()))
-	{
-		Hud->ToggleStore();
+		break;
+	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5:
+		Me->ActivateAbilitySlot(int32(Command) - int32(EMMOCommand::Ability1));
+		break;
+	case EMMOCommand::Inventory:    if (Hud) { Hud->ToggleInventory(); } break;
+	case EMMOCommand::QuestLog:     if (Hud) { Hud->ToggleQuestLog(); } break;
+	case EMMOCommand::Talents:      if (Hud) { Hud->ToggleTalents(); } break;
+	case EMMOCommand::Achievements: if (Hud) { Hud->ToggleAchievements(); } break;
+	case EMMOCommand::Guild:        if (Hud) { Hud->ToggleGuild(); } break;
+	case EMMOCommand::Store:        if (Hud) { Hud->ToggleStore(); } break;
+	case EMMOCommand::Menu:         if (Hud) { Hud->ToggleMenu(); } break;
+	case EMMOCommand::PartyInvite:  if (Me->GetParty()) { Me->GetParty()->Server_InviteNearest(); } break;
+	case EMMOCommand::PartyAccept:  AcceptInvitation(); break;
+	case EMMOCommand::PartyLeave:   if (Me->GetParty()) { Me->GetParty()->Server_LeaveParty(); } break;
+	case EMMOCommand::Trade:        if (Me->GetTrade()) { Me->GetTrade()->Server_RequestTrade(); } break;
+	case EMMOCommand::Duel:         if (Me->GetDuel()) { Me->GetDuel()->Server_ChallengeNearest(); } break;
+	default: break; // movement is read every frame
 	}
 }
 
-void AMMOPlayerController::Input_ToggleQuestLog(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()))
-	{
-		Hud->ToggleQuestLog();
-	}
-}
-
-void AMMOPlayerController::Input_ToggleTalents(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()))
-	{
-		Hud->ToggleTalents();
-	}
-}
-
-void AMMOPlayerController::Input_PartyInvite(const FInputActionValue&)
-{
-	if (MMOCharacter && MMOCharacter->GetParty()) { MMOCharacter->GetParty()->Server_InviteNearest(); }
-}
-
-void AMMOPlayerController::Input_PartyAccept(const FInputActionValue&)
+void AMMOPlayerController::AcceptInvitation()
 {
 	if (!MMOCharacter) { return; }
 	// One "accept" key, priority: duel challenge, then trade, then guild, then party.
@@ -384,34 +461,3 @@ void AMMOPlayerController::Input_PartyAccept(const FInputActionValue&)
 		MMOCharacter->GetParty()->Server_AcceptInvite();
 	}
 }
-
-void AMMOPlayerController::Input_PartyLeave(const FInputActionValue&)
-{
-	if (MMOCharacter && MMOCharacter->GetParty()) { MMOCharacter->GetParty()->Server_LeaveParty(); }
-}
-
-void AMMOPlayerController::Input_DuelChallenge(const FInputActionValue&)
-{
-	if (MMOCharacter && MMOCharacter->GetDuel()) { MMOCharacter->GetDuel()->Server_ChallengeNearest(); }
-}
-
-void AMMOPlayerController::Input_ToggleAchievements(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD())) { Hud->ToggleAchievements(); }
-}
-
-void AMMOPlayerController::Input_ToggleGuild(const FInputActionValue&)
-{
-	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD())) { Hud->ToggleGuild(); }
-}
-
-void AMMOPlayerController::Input_TradeRequest(const FInputActionValue&)
-{
-	if (MMOCharacter && MMOCharacter->GetTrade()) { MMOCharacter->GetTrade()->Server_RequestTrade(); }
-}
-
-void AMMOPlayerController::Input_Ability1(const FInputActionValue&) { if (MMOCharacter) MMOCharacter->ActivateAbilitySlot(0); }
-void AMMOPlayerController::Input_Ability2(const FInputActionValue&) { if (MMOCharacter) MMOCharacter->ActivateAbilitySlot(1); }
-void AMMOPlayerController::Input_Ability3(const FInputActionValue&) { if (MMOCharacter) MMOCharacter->ActivateAbilitySlot(2); }
-void AMMOPlayerController::Input_Ability4(const FInputActionValue&) { if (MMOCharacter) MMOCharacter->ActivateAbilitySlot(3); }
-void AMMOPlayerController::Input_Ability5(const FInputActionValue&) { if (MMOCharacter) MMOCharacter->ActivateAbilitySlot(4); }

@@ -23,7 +23,7 @@ class MMOMODULE_API AMMOHUD : public AHUD
 public:
 	virtual void DrawHUD() override;
 
-	/** Toggle the inventory/equipment panel (and the mouse cursor). Called from the controller. */
+	/** Toggle the inventory/equipment panel . Called from the controller. */
 	void ToggleInventory();
 
 	bool IsInventoryOpen() const { return bInventoryOpen; }
@@ -52,6 +52,16 @@ public:
 	void ToggleGuild();
 
 	bool IsGuildOpen() const { return bGuildOpen; }
+
+	/** Escape: cancels, goes back or closes what is open; with nothing open it shows the menu. */
+	void OnEscape();
+	void ToggleMenu();
+	bool IsMenuOpen() const { return Menu != EMenu::None; }
+	bool IsControlsOpen() const { return Menu == EMenu::Controls; }
+	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen; }
+
+	/** The pointer is over a window or a button, so a click is not meant for the world. */
+	bool IsPointerOnUI() const { return bOverPanel || !HoveredBox.IsNone(); }
 
 	/** AHUD click routing for the inventory/store hitboxes ("equip_<slot>" / "bag_<index>" / "buy_<index>"). */
 	virtual void NotifyHitBoxClick(FName BoxName) override;
@@ -145,8 +155,19 @@ private:
 	/** Resolve the item id + whether it's a store entry for a hovered/clicked box name. */
 	bool ResolveBoxItem(FName BoxName, AMMOPlayerCharacter* Player, struct FMMOItemDef& OutItem, bool& bOutIsStore) const;
 
-	/** Push cursor/input-mode changes based on whether any UI panel is open. */
-	void UpdateUIInputMode();
+	enum class EMenu : uint8 { None, Main, Controls };
+	EMenu Menu = EMenu::None;
+
+	/** Background of a window. It keeps clicks from reaching the world and carries a close button. */
+	void DrawPanel(const FLinearColor& Color, float X, float Y, float W, float H, const TCHAR* CloseBox = nullptr);
+	void DrawButton(const FString& Text, float X, float Y, float W, float H, const FString& Box, const FLinearColor& Color = FLinearColor(0.13f, 0.17f, 0.24f, 0.95f));
+
+	/** Always-on: one button per window, bottom right. */
+	void DrawMenuBar();
+	void DrawMenu();
+	void DrawControls();
+	void CloseWindows();
+	class AMMOPlayerController* GetMMOController() const;
 
 	bool bInventoryOpen = false;
 	bool bStoreOpen = false;
@@ -157,6 +178,7 @@ private:
 
 	/** Hitbox the cursor is currently over (for the tooltip), or NAME_None. */
 	FName HoveredBox = NAME_None;
+	bool bOverPanel = false;
 
 	/** Draws floating health bars + names over nearby hostile units. */
 	void DrawEnemyNameplates(AMMOPlayerCharacter* Player);

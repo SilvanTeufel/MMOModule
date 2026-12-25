@@ -32,6 +32,7 @@ and content read-only. You must have these enabled:
 | MassGameplay        | Entity-driven locomotion & replication.                     |
 | XRBase              | VR module (`MMOModuleVR`).                                   |
 | ReplicationGraph    | Scalable network relevancy.                                 |
+| AnimToTexture       | Vertex animation for distant players.                       |
 
 Unreal Engine **5.8.0**, Win64. A **source-built engine** is needed to compile a
 dedicated **Server** target (the launcher/binary engine cannot).
@@ -44,6 +45,7 @@ dedicated **Server** target (the launcher/binary engine cannot).
 |-----------------|---------|--------------------------------------------------------|
 | `MMOModule`     | Runtime | Core gameplay — all systems below.                     |
 | `MMOModuleVR`   | Runtime | VR pawn/interaction layer (Editor/Client/Game only).   |
+| `MMOModuleTests`| DeveloperTool | Automation and load tests, see `Docs/ExampleContent.md`. |
 
 ---
 
@@ -55,7 +57,7 @@ All systems are implemented as replicated `UActorComponent`s on
 `MMOModule/`:
 
 - **Characters / Controller / PlayerState** — `AMMOPlayerCharacter`
-  (→ `AUnitBase`), `AMMOPlayerController` (Enhanced Input routing).
+  (→ `AUnitBase`), `AMMOPlayerController` (input; keys are rebindable, see `FMMOControls`).
 - **Progression** — XP-on-kill (proximity kill-credit), levels raise
   `DefaultMaxHealth`/`Mana` (survive death), XP/level HUD.
 - **Inventory / Items / Store** — 7 equip slots (visual + stat-only), bag,
@@ -75,7 +77,12 @@ All systems are implemented as replicated `UActorComponent`s on
 - **Achievements** — kill/quest/duel achievements, unlockable titles.
 - **Dungeon** — `AMMODungeon` wave encounter: waves → boss → party reward.
 - **Spawning** — `AMMOMobSpawner` zones with respawning mobs (RTS runtime-spawn
-  recipe).
+  recipe) that return home beyond `LeashRadius` and are removed while no player is within `MobSleepRadius`. Needs a navmesh saved with the map.
+- **Mounts** — `AMMOMount`: rideable, drivable (seats for passengers) and flying mounts, predicted on the
+  rider's client; attacking dismounts.
+- **Visual** — equipment painted by material data (no extra meshes); own and near players are skeletal, the
+  rest are instances with vertex animation (`UMMOCrowdSubsystem`). Mobs take part through `UMMOCrowdBodyComponent`.
+- **World** — `AMMOItemPickup` (interact with F).
 - **Persistence** — `UMMOPersistenceComponent` + `USaveGame`: level, XP, gear,
   bag, quests, talents, guild, achievements/titles restored on login
   (delta-fold / strip+reequip so restore is idempotent).
@@ -129,6 +136,7 @@ Source/
 │   │                         Dungeon, Guild, Inventory, Party, Persistence,
 │   │                         Progression, Quests, Talents, Trade, UI, …)
 │   └── Private/…
+├── MMOModuleTests/          Automation and load tests
 └── MMOModuleVR/             VR module
     ├── MMOModuleVR.Build.cs
     ├── Public/…

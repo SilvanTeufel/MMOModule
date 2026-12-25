@@ -67,7 +67,7 @@ bool UMMOCharacterRigComponent::ApplyViewMode(EMMOViewMode NewMode)
 
 void UMMOCharacterRigComponent::ApplyThirdPerson()
 {
-	SpringArm->TargetArmLength = ThirdPersonDistance;
+	SpringArm->TargetArmLength = ThirdPersonDistance + ExtraDistance;
 	SpringArm->bUsePawnControlRotation = true;
 	SpringArm->bDoCollisionTest = true;
 	SpringArm->AttachToComponent(OwnerCharacter->GetCapsuleComponent(),
@@ -136,5 +136,11 @@ void UMMOCharacterRigComponent::AddCameraDistance(float Delta)
 
 	ThirdPersonDistance = FMath::Clamp(ThirdPersonDistance + Delta,
 		MinThirdPersonDistance, MaxThirdPersonDistance);
-	SpringArm->TargetArmLength = ThirdPersonDistance;
+	SpringArm->TargetArmLength = ThirdPersonDistance + ExtraDistance;
+}
+
+void UMMOCharacterRigComponent::SetExtraDistance(float Distance)
+{
+	ExtraDistance = Distance;
+	AddCameraDistance(0.f);
 }

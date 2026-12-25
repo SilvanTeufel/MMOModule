@@ -43,6 +43,7 @@ public:
 	UMMOInventoryComponent();
 
 	virtual void BeginPlay() override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** DataTable of FMMOItemDef — used to resolve ids (replication, loot). */
@@ -60,6 +61,18 @@ public:
 	/** Fraction of an item's Price returned when selling it back to a vendor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
 	float SellPriceFraction = 0.4f;
+
+	/** Seconds a material piece takes to appear or vanish. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	float LookFadeSeconds = 0.8f;
+
+	/** Two floats each for helmet, chest, gloves and belt. The body material unpacks them. */
+	static constexpr int32 NumLookFloats = 8;
+
+	/** First custom primitive data index on the mesh. 0-3 belong to the vertex animation of the instanced double. */
+	static constexpr int32 FirstLookIndex = 4;
+
+	void GetLookData(float (&Out)[NumLookFloats]) const;
 
 	// --- API (server-authoritative) ---
 	UFUNCTION(BlueprintCallable, Category = "MMO|Inventory")
@@ -197,6 +210,18 @@ private:
 	/** Live visual components per visual slot (rebuilt from EquippedIds). */
 	UPROPERTY(Transient)
 	TMap<EMMOEquipSlot, TObjectPtr<USceneComponent>> VisualComps;
+
+	/** One painted-on piece. While Item differs from what is equipped it fades out, then the new one fades in. */
+	struct FLookState
+	{
+		FName Item;
+		FMMOItemLook Look;
+		float Fade = 0.f;
+	};
+	FLookState Looks[NumLookFloats / 2];
+
+	/** Moves every look towards what is equipped; true once nothing changes any more. */
+	bool StepLooks(float DeltaTime);
 
 	/** True after the first OnRep/BeginPlay visual build so we don't double-apply. */
 	bool bVisualsBuilt = false;

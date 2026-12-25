@@ -4,6 +4,7 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Combat/MMODuelComponent.h"
+#include "Progression/MMOProgressionComponent.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "AbilitySystemComponent.h"
@@ -96,13 +97,17 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 			{
 				SignedAmount *= Tal->GetAbilityDamageMultiplier();
 			}
+			if (UMMOProgressionComponent* Prog = Caster->GetProgression())
+			{
+				Prog->MarkEngaged(Cast<AUnitBase>(Target)); // before the damage, it may kill
+			}
 		}
 	}
 
 	// EffectDamage is RTSUnitTemplate's damage meta-attribute: negative magnitude damages, positive
 	// heals (AttributeSetBase::PostGameplayEffectExecute). One instant GE routes through the whole
 	// RTS/Mass reaction (health bar, death state) with no extra plumbing.
-	UGameplayEffect* GE = NewObject<UGameplayEffect>(GetTransientPackage(), FName(TEXT("MMOAbilityEffectDamage")));
+	UGameplayEffect* GE = NewObject<UGameplayEffect>();
 	GE->DurationPolicy = EGameplayEffectDurationType::Instant;
 
 	FGameplayModifierInfo Mod;

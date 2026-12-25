@@ -3,6 +3,7 @@
 #include "MMOModule.h"
 #include "MMOLog.h"
 #include "Mass/MMOMovementFragments.h"
+#include "Replication/MMOReplicationGraph.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "Mass/UnitMassTag.h"
@@ -56,11 +57,14 @@ void FMMOModule::StartupModule()
 	ArchetypeBuildingHandle =
 		UMassActorBindingComponent::OnMassArchetypeBuilding.AddStatic(&FMMOModule::OnMassArchetypeBuilding);
 
+	UMMOReplicationGraph::RegisterFactory();
+
 	UE_LOG(LogMMO, Log, TEXT("MMOModule started."));
 }
 
 void FMMOModule::ShutdownModule()
 {
+	UMMOReplicationGraph::UnregisterFactory();
 	if (ArchetypeBuildingHandle.IsValid())
 	{
 		UMassActorBindingComponent::OnMassArchetypeBuilding.Remove(ArchetypeBuildingHandle);

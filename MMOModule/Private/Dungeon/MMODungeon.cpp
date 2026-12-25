@@ -9,8 +9,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Characters/Unit/UnitBase.h"
-#include "GameModes/RTSGameModeBase.h"
-#include "Kismet/GameplayStatics.h"
+#include "Spawning/MMOMobSpawner.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -93,31 +92,12 @@ void AMMODungeon::StartDungeon(AMMOPlayerCharacter* InStarter)
 
 void AMMODungeon::SpawnOne(TSubclassOf<AUnitBase> Class)
 {
-	ARTSGameModeBase* GameMode = GetWorld() ? Cast<ARTSGameModeBase>(GetWorld()->GetAuthGameMode()) : nullptr;
-	if (!Class || !GameMode)
+	const FVector Loc = EncounterCenter + FVector(FMath::FRandRange(-SpawnRadius, SpawnRadius),
+		FMath::FRandRange(-SpawnRadius, SpawnRadius), 120.f);
+	if (AUnitBase* Unit = AMMOMobSpawner::SpawnMob(GetWorld(), Class, Loc, MobTeamId, UnitData::Patrol, 1800.f, EncounterCenter))
 	{
-		return;
+		Unit->Tags.Add(GetFName()); // counted by this tag, so two dungeons do not wait for each other's mobs
 	}
-	const FVector Base = EncounterCenter;
-	const FVector Loc(Base.X + FMath::FRandRange(-SpawnRadius, SpawnRadius),
-		Base.Y + FMath::FRandRange(-SpawnRadius, SpawnRadius), Base.Z + 120.f);
-	FTransform Xf; Xf.SetLocation(Loc);
-
-	AUnitBase* Unit = Cast<AUnitBase>(UGameplayStatics::BeginDeferredActorSpawnFromClass(
-		this, Class, Xf, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
-	if (!Unit)
-	{
-		return;
-	}
-	Unit->Tags.Add(FName("MMODungeonMob")); // tag so completion-counting is exact (no pointer/proximity guessing)
-	Unit->TeamId = MobTeamId;
-	Unit->SetMeshRotationServer();
-	Unit->UnitState = UnitData::Patrol;
-	Unit->UnitStatePlaceholder = UnitData::Patrol;
-	UGameplayStatics::FinishSpawningActor(Unit, Xf);
-	Unit->InitializeAttributes();
-	GameMode->AddUnitIndexAndAssignToAllUnitsArray(Unit);
-	Unit->ScheduleDelayedNavigationUpdate();
 }
 
 void AMMODungeon::SpawnWave(bool bBoss)
@@ -144,7 +124,7 @@ int32 AMMODungeon::CountNearbyAliveMobs() const
 	for (TActorIterator<AUnitBase> It(GetWorld()); It; ++It)
 	{
 		const AUnitBase* U = *It;
-		if (U && U->ActorHasTag(FName("MMODungeonMob")) && U->Attributes && U->Attributes->GetHealth() > 0.f)
+		if (U && U->ActorHasTag(GetFName()) && U->Attributes && U->Attributes->GetHealth() > 0.f)
 		{
 			++Alive;
 		}

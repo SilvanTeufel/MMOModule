@@ -49,7 +49,7 @@ public class MMOModule : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
-				"CoreUObject",
+				"CoreOnline", "CoreUObject",
 				"Engine",
 				"Slate",
 				"SlateCore",

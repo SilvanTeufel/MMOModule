@@ -60,6 +60,7 @@ UMMOMeleeAbility::UMMOMeleeAbility()
 {
 	CooldownSeconds = 1.2f;
 	Damage = 70.f;
+	Action = EMMOAction::Melee;
 	DisplayName = NSLOCTEXT("MMO", "Ability_Melee", "Nahkampf");
 	ManaCost = 5.f;
 }
@@ -88,6 +89,7 @@ UMMOAoeAbility::UMMOAoeAbility()
 {
 	CooldownSeconds = 3.0f;
 	Damage = 35.f;
+	Action = EMMOAction::Melee;
 	DisplayName = NSLOCTEXT("MMO", "Ability_AOE", "Flächenschlag");
 	ManaCost = 25.f;
 }
@@ -125,6 +127,7 @@ void UMMOAoeAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
 UMMOHealAbility::UMMOHealAbility()
 {
 	CooldownSeconds = 5.0f;
+	Action = EMMOAction::None; // the cast itself is the gesture
 	DisplayName = NSLOCTEXT("MMO", "Ability_Heal", "Heilung");
 	ManaCost = 30.f;
 	CastTime = 1.5f; // channelled heal — shows a cast bar

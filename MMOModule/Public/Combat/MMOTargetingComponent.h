@@ -32,6 +32,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MMO|Targeting")
 	void CycleTarget();
 
+	/** Take exactly this one; null drops the target. */
+	void SelectTarget(AActor* Target);
+
 	/** Drop the current target. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Targeting")
 	void ClearTarget();

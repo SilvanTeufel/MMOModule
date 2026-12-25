@@ -14,14 +14,11 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FMMOOnKillsCredited, int32 /*Count*/);
 /**
  * Player XP / level progression.
  *
- * Lives on the MMO player character. Server-side, it tracks the alive hostiles near the player and,
- * when a tracked one dies, grants XP — so it credits kills from BOTH the weapon auto-attack and the
- * ability bar without hooking either damage path (they all end in the mob's health hitting 0). Level
- * ups raise the player's DefaultMaxHealth/DefaultMaxMana (so the death-respawn and startup init, which
- * both re-apply those, PRESERVE the gains) and heal to full. Level/XP replicate for the HUD.
- *
- * Credit rule (single-player-friendly): any hostile that dies within KillCreditRange while the player
- * is engaged nearby. Good enough for now; a proper last-hit/threat table is a multiplayer refinement.
+ * Lives on the MMO player character. A player gets credit for a hostile they attacked themselves: every
+ * attack path calls MarkEngaged, and when a marked unit dies its XP, gold, quest progress and loot follow.
+ * Several attackers each get credit. Party members who did not fight share XP and quest progress; a party
+ * gets one drop per kill. Level ups raise the player's DefaultMaxHealth/DefaultMaxMana (so the respawn and
+ * startup init, which both re-apply those, keep the gains) and heal to full. Level/XP replicate for the HUD.
  */
 UCLASS(ClassGroup = (MMO), meta = (BlueprintSpawnableComponent))
 class MMOMODULE_API UMMOProgressionComponent : public UActorComponent
@@ -62,18 +59,20 @@ public:
 	/** Fraction of the kill XP each nearby party member receives. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Progression") float SharedXPFraction = 1.f;
 
-	/** Grant XP to party members within SharedXPRange (server). Exposed for tests. */
-	UFUNCTION(BlueprintCallable, Category = "MMO|Progression")
-	void ShareXPWithParty(int32 KillXP);
+	/** Server: this player attacked Unit. Call it before the damage lands. */
+	void MarkEngaged(AUnitBase* Unit);
+	bool HasEngaged(const AUnitBase* Unit) const;
 
-	/**
-	 * Advance party members' Kill quests by Count (server). Only members OUTSIDE this character's own
-	 * KillCreditRange are credited — nearby members already scanned the same kills themselves, so this
-	 * avoids double-counting while still crediting distant party-mates (party-wide shared quest progress).
-	 */
+	/** Server: XP for party members within SharedXPRange. With a Victim, those who fought it themselves are left out. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Progression")
-	void ShareQuestKillsWithParty(int32 Count);
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Progression") float KillCreditRange = 3000.f;
+	void ShareXPWithParty(int32 KillXP, const AUnitBase* Victim = nullptr);
+
+	/** Server: kill quest progress for the whole party. With a Victim, those who fought it themselves are left out. */
+	UFUNCTION(BlueprintCallable, Category = "MMO|Progression")
+	void ShareQuestKillsWithParty(int32 Count, const AUnitBase* Victim = nullptr);
+
+	/** A victim must die within this time after the player's last attack on it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Progression") float KillCreditSeconds = 20.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Progression") float HealthPerLevel = 25.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Progression") float ManaPerLevel = 10.f;
 
@@ -87,8 +86,9 @@ private:
 	/** XP needed to go from InLevel to InLevel+1. */
 	int32 XPForLevel(int32 InLevel) const;
 
-	/** Credit newly-dead tracked hostiles, then refresh the tracked set with alive nearby ones. */
+	/** Find engaged units that died since the last scan. */
 	void ScanKills();
+	void CreditKill(const AUnitBase* Victim);
 
 	float ScanTimer = 0.f;
 
@@ -99,6 +99,6 @@ private:
 	 */
 	int32 FoldedLevel = 1;
 
-	UPROPERTY(Transient)
-	TSet<TWeakObjectPtr<AUnitBase>> Tracked;
+	struct FEngagement { double Time = 0.0; bool bCredited = false; };
+	TMap<TWeakObjectPtr<AUnitBase>, FEngagement> Engaged;
 };
