@@ -2,8 +2,10 @@
 
 #include "Abilities/MMOGameplayAbility.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Status/MMOStatusComponent.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Combat/MMODuelComponent.h"
+#include "Instances/MMOInstance.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
@@ -52,6 +54,12 @@ bool UMMOGameplayAbility::IsHostile(const AActor* Caster, const AActor* Target)
 		if (CasterP->GetDuel() && CasterP->GetDuel()->GetOpponent() == Target)
 		{
 			return true;
+		}
+		if (const AMMOPlayerCharacter* TargetP = Cast<AMMOPlayerCharacter>(Target))
+		{
+			if (TargetP->IsMMODead()) { return false; }
+			const AMMOInstance* Instance = CasterP->GetInstance();
+			if (Instance && Instance == TargetP->GetInstance() && Instance->AreFoes(*CasterP, *TargetP)) { return true; }
 		}
 	}
 	return TargetUnit->TeamId != CasterUnit->TeamId;
@@ -102,7 +110,10 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 				Prog->MarkEngaged(Cast<AUnitBase>(Target)); // before the damage, it may kill
 			}
 		}
+		if (const UMMOStatusComponent* Own = UMMOStatusComponent::Find(Instigator)) { SignedAmount *= Own->GetDamageDealtFactor(); }
+		if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetDamageTakenFactor(); }
 	}
+	else if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetHealingFactor(); }
 
 	// EffectDamage is RTSUnitTemplate's damage meta-attribute: negative magnitude damages, positive
 	// heals (AttributeSetBase::PostGameplayEffectExecute). One instant GE routes through the whole
@@ -118,7 +129,10 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 
 	FGameplayEffectContextHandle Ctx = TargetASC->MakeEffectContext();
 	Ctx.AddInstigator(Instigator, Instigator);
+	const AUnitBase* Unit = Cast<AUnitBase>(Target);
+	const float Before = Unit && Unit->Attributes ? Unit->Attributes->GetHealth() : 0.f;
 	TargetASC->ApplyGameplayEffectToSelf(GE, 1.f, Ctx);
+	if (UMMOStatusComponent* Status = Unit && Unit->Attributes ? UMMOStatusComponent::Find(Target) : nullptr) { Status->NoteDamage(Before - Unit->Attributes->GetHealth()); }
 }
 
 bool UMMOGameplayAbility::CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy)

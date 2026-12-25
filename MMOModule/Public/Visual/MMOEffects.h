@@ -56,7 +56,7 @@ struct MMOMODULE_API FMMOEffectLayer
 	/** Projected onto the ground and whatever stands there. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Decal") TObjectPtr<UMaterialInterface> Decal;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Decal", meta = (ClampMin = "1", Units = "cm")) float DecalRadius = 120.f;
-	/** Take the radius from the ability, so that the picture shows what is really hit. */
+	/** Take the size from the ability, so that the picture shows what is really hit. A mesh is then scaled for a basic shape of one metre: 1 fits exactly. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Decal") bool bAbilityRadius = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Light", meta = (ClampMin = "0")) float LightIntensity = 0.f;
@@ -113,15 +113,29 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
-	/** Cast layers around the caster. They end with the cast, or with StopCast. */
-	void PlayCast(const UMMOAbilityVisual* Visual, AActor* Caster, float Seconds);
-	void StopCast(const AActor* Caster);
+	/** Cast layers around the caster. They end with the cast, or with StopCast. Different keys do not disturb each other. */
+	void PlayCast(const UMMOAbilityVisual* Visual, AActor* Caster, float Seconds, FName Key = NAME_None);
+	void StopCast(const AActor* Caster, FName Key = NAME_None);
+	/**
+	 * Draws every mesh and decal material of these once, a centimetre large inside the viewer. The graphics card prepares
+	 * a material the first time it is drawn, and until then a stand-in is seen instead.
+	 */
+	void Warm(TConstArrayView<const UMMOAbilityVisual*> Visuals, AActor* Viewer);
+	/** They end this many seconds from now. */
+	void ProlongCast(const AActor* Caster, FName Key, float Seconds);
 
 	/**
 	 * Release layers at once; the missile leaves after Delay and arrives FlightSeconds later at Target, or at Location
-	 * without one. Impact and Area layers follow on arrival.
+	 * without one. Impact and Area layers follow on arrival. Further targets of the same ability leave the parts out that
+	 * belong to it as a whole.
 	 */
-	void PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius);
+	void PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius,
+		bool bWithRelease = true, bool bWithArea = true);
+
+	/** Only the release layers. A tint with alpha replaces the colours but keeps their strength. */
+	void PlayOnce(const UMMOAbilityVisual* Visual, AActor* Caster, const FLinearColor& Tint);
+	/** Only a missile and its arrival, from a given place. */
+	void PlayShot(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& From, const FVector& To, float Seconds, const FLinearColor& Tint);
 
 	/** For tests: how many layers of a phase were started so far, and how many are visible now. */
 	int32 GetNumStarted(EMMOEffectPhase Phase) const { return Started[int32(Phase)]; }
@@ -136,7 +150,8 @@ private:
 		FRotator Facing = FRotator::ZeroRotator;
 		double Start = 0.0;
 		float Seconds = 0.f, Radius = 0.f;
-		bool bLeft = false;
+		bool bLeft = false, bArea = true, bFromGiven = false;
+		FLinearColor Tint = FLinearColor(0.f, 0.f, 0.f, 0.f);
 	};
 	struct FLive
 	{
@@ -148,6 +163,7 @@ private:
 		double Start = 0.0;
 		float Seconds = 0.f, Radius = 0.f;
 		bool bShown = false;
+		FName Key;
 		TWeakObjectPtr<UStaticMeshComponent> Mesh;
 		TWeakObjectPtr<UDecalComponent> Decal;
 		TWeakObjectPtr<UPointLightComponent> Light;
@@ -156,7 +172,8 @@ private:
 	};
 
 	void Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase Phase, AActor* Anchor, const FVector& Location, const FRotator& Facing,
-		float Seconds, float Radius, const TSharedPtr<FFlight>& Flight = nullptr);
+		float Seconds, float Radius, const TSharedPtr<FFlight>& Flight = nullptr, FName Key = NAME_None,
+		const FLinearColor& Tint = FLinearColor(0.f, 0.f, 0.f, 0.f));
 	void Show(FLive& Item);
 	void Hide(FLive& Item);
 	void Place(FLive& Item, float Age);
@@ -166,6 +183,8 @@ private:
 	TArray<FLive> Live;
 	TArray<TSharedPtr<FFlight>> Flights;
 	int32 Started[5] = {};
+	/** Mesh (null for a decal) and material. */
+	TSet<TPair<const UObject*, const UObject*>> Warmed;
 
 	UPROPERTY(Transient) TObjectPtr<AActor> Holder;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> FreeMeshes;

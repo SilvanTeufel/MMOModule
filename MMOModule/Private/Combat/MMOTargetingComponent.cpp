@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Combat/MMOTargetingComponent.h"
+#include "Abilities/MMOGameplayAbility.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
@@ -34,8 +35,6 @@ void UMMOTargetingComponent::BuildCandidateList(TArray<AActor*>& OutCandidates) 
 		return;
 	}
 
-	const AUnitBase* SelfUnit = Cast<AUnitBase>(Self);
-	const int32 SelfTeam = SelfUnit ? SelfUnit->TeamId : -1;
 
 	FVector ViewLoc;
 	FRotator ViewRot;
@@ -51,10 +50,8 @@ void UMMOTargetingComponent::BuildCandidateList(TArray<AActor*>& OutCandidates) 
 		{
 			continue;
 		}
-		if (Unit->TeamId == SelfTeam)
-		{
-			continue; // friendly/self team — not a hostile target
-		}
+		// Not by team alone: opponents in a duel or an arena are of the same one.
+		if (!UMMOGameplayAbility::IsHostile(Self, Unit)) { continue; }
 		if (!Unit->Attributes || Unit->Attributes->GetHealth() <= 0.f)
 		{
 			continue; // dead or no attributes

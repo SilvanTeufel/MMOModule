@@ -9,9 +9,9 @@
 enum class EMMOCommand : uint8
 {
 	Forward, Back, TurnLeft, TurnRight, StrafeLeft, StrafeRight, Jump, Sprint, Crouch, ViewMode,
-	NextTarget, Attack, Interact, Ability1, Ability2, Ability3, Ability4, Ability5,
+	NextTarget, Attack, Interact, Ability1, Ability2, Ability3, Ability4, Ability5, Ability6,
 	Inventory, QuestLog, Talents, Achievements, Guild, Store, Menu,
-	PartyInvite, PartyAccept, PartyLeave, Trade, Duel,
+	PartyInvite, PartyAccept, PartyLeave, Trade, Duel, SwitchBar, Map,
 	Count
 };
 

@@ -37,4 +37,6 @@ private:
 	float Pace = 0.f;
 	double AttackStart = -1.0;
 	double DeathStart = -1.0;
+	/** Lying down while asleep. */
+	double SleepStart = -1.0;
 };

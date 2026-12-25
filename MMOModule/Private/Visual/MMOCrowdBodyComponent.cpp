@@ -4,6 +4,7 @@
 #include "Characters/Unit/UnitBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Status/MMOStatusComponent.h"
 #include "System/MMOServerUnit.h"
 #include "Visual/MMOCrowdLook.h"
 #include "Visual/MMOCrowdSubsystem.h"
@@ -53,14 +54,28 @@ FVector4f UMMOCrowdBodyComponent::Animate(float DeltaTime, double Now)
 		return FVector4f(float(Length - FMath::Fmod(Start, Length)), 1.f, float(Range.X), float(Range.Y));
 	};
 
+	const auto LieDown = [&](double& Start)
+	{
+		if (Start < 0.0) { Start = Now; }
+		// Stop a frame early, else the first one of the next round flashes up.
+		if (Now - Start > Seconds(Look->Death) - 2.0 / UMMOCrowdLook::SampleRate) { return FVector4f(0.f, 1.f, float(Look->Death.Y), float(Look->Death.Y)); }
+		return Once(Look->Death, Start);
+	};
 	if (IsDead() && Has(Look->Death))
 	{
-		if (DeathStart < 0.0) { DeathStart = Now; }
-		// Stop a frame early, else the first one of the next round flashes up.
-		if (Now - DeathStart > Seconds(Look->Death) - 2.0 / UMMOCrowdLook::SampleRate) { return FVector4f(0.f, 1.f, float(Look->Death.Y), float(Look->Death.Y)); }
-		return Once(Look->Death, DeathStart);
+		// Who is killed asleep already lies there.
+		if (DeathStart < 0.0 && SleepStart >= 0.0) { DeathStart = SleepStart; }
+		return LieDown(DeathStart);
 	}
 	DeathStart = -1.0;
+	const UMMOStatusComponent* Status = UMMOStatusComponent::Find(GetOwner());
+	if (Status && Status->Has(EMMOStatus::Sleep) && Has(Look->Death)) { return LieDown(SleepStart); }
+	SleepStart = -1.0;
+	if (Status && Status->Has(EMMOStatus::Stun)) // sways slowly on the spot
+	{
+		AttackStart = -1.0;
+		return FVector4f((GetUniqueID() % 97) * 0.13f, 0.35f, float(Look->Idle.X), float(Look->Idle.Y));
+	}
 
 	if (Has(Look->Attack))
 	{
