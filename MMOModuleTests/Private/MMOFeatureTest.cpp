@@ -32,6 +32,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Quests/MMOQuestComponent.h"
+#include "Inventory/MMOSupplyComponent.h"
 #include "Store/MMOVendor.h"
 #include "UI/MMOHUD.h"
 #include "Visual/MMOCrowdSubsystem.h"
@@ -212,6 +213,21 @@ namespace MMOFeatureTest
 		if (GShots) { Add(TEXT(""), Wait + 1.5f, [Copy, Wait]() { if (GMark == 0.f && GTime >= Wait) { GMark = 1.f; Shot(*Copy); } return GTime >= Wait + 0.4f; }); }
 	}
 
+	/** The weapon makes the class, and the class the abilities. All weapons used here are in the bag from the start. */
+	static void AddHold(const TCHAR* Item)
+	{
+		const FName Id(Item);
+		Add(*FString::Printf(TEXT("in die Hand: %s"), Item), 6.f, [Id]()
+		{
+			UMMOInventoryComponent* Inv = Me()->GetInventory();
+			Walk(0.f);
+			if (Inv->GetEquippedId(EMMOEquipSlot::Weapon) == Id) { return GTime > 0.5f; }
+			const int32 Index = Inv->GetBagItemIds().IndexOfByKey(Id);
+			if (Index != INDEX_NONE && PressDue()) { Inv->Server_EquipFromBag(Index); }
+			return false;
+		});
+	}
+
 	static void BuildSteps()
 	{
 		Add(TEXT("Spieler bereit"), 40.f, []() { return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
@@ -267,6 +283,7 @@ namespace MMOFeatureTest
 			return GTime > 1.f && !Me()->IsCasting() && Me()->GetMount();
 		});
 		AddDismount();
+		AddHold(TEXT("staff_oak"));
 		Add(TEXT("Zauberzeit"), 5.f, []()
 		{
 			if (GMark == 0.f) { GMark = 1.f; Me()->ActivateAbilitySlot(4); }
@@ -303,6 +320,8 @@ namespace MMOFeatureTest
 		{
 			UMMOProgressionComponent* P = Me()->GetProgression();
 			const float Total = P->Level * 100000.f + P->CurrentXP;
+			// Three of the pack may come along, and dying is a step of its own.
+			if (Health(Me()) < 0.5f * Me()->Attributes->GetMaxHealth()) { Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth()); }
 			if (GMark == 0.f) { GMark = Total; }
 			AUnitBase* Foe = Cast<AUnitBase>(Me()->GetCurrentTarget());
 			if (!Foe || Health(Foe) <= 0.f) { Foe = FindFoe(); if (Foe && FMath::Fmod(GTime, 0.5f) < 0.03f) { Me()->Server_SetTarget(Foe); } }
@@ -350,11 +369,12 @@ namespace MMOFeatureTest
 				return !Me()->IsMMODead() && Head > 130.f && FVector::Dist2D(GAt, Me()->GetActorLocation()) > 300.f;
 			});
 		}
+		AddHold(TEXT("scepter_oak"));
 		Add(TEXT("heilen"), 12.f, []()
 		{
 			Walk(0.f);
 			if (Me()->IsMMODead()) { GMark = 0.f; return false; }
-			if (FMath::Fmod(GTime, 1.f) < 0.03f && !Me()->IsCasting()) { Me()->ActivateAbilitySlot(3); }
+			if (FMath::Fmod(GTime, 1.f) < 0.03f && !Me()->IsCasting()) { Me()->ActivateAbilitySlot(0); }
 			if (Me()->IsCasting()) { GMark = 1.f; }
 			return GMark == 1.f && !Me()->IsCasting();
 		});
@@ -412,11 +432,35 @@ namespace MMOFeatureTest
 			if (GMark == 0.f)
 			{
 				FName Cheapest; int32 Price = MAX_int32;
-				for (const FName Id : V->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (P < Price) { Price = P; Cheapest = Id; } }
+				for (const FName Id : V->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && P < Price) { Price = P; Cheapest = Id; } }
 				GMark = Inv->GetBagCount() + 1; GMarkLocation.X = Gold; Inv->Server_BuyItem(Cheapest);
 			}
 			GNote = FString::Printf(TEXT("Gold %.0f -> %d, Tasche %d"), GMarkLocation.X, Gold, Inv->GetBagCount());
 			return Inv->GetBagCount() == int32(GMark) && Gold < GMarkLocation.X;
+		});
+		Add(TEXT("Traenke kaufen"), 5.f, []()
+		{
+			UWeaponComponent* W = Me()->GetWeaponComponent();
+			if (GMark == 0.f) { GMark = 1.f; W->AddHealPotions(-W->GetHealPotions()); W->AddManaPotions(-W->GetManaPotions()); W->AddGold(200); Me()->GetInventory()->Server_BuyPotion(true); Me()->GetInventory()->Server_BuyPotion(false); }
+			GNote = FString::Printf(TEXT("%s: Heil %d, Mana %d"), *GetNameSafe(Me()->GetCurrentVendor()), W->GetHealPotions(), W->GetManaPotions());
+			return W->GetHealPotions() == 1 && W->GetManaPotions() == 1;
+		});
+		Add(TEXT("Heiltrank"), 5.f, []()
+		{
+			if (GMark == 0.f) { GMark = 1.f; Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth() * 0.3f); GMarkLocation.X = Health(Me()); Me()->ActivateAbilitySlot(UMMOSupplyComponent::FirstSlot); return false; }
+			FMMOSlotInfo Info; Me()->GetSlotInfo(UMMOSupplyComponent::FirstSlot, Info);
+			GNote = FString::Printf(TEXT("Leben %.0f -> %.0f, noch %d, wieder in %.0f s"), GMarkLocation.X, Health(Me()), Info.Count, Me()->GetAbilityCooldownRemaining(UMMOSupplyComponent::FirstSlot));
+			return Health(Me()) > GMarkLocation.X * 2.f && Info.Count == 0 && Me()->GetAbilityCooldownRemaining(UMMOSupplyComponent::FirstSlot) > 15.f;
+		});
+		Add(TEXT("Manatrank wartet auf die Abklingzeit"), 26.f, []()
+		{
+			const int32 Slot = UMMOSupplyComponent::FirstSlot + 1;
+			UWeaponComponent* W = Me()->GetWeaponComponent();
+			if (GMark == 0.f) { GMark = 1.f; Me()->GetSupplies()->PotionCooldown = 1.f; Me()->ActivateAbilitySlot(Slot); return false; }
+			if (GTime < 1.f && W->GetManaPotions() != 1) { GNote = TEXT("zu frueh getrunken"); GMark = 3.f; }
+			if (GMark == 1.f && Me()->GetAbilityCooldownRemaining(Slot) <= 0.f) { GMark = 2.f; Me()->Attributes->SetAttributeMana(5.f); Me()->ActivateAbilitySlot(Slot); return false; }
+			if (GMark == 2.f) { GNote = FString::Printf(TEXT("Mana %.0f, noch %d"), Me()->Attributes->GetMana(), W->GetManaPotions()); }
+			return GMark == 2.f && W->GetManaPotions() == 0 && Me()->Attributes->GetMana() > 0.35f * Me()->Attributes->GetMaxMana();
 		});
 		Add(TEXT("verkaufen"), 5.f, []()
 		{

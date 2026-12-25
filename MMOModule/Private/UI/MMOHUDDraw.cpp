@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "UI/MMOHUD.h"
+#include "UI/MMOBestiary.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
@@ -22,14 +23,17 @@ AMMOHUD::AMMOHUD()
 	};
 	Load(PanelMaterial, TEXT("M_MMO_UI_Panel"));
 	Load(SlotMaterial, TEXT("M_MMO_UI_Slot"));
-	Load(IconMaterial, TEXT("M_MMO_UI_Icon"));
+	Load(IconMaterial, TEXT("M_MMO_UI_IconSheet"));
 	Load(CooldownMaterial, TEXT("M_MMO_UI_Cooldown"));
 	Load(BarMaterial, TEXT("M_MMO_UI_Bar"));
 	Load(ButtonMaterial, TEXT("M_MMO_UI_Button"));
 	Load(ReticleMaterial, TEXT("M_MMO_UI_Reticle"));
+	Load(MapMaterial, TEXT("M_MMO_UI_Map"));
 	Load(FigureMaterial, TEXT("M_MMO_UI_Figure"));
 	static ConstructorHelpers::FObjectFinder<UFont> Font(TEXT("/Engine/EngineFonts/Roboto.Roboto"));
 	TextFont = Font.Object;
+	static ConstructorHelpers::FObjectFinder<UMMOBestiary> Mobs(TEXT("/MMOModule/MMOModule/Data/DA_MMO_Bestiary.DA_MMO_Bestiary"));
+	Bestiary = Mobs.Object;
 }
 
 namespace
@@ -96,23 +100,43 @@ void AMMOHUD::Icon(EMMOIcon Symbol, float X, float Y, float Size, const FLinearC
 	if (IconMaterial) { Tile(IconMaterial, X, Y, Size, Size, Color, int32(Symbol), bGrey ? 1 : 0); }
 }
 
+EMMOIcon MMOWeaponIcon(EMMOWeaponStyle Style)
+{
+	switch (Style)
+	{
+	case EMMOWeaponStyle::Sword:   return EMMOIcon::Sword;
+	case EMMOWeaponStyle::Staff:   return EMMOIcon::Staff;
+	case EMMOWeaponStyle::Bow:     return EMMOIcon::Bow;
+	case EMMOWeaponStyle::Gun:     return EMMOIcon::Gun;
+	case EMMOWeaponStyle::Shield:  return EMMOIcon::SwordShield;
+	case EMMOWeaponStyle::Dagger:  return EMMOIcon::Dagger;
+	case EMMOWeaponStyle::Scepter: return EMMOIcon::Scepter;
+	default:                       return EMMOIcon::Fist;
+	}
+}
+
 namespace
 {
 	EMMOIcon SymbolOf(const FMMOItemDef& Item)
 	{
+		if (Item.Consumable.IsValid()) { return Item.Consumable.Kind == EMMOConsumableKind::Elixir ? EMMOIcon::Potion : Item.Consumable.Kind == EMMOConsumableKind::Drink ? EMMOIcon::Drop : EMMOIcon::Leaf; }
 		const bool bHeavy = Item.Look.Pattern == EMMOEquipPattern::Plate || Item.Look.Pattern == EMMOEquipPattern::Runes;
 		switch (Item.Slot)
 		{
 		case EMMOEquipSlot::Helmet:
+			if (Item.EquipSound == EMMOEquipSound::Steam) { return EMMOIcon::TopHat; }
+			if (Item.EquipSound == EMMOEquipSound::Tech) { return EMMOIcon::Visor; }
 			return Item.Look.Pattern == EMMOEquipPattern::Chain ? EMMOIcon::Hood : !bHeavy ? EMMOIcon::Cap
 				: Item.Rarity == EMMOItemRarity::Legendary ? EMMOIcon::HornedHelm : EMMOIcon::Helm;
-		case EMMOEquipSlot::Chest:    return bHeavy ? EMMOIcon::Plate : EMMOIcon::Jerkin;
+		case EMMOEquipSlot::Chest:
+			if (Item.EquipSound == EMMOEquipSound::Steam) { return EMMOIcon::Boiler; }
+			if (Item.EquipSound == EMMOEquipSound::Tech) { return EMMOIcon::PowerArmor; }
+			return bHeavy ? EMMOIcon::Plate : EMMOIcon::Jerkin;
 		case EMMOEquipSlot::Gloves:   return bHeavy ? EMMOIcon::Gauntlet : EMMOIcon::Glove;
 		case EMMOEquipSlot::Necklace: return EMMOIcon::Necklace;
 		case EMMOEquipSlot::Belt:     return Item.ExtraBagSlots > 4 ? EMMOIcon::PouchBelt : EMMOIcon::Belt;
 		case EMMOEquipSlot::Weapon:
-			return Item.WeaponStyle == EMMOWeaponStyle::Bow ? EMMOIcon::Bow : Item.WeaponStyle == EMMOWeaponStyle::Staff ? EMMOIcon::Staff
-				: Item.WeaponStyle == EMMOWeaponStyle::Gun ? EMMOIcon::Gun : Item.WeaponStyle == EMMOWeaponStyle::Sword ? EMMOIcon::Sword : EMMOIcon::Fist;
+			return MMOWeaponIcon(Item.WeaponStyle);
 		default:                      return EMMOIcon::Ring;
 		}
 	}

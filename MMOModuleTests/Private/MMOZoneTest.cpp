@@ -17,6 +17,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Inventory/MMOInventoryComponent.h"
+#include "Inventory/MMOSupplyComponent.h"
 #include "Components/WeaponComponent.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Components/CapsuleComponent.h"
@@ -144,7 +145,15 @@ namespace MMOZoneTest
 				{
 					FName Cheapest;
 					int32 Price = MAX_int32;
-					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (P < Price) { Price = P; Cheapest = Id; } }
+					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && P < Price) { Price = P; Cheapest = Id; } }
+					if (Cheapest.IsNone()) // an innkeeper: what one eats goes to the supplies
+					{
+						const FName Food = Me->GetCurrentVendor()->GetItemsForSale()[0];
+						Inv->Server_BuyItem(Food);
+						if (Me->GetSupplies()->GetCount(Food) <= 0) { R.Closed.Add(GetNameSafe(Vendor) + TEXT(" verkauft nicht")); }
+						Leave();
+						return true;
+					}
 					R.Bag = Inv->GetBagCount();
 					Inv->Server_BuyItem(Cheapest);
 				}

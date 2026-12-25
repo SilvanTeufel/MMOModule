@@ -30,7 +30,8 @@ public class MMOModuleVR : ModuleRules
 			{
 				"CoreUObject",
 				"Engine",
-				"AnimGraphRuntime"
+				"InputCore",
+				"RTSUnitTemplate"
 			}
 			);
 	}

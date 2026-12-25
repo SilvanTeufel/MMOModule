@@ -83,6 +83,19 @@ public:
 	/** The living enemy under the mouse pointer. */
 	class AUnitBase* FindUnitUnderCursor() const;
 
+	UMMOTargetingComponent* GetTargeting() const { return Targeting; }
+	/** The unit closest to this ray, by shape. */
+	class AUnitBase* FindUnitOnRay(const FVector& From, const FVector& Direction, double Tolerance = 20.0, double PerDistance = 0.008) const;
+	/** A key was pressed or let go by something else than the keyboard. */
+	/** 0 abilities, 1 buffs and curses. */
+	int32 GetAbilityBar() const;
+	/** To the next bar that has something in it; -1 = back. */
+	void SwitchAbilityBar(int32 Step = 1);
+	void SetAbilityBar(int32 Bar) { AbilityBar = Bar; }
+	void PressCommand(EMMOCommand Command, bool bPressed) { if (bPressed) { OnCommandDown(Command); } else { OnCommandUp(Command); } }
+	/** A treadmill or a stick has already given a direction for this frame. */
+	bool HasExternalMove() const { return bExternalMoveActive; }
+
 	/** Left mouse button held: the camera goes round the character. */
 	bool IsTurningCamera() const { return bTurningCamera; }
 	/** Right mouse button held: the mouse turns the character. With the left one as well he runs. */
@@ -97,10 +110,14 @@ public:
 	 */
 	void SetExternalMoveInput(FVector2f Move, float ViewYaw);
 
+	/** How far the player has turned the room with the stick, in degrees. A treadmill knows only the real room and adds this. */
+	float ExternalTurn = 0.f;
+
 protected:
 	void OnCommandDown(EMMOCommand Command);
 	void OnCommandUp(EMMOCommand Command);
 	void OnLook(const FInputActionValue& Value);
+	/** The wheel changes the ability bar, with Ctrl it moves the camera. */
 	void OnZoom(const FInputActionValue& Value);
 	void OnCameraDown();
 	void OnCameraUp();
@@ -125,6 +142,10 @@ protected:
 	FVector2f ExternalMove = FVector2f::ZeroVector;
 	float ExternalViewYaw = 0.f;
 	bool bExternalMoveActive = false;
+	bool bInHeadset = false;
+	/** The effects of all classes have been shown to the graphics card. */
+	bool bEffectsWarm = false;
+	void WarmEffects();
 
 private:
 	/** Maps the current keys. Built here and not from an asset, because the player can change every one of them. */
@@ -142,6 +163,8 @@ private:
 	TObjectPtr<UInputAction> LookAction;
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> ZoomAction;
+	int32 AbilityBar = 0;
+	double WheelTime = 0.0;
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> CameraAction;
 	UPROPERTY(Transient)

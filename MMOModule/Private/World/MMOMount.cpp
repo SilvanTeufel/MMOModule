@@ -102,17 +102,13 @@ FVector AMMOMount::GetStepOffPoint(int32 Seat) const
 
 bool AMMOMount::AddRider(AMMOPlayerCharacter* Player)
 {
-	const int32 Seat = FindFreeSeat();
+	const int32 Seat = Player ? FindSeatFor(*Player) : INDEX_NONE;
 	if (!HasAuthority() || !Player || Player->IsMMODead() || Player->GetMount() || Seat == INDEX_NONE)
 	{
 		return false;
 	}
 	Riders[Seat] = Player;
-	SyncRiders();
-	if (Seat == 0)
-	{
-		Player->TeleportServer(GetActorLocation() + FVector(0.f, 0.f, Player->GetSimpleCollisionHalfHeight()));
-	}
+	SyncRiders(); // the driver comes along once they sit, see AMMOPlayerCharacter::UpdateClimb
 	ForceNetUpdate();
 	UE_LOG(LogMMO, Log, TEXT("%s mounted %s (seat %d)."), *Player->GetName(), *GetName(), Seat);
 	return true;
@@ -129,9 +125,10 @@ void AMMOMount::RemoveRider(AMMOPlayerCharacter* Player)
 	SyncRiders();
 
 	// Step off to the side the seat is on.
-	const FVector Feet = GetStepOffPoint(Seat);
+	FVector Feet = GetStepOffPoint(Seat);
+	if (!HasDriver()) { Feet = FindGround(Feet); }
 	Player->TeleportServer(Feet + FVector(0.f, 0.f, Player->GetSimpleCollisionHalfHeight()));
-	if (Seat == 0)
+	if (Seat == 0 && HasDriver())
 	{
 		Park(FindGround(GetActorLocation()), GetActorRotation().Yaw);
 	}
@@ -187,10 +184,8 @@ void AMMOMount::SyncRiders()
 	if (bChanged && GetNetMode() != NM_DedicatedServer) { OnRidersChanged(Num); }
 }
 
-void AMMOMount::Tick(float DeltaSeconds)
+void AMMOMount::RemoveLostRiders()
 {
-	Super::Tick(DeltaSeconds);
-
 	if (HasAuthority())
 	{
 		for (int32 i = 0; i < Riders.Num(); ++i)
@@ -199,21 +194,50 @@ void AMMOMount::Tick(float DeltaSeconds)
 			if (Riders[i] && (!IsValid(Riders[i]) || Riders[i]->IsMMODead()))
 			{
 				Riders[i] = nullptr;
-				if (i == 0) { Park(FindGround(GetActorLocation()), GetActorRotation().Yaw); }
+				if (i == 0 && HasDriver()) { Park(FindGround(GetActorLocation()), GetActorRotation().Yaw); }
 				ForceNetUpdate();
 			}
 		}
 	}
+}
+
+void AMMOMount::SeatRiders()
+{
+	for (int32 i = 0; i < Riders.Num(); ++i)
+	{
+		if (AMMOPlayerCharacter* Rider = GetRider(i)) { Rider->UpdateSeat(); }
+	}
+}
+
+void AMMOMount::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	RemoveLostRiders();
 	SyncRiders();
 
 	const FVector Before = GetActorLocation();
 	const double Now = GetWorld()->GetTimeSeconds();
 	const AMMOPlayerCharacter* Driver = GetRider(0);
+	FVector Ground = FVector::ZeroVector;
 	if (Driver)
 	{
-		const FVector Ground = Driver->GetActorLocation() - FVector(0.f, 0.f, Driver->GetSimpleCollisionHalfHeight());
+		Ground = Driver->GetActorLocation() - FVector(0.f, 0.f, Driver->GetSimpleCollisionHalfHeight());
+		if (Driver->IsClimbing()) { SettleUntil = Now + 1.0; }
+		if (Now < SettleUntil) { Ground -= Driver->GetShownLag(); } // their picture glides here while they already sit
+	}
+	// The mount stands still until its driver has climbed up and, on a client, has arrived here as well.
+	const bool bWaits = Driver && (Driver->IsClimbing() || (Now < SettleUntil && FVector::Dist2D(Ground, Before) > 100.0));
+	if (bWaits)
+	{
+		Settle = FVector::ZeroVector;
+		bSettled = false;
+	}
+	else if (Driver)
+	{
+		if (!bSettled) { Settle = (Before - Ground).GetClampedToMaxSize(300.0); bSettled = true; }
+		Settle *= FMath::Exp(-8.f * DeltaSeconds);
 		const float Yaw = FMath::FixedTurn(GetActorRotation().Yaw, Driver->GetActorRotation().Yaw, TurnSpeed * DeltaSeconds);
-		SetActorLocationAndRotation(Ground, FRotator(0.f, Yaw, 0.f));
+		SetActorLocationAndRotation(Ground + (GetNetMode() == NM_DedicatedServer ? FVector::ZeroVector : Settle), FRotator(0.f, Yaw, 0.f));
 		if (HasAuthority() && Now - LastPark > 0.5)
 		{
 			LastPark = Now;
@@ -245,11 +269,7 @@ void AMMOMount::Tick(float DeltaSeconds)
 		Body->SetRelativeLocation(FVector(0.f, 0.f, FMath::Sin(BobPhase) * BobHeight * Amount));
 		MoveParts(DeltaSeconds, Pace);
 	}
-
-	for (int32 i = 0; i < Riders.Num(); ++i)
-	{
-		if (AMMOPlayerCharacter* Rider = GetRider(i)) { Rider->UpdateSeat(); }
-	}
+	SeatRiders();
 }
 
 void AMMOMount::MoveParts(float DeltaSeconds, float Pace)

@@ -12,6 +12,8 @@
 #include "Mass/Replication/UnitClientBubbleInfo.h"
 #include "MassReplicationFragments.h"
 #include "Mass/UnitMassTag.h"
+#include "Mass/UnitTagQuery.h"
+#include "Engine/LocalPlayer.h"
 #include "MassEntityManager.h"
 #include "GAS/AttributeSetBase.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -25,6 +27,12 @@
 #include "AbilitySystemComponent.h"
 #include "GameplayEffect.h"
 #include "GameFramework/PlayerStart.h"
+#include "Instances/MMOArenaComponent.h"
+#include "Inventory/MMOSupplyComponent.h"
+#include "Party/MMOGroupFinder.h"
+#include "Instances/MMOInstance.h"
+#include "Instances/MMOInstanceSubsystem.h"
+#include "Instances/MMOPortal.h"
 #include "GameFramework/GameModeBase.h"
 #include "EngineUtils.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -33,6 +41,10 @@
 #include "GAS/GameplayAbilityBase.h"
 #include "GAS/GAS.h"
 #include "Abilities/MMOCoreAbilities.h"
+#include "Classes/MMOClassComponent.h"
+#include "Classes/MMOOrbComponent.h"
+#include "Classes/MMOSpells.h"
+#include "Status/MMOStatusComponent.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Persistence/MMOPersistenceComponent.h"
@@ -80,6 +92,7 @@ namespace
 namespace MMOTexts
 {
 	static FText NotMounted() { return NSLOCTEXT("MMO", "NotMounted", "Nicht vom Reittier aus möglich"); }
+	static FText Incapacitated() { return NSLOCTEXT("MMO", "Incapacitated", "Du kannst gerade nichts tun"); }
 }
 
 AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitializer)
@@ -125,6 +138,12 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Achievements = CreateDefaultSubobject<UMMOAchievementComponent>(TEXT("Achievements"));
 	Guild = CreateDefaultSubobject<UMMOGuildComponent>(TEXT("Guild"));
 	Trade = CreateDefaultSubobject<UMMOTradeComponent>(TEXT("Trade"));
+	Status = CreateDefaultSubobject<UMMOStatusComponent>(TEXT("Status"));
+	Classes = CreateDefaultSubobject<UMMOClassComponent>(TEXT("Classes"));
+	Orbs = CreateDefaultSubobject<UMMOOrbComponent>(TEXT("Orbs"));
+	Arena = CreateDefaultSubobject<UMMOArenaComponent>(TEXT("Arena"));
+	GroupFinder = CreateDefaultSubobject<UMMOGroupFinderComponent>(TEXT("GroupFinder"));
+	Supplies = CreateDefaultSubobject<UMMOSupplyComponent>(TEXT("Supplies"));
 
 	// Default quest table so quests work without BP wiring (referencing MMOModule's own content).
 	static ConstructorHelpers::FObjectFinder<UDataTable> QuestDT(TEXT("/MMOModule/MMOModule/Quests/DT_MMOQuests.DT_MMOQuests"));
@@ -284,6 +303,7 @@ namespace
 void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateClimb();
 	if (bMoveParamsDirty) { RefreshMoveParams(); }
 
 	// Role-gated, matching IsPredictingPawn: an AutonomousProxy predicts and sends; a SimulatedProxy
@@ -298,7 +318,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 	if (HasAuthority() && Attributes)
 	{
 		// The pawn itself replicates only a few times a second. A hit must show at once.
-		if (Attributes->GetHealth() < LastSentHealth) { ForceNetUpdate(); }
+		if (Attributes->GetHealth() < LastSentHealth) { ForceNetUpdate(); MarkFight(); }
 		LastSentHealth = Attributes->GetHealth();
 
 		if (bIsDeadMMO)
@@ -314,6 +334,11 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 		else if (Attributes->GetMaxHealth() > 0.f && Attributes->GetHealth() <= 0.f)
 		{
 			HandleMMODeath();
+		}
+		else
+		{
+			// A blow in the moment of death marks the entity once more, after it was cleaned. It would never move again.
+			DropDeadTag(false);
 		}
 
 		// Finish a cast when its timer elapses (fires the ability effect).
@@ -369,7 +394,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			AUnitBase* TargetUnit = Cast<AUnitBase>(CurrentTarget);
 			if (TargetUnit) { GetAttackStats(Damage, Interval, Range); }
 			// Neither from the saddle nor in the middle of a cast.
-			if (TargetUnit && AutoAttackTimer >= Interval && !Mount && ActiveCastSlot < 0 && UMMOGameplayAbility::IsHostile(this, TargetUnit)
+			if (TargetUnit && AutoAttackTimer >= Interval && !Mount && ActiveCastSlot < 0 && !IsIncapacitated() && !Supplies->IsEating() && UMMOGameplayAbility::IsHostile(this, TargetUnit)
 				&& UMMOGameplayAbility::IsInRange(this, TargetUnit, Range))
 			{
 				if (bUseWeaponModuleShot && GetWeaponStyle() == EMMOWeaponStyle::Gun)
@@ -575,7 +600,7 @@ void AMMOPlayerCharacter::RequestFirePrimary(const FVector& AimLocation)
 
 void AMMOPlayerCharacter::Server_FirePrimary_Implementation(FVector_NetQuantize AimLocation)
 {
-	if (bIsDeadMMO || Mount || ActiveCastSlot >= 0)
+	if (bIsDeadMMO || Mount || ActiveCastSlot >= 0 || IsIncapacitated())
 	{
 		return;
 	}
@@ -604,31 +629,31 @@ EMMOWeaponStyle AMMOPlayerCharacter::GetWeaponStyle() const
 	{
 		return Inventory->GetItemDef(Inventory->GetEquippedId(EMMOEquipSlot::Weapon)).WeaponStyle;
 	}
-	return WeaponComp && WeaponComp->GetCurrentWeaponData().WeaponMesh ? EMMOWeaponStyle::Gun : EMMOWeaponStyle::Unarmed;
+	return bUnarmedHoldsModuleWeapon && WeaponComp && WeaponComp->GetCurrentWeaponData().WeaponMesh ? EMMOWeaponStyle::Gun : EMMOWeaponStyle::Unarmed;
 }
 
 void AMMOPlayerCharacter::GetAttackStats(float& OutDamage, float& OutInterval, float& OutRange) const
 {
 	OutInterval = AutoAttackInterval;
 	OutRange = AutoAttackRange;
-	const EMMOWeaponStyle Style = GetWeaponStyle();
-	if (Style == EMMOWeaponStyle::Gun)
-	{
-		const FWeaponData Gun = WeaponComp->GetCurrentWeaponData();
-		OutDamage = Gun.BaseDamage * FMath::Max(1.f, Gun.DamageMultiplier);
-	}
-	else if (Inventory && Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon))
+	if (Inventory && Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon))
 	{
 		const FMMOItemDef Item = Inventory->GetItemDef(Inventory->GetEquippedId(EMMOEquipSlot::Weapon));
 		OutDamage = Item.WeaponDamage;
 		OutInterval = FMath::Max(0.2f, Item.WeaponInterval);
 		OutRange = Item.WeaponRange;
 	}
+	else if (GetWeaponStyle() == EMMOWeaponStyle::Gun)
+	{
+		const FWeaponData Gun = WeaponComp->GetCurrentWeaponData();
+		OutDamage = Gun.BaseDamage * FMath::Max(1.f, Gun.DamageMultiplier);
+	}
 	else
 	{
 		OutDamage = 6.f;
 		OutRange = 260.f;
 	}
+	if (Status) { OutInterval /= Status->GetHasteFactor(); }
 }
 
 bool AMMOPlayerCharacter::BasicAttack(AUnitBase* Target)
@@ -636,8 +661,7 @@ bool AMMOPlayerCharacter::BasicAttack(AUnitBase* Target)
 	float Damage = 0.f, Interval = 0.f, Range = 0.f;
 	GetAttackStats(Damage, Interval, Range);
 	if (!HasAuthority() || !UMMOGameplayAbility::IsHostile(this, Target) || !UMMOGameplayAbility::IsInRange(this, Target, Range)) { return false; }
-	const EMMOWeaponStyle Style = GetWeaponStyle();
-	if (Style == EMMOWeaponStyle::Gun)
+	if (GetWeaponStyle() == EMMOWeaponStyle::Gun && !Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon))
 	{
 		const int32 Index = WeaponComp->CurrentWeaponIndex;
 		if (!WeaponComp->AvailableWeapons.IsValidIndex(Index) || WeaponComp->AvailableWeapons[Index].Ammo <= 0.f) { return false; } // Tick reloads
@@ -659,7 +683,8 @@ void AMMOPlayerCharacter::HideModuleWeapon()
 	if (FMassWeaponFragment* Weapon = EM->GetFragmentDataPtr<FMassWeaponFragment>(Entity))
 	{
 		const FTransform Wanted = WeaponComp->GetCurrentWeaponData().Offset;
-		Weapon->Offset.SetScale3D(GetWeaponStyle() == EMMOWeaponStyle::Gun && !bCrowdBody ? Wanted.GetScale3D() : FVector::ZeroVector);
+		const bool bShow = GetWeaponStyle() == EMMOWeaponStyle::Gun && !Inventory->IsSlotEquipped(EMMOEquipSlot::Weapon) && !bCrowdBody;
+		Weapon->Offset.SetScale3D(bShow ? Wanted.GetScale3D() : FVector::ZeroVector);
 	}
 }
 
@@ -684,10 +709,98 @@ void AMMOPlayerCharacter::ShowAbility(TSubclassOf<UMMOGameplayAbility> Ability, 
 	const int32 Slot = MMOAbilityBar.IndexOfByPredicate([&Ability](const TSubclassOf<UGameplayAbilityBase>& Entry) { return Entry.Get() == Ability.Get(); });
 	if (!HasAuthority() || Slot == INDEX_NONE) { return; }
 	Multicast_Ability(int8(Slot), EMMOAbilityEvent::Release, Target, Location, FlightSeconds);
-	// The next automatic attack must not cut the movement of the ability short.
+	HoldBackAutoAttack();
+}
+
+void AMMOPlayerCharacter::SetWeaponPutAway(bool bAway)
+{
+	if (Inventory) { Inventory->SetWeaponHidden(bAway); }
+}
+
+void AMMOPlayerCharacter::HoldBackAutoAttack()
+{
 	float Damage = 0.f, Interval = 0.f, Range = 0.f;
 	GetAttackStats(Damage, Interval, Range);
 	AutoAttackTimer = FMath::Min(AutoAttackTimer, Interval - 0.8f);
+}
+
+void AMMOPlayerCharacter::ShowSpell(int32 Class, int32 Index, const TArray<AActor*>& Targets, const FVector& Location, const FMMOSpell& Spell)
+{
+	if (!HasAuthority()) { return; }
+	FMMOSpellLook Look;
+	Look.Radius = Spell.Radius;
+	Look.Range = Spell.Range;
+	Look.Angle = uint8(FMath::Clamp(Spell.Angle * 0.5f, 0.f, 180.f));
+	Look.Shots = uint8(FMath::Clamp(Spell.MaxTargets, 1, 30));
+	Look.Pulses = uint8(FMath::Clamp(Spell.Pulses, 1, 30));
+	Multicast_Spell(uint8(Class), uint8(Index), EMMOAbilityEvent::Release, Targets, Location, 0.f, Look);
+	HoldBackAutoAttack();
+}
+
+void AMMOPlayerCharacter::Multicast_Spell_Implementation(uint8 Class, uint8 Index, EMMOAbilityEvent Event, const TArray<AActor*>& Targets,
+	FVector_NetQuantize Location, float Seconds, FMMOSpellLook Look)
+{
+	UMMOEffectSubsystem* Effects = GetNetMode() != NM_DedicatedServer ? GetWorld()->GetSubsystem<UMMOEffectSubsystem>() : nullptr;
+	const UMMOClassData* Data = Classes ? Classes->GetClassData(Class) : nullptr;
+	if (!Effects || !Data || !Data->GetBase(Index)) { return; }
+	const FMMOSpell& Spell = *Data->GetBase(Index);
+	const UMMOAbilityVisual* Visual = Spell.Visual;
+	const EMMOWeaponStyle Style = GetWeaponStyle();
+	UMMOAnimInstance* Anim = GetMesh() && !bCrowdBody ? Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	if (Event == EMMOAbilityEvent::Cast)
+	{
+		Effects->PlayCast(Visual, this, Seconds);
+		if (Anim && Visual) { Anim->PlayBodyMontage(UMMOAbilityVisual::Find(Visual->CastMontages, Style), true); }
+		return;
+	}
+	Effects->StopCast(this);
+	if (Anim) { Anim->StopLoop(); }
+	if (Event == EMMOAbilityEvent::Stop || !Visual) { return; }
+
+	const FVector At = GetActorLocation();
+	auto Flight = [&](const FVector& To) { return Spell.FlightSpeed > 0.f ? float(FVector::Dist(At, To)) / Spell.FlightSpeed : 0.f; };
+	int32 Shown = 0;
+	if (Spell.Shape == EMMOSpellShape::AroundCaster || Spell.Shape == EMMOSpellShape::AroundTarget)
+	{
+		for (int32 Pulse = 0; Pulse < Look.Pulses; ++Pulse)
+		{
+			Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay + Pulse * Spell.PulseSeconds, Flight(Location), Look.Radius, Pulse == 0, true);
+		}
+		Shown = Look.Pulses;
+	}
+	else
+	{
+		float Before = 0.f;
+		FVector From = At;
+		for (AActor* Target : Targets)
+		{
+			if (!Target) { continue; } // not known here
+			const FVector To = Target->GetActorLocation();
+			float Delay = Spell.HitDelay;
+			if (Spell.Shape == EMMOSpellShape::Chain && Spell.FlightSpeed <= 0.f) { Delay += 0.12f * Shown; }
+			if (Spell.Shape == EMMOSpellShape::Chain && Spell.FlightSpeed > 0.f)
+			{
+				Before += float(FVector::Dist(From, To)) / Spell.FlightSpeed;
+				From = To;
+			}
+			Effects->PlayRelease(Visual, this, Target, To, Delay, Spell.Shape == EMMOSpellShape::Chain ? Before : Flight(To), Look.Radius, Shown == 0, Shown == 0);
+			++Shown;
+		}
+		if (Spell.Shape == EMMOSpellShape::Cone && Spell.FlightSpeed > 0.f)
+		{
+			// A fan is complete, whether or not there is somebody for every missile.
+			const float Yaw = float((FVector(Location) - At).Rotation().Yaw), Width = Look.Angle * 2.f;
+			for (int32 i = Shown; i < Look.Shots; ++i)
+			{
+				const float Turn = Look.Shots > 1 ? Width * (float(i) / (Look.Shots - 1) - 0.5f) : 0.f;
+				const FVector To = At + FRotator(0.f, Yaw + Turn, 0.f).Vector() * Look.Range;
+				Effects->PlayRelease(Visual, this, nullptr, To, Spell.HitDelay, Flight(To), Look.Radius, i == 0, false);
+			}
+			Shown = Look.Shots;
+		}
+	}
+	if (Shown == 0) { Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay, Flight(Location), Look.Radius); }
+	if (Anim) { Anim->PlayBodyMontage(UMMOAbilityVisual::Find(Visual->Montages, Style), false); }
 }
 
 void AMMOPlayerCharacter::Multicast_Ability_Implementation(int8 Slot, EMMOAbilityEvent Event, AActor* Target, FVector_NetQuantize Location, float Seconds)
@@ -777,7 +890,8 @@ void AMMOPlayerCharacter::ActivateAbilitySlot(int32 Slot)
 	{
 		return;
 	}
-	if (Mount) { ShowNotice(MMOTexts::NotMounted()); return; }
+	if (Mount && Slot < UMMOSupplyComponent::FirstSlot) { ShowNotice(MMOTexts::NotMounted()); return; }
+	if (IsIncapacitated()) { ShowNotice(MMOTexts::Incapacitated()); return; }
 	Server_ActivateAbilitySlot(Slot);
 }
 
@@ -791,9 +905,21 @@ void AMMOPlayerCharacter::MMO_DebugActivateSlot(int32 Slot)
 
 void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 {
-	if (bIsDeadMMO || Mount || !AbilitySystemComponent || !MMOAbilityBar.IsValidIndex(Slot))
+	// Goes with everything, even while casting or riding.
+	if (Slot >= UMMOSupplyComponent::FirstSlot) { Supplies->UseSlot(Slot); return; }
+	Supplies->StopMeal();
+	if (bIsDeadMMO || Mount || !AbilitySystemComponent || ActiveCastSlot >= 0 || IsIncapacitated())
 	{
-		return; // nobody fights from the saddle
+		return; // nobody fights from the saddle, or casts two things at once
+	}
+	if (const int32 Class = Classes->GetCurrentIndex(); Class != INDEX_NONE)
+	{
+		ActivateSpell(Class, Classes->IndexOfSlot(Class, Slot));
+		return;
+	}
+	if (!MMOAbilityBar.IsValidIndex(Slot))
+	{
+		return;
 	}
 	const TSubclassOf<UGameplayAbilityBase> Ability = MMOAbilityBar[Slot];
 	if (!Ability)
@@ -801,37 +927,10 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		return;
 	}
 
-	// One cast at a time — can't start a new ability while a cast is in progress.
-	if (ActiveCastSlot >= 0)
-	{
-		return;
-	}
-
-	// Keep the cooldown array sized to the bar.
-	while (AbilityCooldownEnd.Num() < MMOAbilityBar.Num())
-	{
-		AbilityCooldownEnd.Add(0.f);
-	}
-
-	const float Now = GetSyncedTimeSeconds();
 	const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(Ability->GetDefaultObject());
-
-	// Gates: own cooldown, global cooldown, mana.
-	if (AbilityCooldownEnd.IsValidIndex(Slot) && Now < AbilityCooldownEnd[Slot])
-	{
-		return;
-	}
 	const bool bGCD = CDO ? CDO->bTriggersGCD : true;
-	if (bGCD && Now < GCDEnd)
-	{
-		return;
-	}
 	const float ManaCost = CDO ? FMath::Max(0.f, CDO->ManaCost) : 0.f;
-	if (ManaCost > 0.f && Attributes && Attributes->GetMana() < ManaCost)
-	{
-		Client_Notice(NSLOCTEXT("MMO", "NoMana", "Nicht genug Mana"));
-		return;
-	}
+	if (!IsReady(Slot, ManaCost, bGCD)) { return; }
 	FText Why;
 	if (CDO && !CDO->CanUse(*this, CurrentTarget, Why))
 	{
@@ -839,23 +938,7 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		return;
 	}
 
-	// Haste talent shortens cooldowns and the GCD.
-	const float Haste = Talents ? Talents->GetCooldownMultiplier() : 1.f;
-
-	// Costs + cooldown + GCD commit at activation/cast-start (WoW-style).
-	auto Commit = [&]()
-	{
-		if (ManaCost > 0.f && Attributes)
-		{
-			Attributes->SetAttributeMana(Attributes->GetMana() - ManaCost);
-		}
-		AbilityCooldownEnd[Slot] = Now + (CDO ? FMath::Max(0.f, CDO->CooldownSeconds) * Haste : 1.f);
-		if (bGCD)
-		{
-			GCDEnd = Now + GCDDuration * Haste;
-		}
-		ForceNetUpdate(); // cooldown, mana and cast bar belong to the key press
-	};
+	auto Commit = [&]() { PayFor(Slot, ManaCost, CDO ? FMath::Max(0.f, CDO->CooldownSeconds) : 1.f, bGCD); };
 
 	const float AbilityCastTime = CDO ? FMath::Max(0.f, CDO->CastTime) : 0.f;
 	if (AbilityCastTime > 0.f)
@@ -863,9 +946,10 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 		// Begin a cast; the effect fires when it completes (Tick -> CompleteCast).
 		Commit();
 		ActiveCastSlot = Slot;
+		ActiveCastClass = INDEX_NONE;
 		Multicast_Ability(int8(Slot), EMMOAbilityEvent::Cast, CurrentTarget, GetActorLocation(), AbilityCastTime);
-		CastStartTime = Now;
-		CastEndTime = Now + AbilityCastTime;
+		CastStartTime = GetSyncedTimeSeconds();
+		CastEndTime = CastStartTime + AbilityCastTime;
 	}
 	else
 	{
@@ -875,6 +959,72 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
 			Commit(); // the ability itself told everybody what to show
 		}
 	}
+}
+
+int32 AMMOPlayerCharacter::CooldownIndex(int32 Class, int32 Slot) const
+{
+	return Class < 0 ? Slot : MMOAbilityBar.Num() + Class * UMMOClassData::PerClass + Slot;
+}
+
+bool AMMOPlayerCharacter::IsReady(int32 Index, float ManaCost, bool bGCD)
+{
+	const float Now = GetSyncedTimeSeconds();
+	if ((AbilityCooldownEnd.IsValidIndex(Index) && Now < AbilityCooldownEnd[Index]) || (bGCD && Now < GCDEnd)) { return false; }
+	if (ManaCost > 0.f && Attributes && Attributes->GetMana() < ManaCost)
+	{
+		Client_Notice(NSLOCTEXT("MMO", "NoMana", "Nicht genug Mana"));
+		return false;
+	}
+	return true;
+}
+
+void AMMOPlayerCharacter::PayFor(int32 Index, float ManaCost, float Cooldown, bool bGCD)
+{
+	const float Now = GetSyncedTimeSeconds(), Haste = (Talents ? Talents->GetCooldownMultiplier() : 1.f) / (Status ? Status->GetHasteFactor() : 1.f);
+	if (ManaCost > 0.f && Attributes) { Attributes->SetAttributeMana(Attributes->GetMana() - ManaCost); }
+	if (AbilityCooldownEnd.Num() <= Index) { AbilityCooldownEnd.SetNumZeroed(Index + 1); }
+	AbilityCooldownEnd[Index] = Now + Cooldown * Haste;
+	if (bGCD) { GCDEnd = Now + GCDDuration * Haste; }
+	ForceNetUpdate(); // cooldown, mana and cast bar belong to the key press
+}
+
+void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
+{
+	const FMMOSpell* Spell = Classes->GetSpell(Class, Slot);
+	const int32 Index = CooldownIndex(Class, Slot);
+	if (!Spell) { return; }
+	if (Spell->Orbs > 0)
+	{
+		const bool bFire = Orbs->Num(Class, Slot) > 0;
+		if (Orbs->IsFiring() || !IsReady(Index, bFire ? 0.f : Spell->ManaCost, true)) { return; }
+		if (!bFire)
+		{
+			PayFor(Index, Spell->ManaCost, 0.f, true);
+			Orbs->Conjure(Class, Slot, *Spell);
+			return;
+		}
+		AActor* Target = CurrentTarget && UMMOGameplayAbility::IsHostile(this, CurrentTarget) ? CurrentTarget.Get() : nullptr;
+		if (Target && !UMMOGameplayAbility::IsInRange(this, Target, Spell->Range)) { Client_Notice(NSLOCTEXT("MMO", "TooFar", "Ziel ist zu weit entfernt")); return; }
+		PayFor(Index, 0.f, Spell->Cooldown, true);
+		Orbs->Fire(Target);
+		HoldBackAutoAttack();
+		return;
+	}
+	if (!IsReady(Index, Spell->ManaCost, true)) { return; }
+	FText Why;
+	if (!MMOSpells::CanUse(*this, *Spell, CurrentTarget, Why)) { Client_Notice(Why); return; }
+	PayFor(Index, Spell->ManaCost, Spell->Cooldown, true);
+	if (Spell->CastTime <= 0.f)
+	{
+		MMOSpells::Release(*this, Class, Slot, FMMOSpell(*Spell), CurrentTarget);
+		return;
+	}
+	ActiveCastSlot = Slot;
+	ActiveCastClass = Class;
+	CastTarget = CurrentTarget;
+	CastStartTime = GetSyncedTimeSeconds();
+	CastEndTime = CastStartTime + Spell->CastTime;
+	Multicast_Spell(uint8(Class), uint8(Slot), EMMOAbilityEvent::Cast, {}, GetActorLocation(), Spell->CastTime, FMMOSpellLook());
 }
 
 void AMMOPlayerCharacter::CompleteCast()
@@ -889,6 +1039,21 @@ void AMMOPlayerCharacter::CompleteCast()
 	CastStartTime = 0.f;
 	CastEndTime = 0.f;
 
+	if (ActiveCastClass >= 0)
+	{
+		const FMMOSpell* Spell = Classes->GetSpell(ActiveCastClass, Slot);
+		FText Why;
+		if (Spell && MMOSpells::CanUse(*this, *Spell, CastTarget.Get(), Why))
+		{
+			MMOSpells::Release(*this, ActiveCastClass, Slot, FMMOSpell(*Spell), CastTarget.Get());
+		}
+		else
+		{
+			Multicast_Spell(uint8(ActiveCastClass), uint8(Slot), EMMOAbilityEvent::Stop, {}, GetActorLocation(), 0.f, FMMOSpellLook()); // the target is gone
+			Client_Notice(Why);
+		}
+		return;
+	}
 	if (MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot] && AbilitySystemComponent)
 	{
 		Multicast_Ability(int8(Slot), EMMOAbilityEvent::Stop, nullptr, GetActorLocation(), 0.f); // the target may be gone by now
@@ -898,6 +1063,7 @@ void AMMOPlayerCharacter::CompleteCast()
 
 void AMMOPlayerCharacter::InterruptCast()
 {
+	// Stopping looks the same for spells and for the ability bar.
 	if (HasAuthority() && ActiveCastSlot >= 0) { Multicast_Ability(int8(ActiveCastSlot), EMMOAbilityEvent::Stop, nullptr, GetActorLocation(), 0.f); }
 	ActiveCastSlot = -1;
 	CastStartTime = 0.f;
@@ -923,8 +1089,48 @@ float AMMOPlayerCharacter::GetCastProgress() const
 	return FMath::Clamp((GetSyncedTimeSeconds() - CastStartTime) / (CastEndTime - CastStartTime), 0.f, 1.f);
 }
 
+int32 AMMOPlayerCharacter::GetAbilityCount(int32 Bar) const
+{
+	const UMMOClassData* Class = Classes ? Classes->GetCurrentClass() : nullptr;
+	if (Bar == 2) { return Supplies->GetSlotCount(); }
+	if (Bar > 0) { return Class ? Class->NumBuffs(Classes->GetMainBranch(Classes->GetCurrentIndex())) : 0; }
+	return Class ? Class->Spells.Num() : MMOAbilityBar.Num();
+}
+
+const FMMOSpell* AMMOPlayerCharacter::GetSpellInfo(int32 Slot) const
+{
+	if (!Classes) { return nullptr; }
+	const int32 Class = Classes->GetCurrentIndex();
+	return Classes->GetSpell(Class, Classes->IndexOfSlot(Class, Slot));
+}
+
+bool AMMOPlayerCharacter::GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const
+{
+	if (Slot >= UMMOSupplyComponent::FirstSlot) { return Supplies->GetSlotInfo(Slot, Out); }
+	if (const FMMOSpell* Spell = GetSpellInfo(Slot))
+	{
+		Out = { Spell->DisplayName, Spell->Icon, Spell->Symbol, Spell->Color, Spell->ManaCost, Spell->Cooldown, Spell->CastTime };
+		if (Spell->Orbs > 0 && Orbs)
+		{
+			const int32 Class = Classes->GetCurrentIndex();
+			Out.Charges = Orbs->Num(Class, Classes->IndexOfSlot(Class, Slot));
+			if (Out.Charges > 0) { Out.ManaCost = 0.f; } // paid already
+		}
+		return true;
+	}
+	const UMMOGameplayAbility* Ability = Classes && Classes->GetCurrentClass() ? nullptr : GetAbilityInfo(Slot);
+	if (!Ability) { return false; }
+	Out = { Ability->DisplayName, Ability->Icon, Ability->Symbol, Ability->SymbolColor, Ability->ManaCost, Ability->CooldownSeconds, Ability->CastTime };
+	return true;
+}
+
 FText AMMOPlayerCharacter::GetCastAbilityName() const
 {
+	if (ActiveCastSlot >= 0 && ActiveCastClass >= 0)
+	{
+		const FMMOSpell* Spell = Classes->GetSpell(ActiveCastClass, ActiveCastSlot);
+		return Spell ? Spell->DisplayName : FText::GetEmpty();
+	}
 	if (MMOAbilityBar.IsValidIndex(ActiveCastSlot) && MMOAbilityBar[ActiveCastSlot])
 	{
 		if (const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(MMOAbilityBar[ActiveCastSlot]->GetDefaultObject()))
@@ -946,35 +1152,49 @@ float AMMOPlayerCharacter::GetSyncedTimeSeconds() const
 
 FText AMMOPlayerCharacter::GetAbilityDisplayName(int32 Slot) const
 {
-	if (MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot])
-	{
-		if (const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(MMOAbilityBar[Slot]->GetDefaultObject()))
-		{
-			return CDO->DisplayName;
-		}
-	}
-	return FText::GetEmpty();
+	FMMOSlotInfo Info;
+	return GetSlotInfo(Slot, Info) ? Info.Name : FText::GetEmpty();
 }
 
 float AMMOPlayerCharacter::GetAbilityCooldownRemaining(int32 Slot) const
 {
-	if (AbilityCooldownEnd.IsValidIndex(Slot))
-	{
-		return FMath::Max(0.f, AbilityCooldownEnd[Slot] - GetSyncedTimeSeconds());
-	}
-	return 0.f;
+	if (Slot >= UMMOSupplyComponent::FirstSlot) { return Supplies->GetCooldownRemaining(Slot); }
+	const int32 Class = Classes ? Classes->GetCurrentIndex() : INDEX_NONE;
+	const int32 Index = Class == INDEX_NONE ? Slot : CooldownIndex(Class, Classes->IndexOfSlot(Class, Slot));
+	return AbilityCooldownEnd.IsValidIndex(Index) ? FMath::Max(0.f, AbilityCooldownEnd[Index] - GetSyncedTimeSeconds()) : 0.f;
 }
 
 float AMMOPlayerCharacter::GetAbilityCooldownDuration(int32 Slot) const
 {
-	if (MMOAbilityBar.IsValidIndex(Slot) && MMOAbilityBar[Slot])
+	FMMOSlotInfo Info;
+	return GetSlotInfo(Slot, Info) ? FMath::Max(0.f, Info.Cooldown) : 0.f;
+}
+
+// ---- Statuses ----------------------------------------------------------------------------------
+
+bool AMMOPlayerCharacter::IsIncapacitated() const
+{
+	return Status && Status->IsIncapacitated();
+}
+
+bool AMMOPlayerCharacter::IsRooted() const
+{
+	return IsClimbing() || (Status && Status->GetSpeedFactor() <= 0.f);
+}
+
+void AMMOPlayerCharacter::OnStatusChanged()
+{
+	RefreshMoveParams();
+	if (IsIncapacitated())
 	{
-		if (const UMMOGameplayAbility* CDO = Cast<UMMOGameplayAbility>(MMOAbilityBar[Slot]->GetDefaultObject()))
-		{
-			return FMath::Max(0.f, CDO->CooldownSeconds);
-		}
+		if (HasAuthority()) { InterruptCast(); }
+		if (UMMOAnimInstance* Anim = GetMesh() ? Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr) { Anim->Montage_Stop(0.15f); }
 	}
-	return 0.f;
+}
+
+void AMMOPlayerCharacter::DashTo(const FVector& Location)
+{
+	if (!Location.Equals(GetActorLocation(), 1.0)) { TeleportServer(Location); }
 }
 
 void AMMOPlayerCharacter::HandleMMODeath()
@@ -1000,14 +1220,7 @@ void AMMOPlayerCharacter::HandleMMODeath()
 	//    (MassUnitBase.cpp:477) — so without this the entity keeps the Dead tag and DeathStateProcessor
 	//    still despawns it ~DespawnTime later even though it looks alive. Verified 2026-07-18.
 	SwitchEntityTagByState(UnitData::Idle, UnitData::Idle);
-	{
-		FMassEntityManager* EM = nullptr;
-		FMassEntityHandle Entity;
-		if (GetMassEntityData(EM, Entity) && EM && Entity.IsSet() && EM->IsEntityValid(Entity))
-		{
-			EM->Defer().RemoveTag<FMassStateDeadTag>(Entity);
-		}
-	}
+	DropDeadTag(true);
 
 	// 2) Actor state machine + the flag that gates DeadEffectsAndEvents, so a LATER death fires the
 	//    full death effects again instead of being swallowed as already-executed.
@@ -1032,24 +1245,50 @@ void AMMOPlayerCharacter::HandleMMODeath()
 
 	// 5) Lie there. FinishRespawn moves the pawn to a PlayerStart.
 	ResetTarget();
-	UE_LOG(LogMMO, Log, TEXT("%s died, back in %.1fs."), *GetName(), RespawnDelay);
+	const float Delay = Instance ? Instance->OnMemberDied(*this) : RespawnDelay;
+	UE_LOG(LogMMO, Log, TEXT("%s died, back in %.1fs."), *GetName(), Delay);
 
 	// End the recovery window (unfreezes input). Health is held full until then by Tick.
-	GetWorldTimerManager().SetTimer(
-		RespawnTimer, this, &AMMOPlayerCharacter::FinishRespawn, FMath::Max(0.1f, RespawnDelay), false);
+	if (Delay >= 0.f)
+	{
+		GetWorldTimerManager().SetTimer(RespawnTimer, this, &AMMOPlayerCharacter::FinishRespawn, FMath::Max(0.1f, Delay), false);
+	}
+}
+
+void AMMOPlayerCharacter::DropDeadTag(bool bExpected)
+{
+	FMassEntityManager* EM = nullptr;
+	FMassEntityHandle Entity;
+	if (!GetMassEntityData(EM, Entity) || !EM || !Entity.IsSet() || !EM->IsEntityValid(Entity)) { return; }
+	const bool bHas = DoesEntityHaveTag(*EM, Entity, FMassStateDeadTag::StaticStruct());
+	if (bHas && !bExpected) { UE_LOG(LogMMO, Log, TEXT("%s is alive, but its entity was dead."), *GetName()); }
+	if (bHas || bExpected) { EM->Defer().RemoveTag<FMassStateDeadTag>(Entity); }
+}
+
+void AMMOPlayerCharacter::SetInstance(AMMOInstance* NewInstance, int32 Team, const FTransform& Return)
+{
+	Instance = NewInstance;
+	InstanceTeam = uint8(Team);
+	ReturnTransform = Return;
+	ForceNetUpdate();
 }
 
 void AMMOPlayerCharacter::FinishRespawn()
+{
+	ReviveAt(FindRespawnTransform());
+}
+
+void AMMOPlayerCharacter::ReviveAt(const FTransform& SpawnXf)
 {
 	if (!HasAuthority())
 	{
 		return;
 	}
+	GetWorldTimerManager().ClearTimer(RespawnTimer);
 	ServerCommandQueue.Reset();
 	PredictionBuffer.Reset();
 	UnackedCommands.Reset();
 
-	const FTransform SpawnXf = FindRespawnTransform();
 	const FVector SpawnLoc = SpawnXf.GetLocation();
 	ForcePredictionTo(SpawnLoc, 0.f, true);
 	SetActorRotation(SpawnXf.Rotator(), ETeleportType::TeleportPhysics);
@@ -1062,6 +1301,7 @@ void AMMOPlayerCharacter::FinishRespawn()
 
 FTransform AMMOPlayerCharacter::FindRespawnTransform() const
 {
+	if (Instance) { return Instance->GetEntry(*this); }
 	// Prefer the game mode's chooser (honours PlayerStartTag / disabled starts), then any placed
 	// APlayerStart, and finally hold position rather than teleporting to origin.
 	if (AGameModeBase* GM = GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr)
@@ -1549,6 +1789,8 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	// To everyone: drives the death presentation (hide corpse) and the owning client's input freeze.
 	DOREPLIFETIME(AMMOPlayerCharacter, bIsDeadMMO);
+	DOREPLIFETIME(AMMOPlayerCharacter, Instance);
+	DOREPLIFETIME(AMMOPlayerCharacter, InstanceTeam);
 
 	// To everyone: the HUD target frame + name plate read this to mark the tab target.
 	DOREPLIFETIME(AMMOPlayerCharacter, CurrentTarget);
@@ -1557,6 +1799,7 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, AbilityCooldownEnd, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, GCDEnd, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, ActiveCastSlot, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, ActiveCastClass, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, CastStartTime, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, CastEndTime, COND_OwnerOnly);
 
@@ -1570,22 +1813,48 @@ void AMMOPlayerCharacter::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
+/**
+ * What others get to know. With hundreds of players around, comparing every component for every viewer was a good part of
+ * the server's time. Weapon data, talents, quest log and the like are only shown to their owner. The rest goes out while
+ * it has something to show, and for a while afterwards, so that everybody learns that it is over. Until then a client has
+ * the defaults, which mean the same as nothing.
+ */
+void AMMOPlayerCharacter::GatherPublicComponents()
+{
+	constexpr double Afterwards = 20.0; // longer than the slowest updates are apart
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bShows[] = { Status->GetShown().Num() > 0, Orbs->GetCount() > 0, Supplies->IsEating(), Classes->HasBranches(), Duel->GetOpponent() != nullptr,
+		Trade->IsTrading(), Guild->IsInGuild(), Party->IsInParty(), !Achievements->GetActiveTitle().IsEmpty() };
+	const UActorComponent* const Quiet[] = { Status, Orbs, Supplies, Classes, Duel, Trade, Guild, Party, Achievements };
+	static_assert(UE_ARRAY_COUNT(bShows) == UE_ARRAY_COUNT(Quiet) && UE_ARRAY_COUNT(Quiet) == NumQuietComponents);
+	for (int32 i = 0; i < NumQuietComponents; ++i) { if (bShows[i]) { ShownUntil[i] = Now + Afterwards; } }
+
+	PublicComponents.Reset();
+	for (UActorComponent* Component : GetReplicatedComponents())
+	{
+		if (!Component || Component == WeaponComp || Component == Talents || Component == Quests || Component == Arena || Component == GroupFinder
+			|| Component == Persistence || Component->GetReplicationCondition() == COND_Never)
+		{
+			continue;
+		}
+		int32 Index = 0;
+		while (Index < NumQuietComponents && Quiet[Index] != Component) { ++Index; }
+		if (Index == NumQuietComponents || Now < ShownUntil[Index]) { PublicComponents.Add(Component); }
+	}
+}
+
 bool AMMOPlayerCharacter::ReplicateSubobjects(UActorChannel* Channel, FOutBunch* Bunch, FReplicationFlags* RepFlags)
 {
 	if (RepFlags->bNetOwner)
 	{
 		return Super::ReplicateSubobjects(Channel, Bunch, RepFlags);
 	}
-	// Weapon data, talents and quest log are only shown to their owner. With hundreds of players around, comparing
-	// them for every viewer was a good part of the server's time. The loop itself is AActor's.
+	// Many viewers get the same answer in the same frame. The loop itself is AActor's.
+	if (PublicFrame != GFrameCounter) { PublicFrame = GFrameCounter; GatherPublicComponents(); }
 	bool bWrote = false;
-	for (UActorComponent* Component : GetReplicatedComponents())
+	for (UActorComponent* Component : PublicComponents)
 	{
-		if (!Component || Component == WeaponComp || Component == Talents || Component == Quests
-			|| Component->GetReplicationCondition() == COND_Never)
-		{
-			continue;
-		}
+		if (!IsValid(Component)) { continue; }
 		UActorChannel::SetCurrentSubObjectOwner(Component);
 		bWrote |= Component->ReplicateSubobjects(Channel, Bunch, RepFlags);
 		UActorChannel::SetCurrentSubObjectOwner(this);
@@ -1616,7 +1885,7 @@ void AMMOPlayerCharacter::RefreshMoveParams()
 	if (Params)
 	{
 		*Params = FMMOLocomotionParamsFragment();
-		if (Mount && MountSeat == 0)
+		if (Mount && !IsPassenger())
 		{
 			Params->WalkSpeed = Mount->Speed;
 			Params->CrouchSpeed = Mount->Speed;
@@ -1626,7 +1895,58 @@ void AMMOPlayerCharacter::RefreshMoveParams()
 			Params->MaxAltitude = Mount->MaxAltitude;
 			Params->Radius = Mount->BodyRadius;
 		}
+		const float Factor = IsClimbing() ? 0.f : Status ? Status->GetSpeedFactor() : 1.f;
+		for (float* Speed : { &Params->WalkSpeed, &Params->CrouchSpeed, &Params->SprintSpeed }) { *Speed *= Factor; }
+		if (Factor <= 0.f) { Params->JumpZVelocity = Params->ClimbSpeed = 0.f; }
 	}
+}
+
+bool AMMOPlayerCharacter::IsClimbing() const
+{
+	return bClimbs && Mount && GetWorld()->GetTimeSeconds() < MountedSince + ApproachSeconds + Mount->MountUpSeconds;
+}
+
+float AMMOPlayerCharacter::GetClimbProgress() const
+{
+	if (!Mount) { return 0.f; }
+	const float Since = float(GetWorld()->GetTimeSeconds() - MountedSince) - ApproachSeconds;
+	return Since < 0.f ? -1.f : FMath::Min(1.f, Since / FMath::Max(0.05f, Mount->MountUpSeconds));
+}
+
+FVector AMMOPlayerCharacter::GetShownLag() const
+{
+	FMassEntityManager* EM = nullptr;
+	FMassEntityHandle Entity;
+	const FMMOLocomotionFragment* Loco = (IsPredictingPawn() || IsLocallyControlled()) && const_cast<AMMOPlayerCharacter*>(this)->GetMassEntityData(EM, Entity) && EM && Entity.IsSet() && EM->IsEntityValid(Entity)
+		? EM->GetFragmentDataPtr<FMMOLocomotionFragment>(Entity) : nullptr;
+	return Loco ? FVector(Loco->Lag) : FVector::ZeroVector;
+}
+
+void AMMOPlayerCharacter::UpdateClimb()
+{
+	if (bClimbs && !IsClimbing())
+	{
+		bClimbs = false;
+		if (HasAuthority() && Mount && !IsPassenger())
+		{
+			TeleportServer(Mount->GetActorLocation() + FVector(0.0, 0.0, GetSimpleCollisionHalfHeight()));
+		}
+		RefreshMoveParams();
+	}
+	// Stepping off: from the saddle back to where the pawn now stands.
+	if (SteppedOffAt >= 0.0 && !Mount && GetMesh())
+	{
+		const float Alpha = FMath::SmoothStep(0.f, 1.f, float(GetWorld()->GetTimeSeconds() - SteppedOffAt) / 0.4f);
+		FTransform Shown;
+		Shown.Blend(BodyFrom, StandingMesh * GetActorTransform(), Alpha);
+		if (Alpha < 1.f) { GetMesh()->SetWorldLocationAndRotation(Shown.GetLocation(), Shown.GetRotation()); }
+		else { GetMesh()->SetRelativeTransform(StandingMesh); SteppedOffAt = -1.0; }
+	}
+}
+
+bool AMMOPlayerCharacter::IsPassenger() const
+{
+	return Mount && (MountSeat > 0 || !Mount->HasDriver());
 }
 
 void AMMOPlayerCharacter::SetMountLocal(AMMOMount* NewMount, int32 Seat)
@@ -1635,6 +1955,18 @@ void AMMOPlayerCharacter::SetMountLocal(AMMOMount* NewMount, int32 Seat)
 	const bool bWasMounted = Mount != nullptr;
 	Mount = NewMount;
 	MountSeat = Seat;
+	if (!bStandingKnown && Body) { StandingMesh = Body->GetRelativeTransform(); bStandingKnown = true; }
+	if (Mount && !bWasMounted)
+	{
+		MountedSince = GetWorld()->GetTimeSeconds();
+		PawnFrom = GetActorLocation();
+		// Up on the side one stands on, not through the animal to the other one.
+		const FVector Off = Mount->GetStepOffPoint(Seat);
+		bBoardsMirrored = Mount->CanBoardFromBothSides(Seat) && FVector::DistSquared2D(PawnFrom, Mount->GetActorLocation() * 2.0 - Off) < FVector::DistSquared2D(PawnFrom, Off);
+		ApproachSeconds = FMath::Clamp(float(FVector::Dist2D(PawnFrom, GetBoardingPoint())) / 450.f, 0.f, 0.6f);
+	}
+	bClimbs = Mount && !bWasMounted;
+	bClimbShown = false;
 	RefreshMoveParams();
 	Snapshots.Reset();
 	PredictionBuffer.Reset(); // recorded with other speeds, or before being carried along
@@ -1645,17 +1977,14 @@ void AMMOPlayerCharacter::SetMountLocal(AMMOMount* NewMount, int32 Seat)
 	{
 		return;
 	}
-	if (Mount)
-	{
-		StandingMesh = Body->GetRelativeTransform();
-		MountedSince = GetWorld()->GetTimeSeconds();
-		UMMOAnimInstance* Anim = Cast<UMMOAnimInstance>(Body->GetAnimInstance());
-		if (Anim && AnimSet && !bCrowdBody) { Anim->PlayBodyMontage(AnimSet->MountUp, false); }
-	}
-	else
-	{
-		Body->SetRelativeTransform(StandingMesh);
-	}
+	BodyFrom = Body->GetComponentTransform();
+	SteppedOffAt = Mount ? -1.0 : GetWorld()->GetTimeSeconds();
+}
+
+FVector AMMOPlayerCharacter::GetBoardingPoint() const
+{
+	const FVector Off = Mount->GetStepOffPoint(MountSeat);
+	return bBoardsMirrored ? FVector(Mount->GetActorLocation().X * 2.0 - Off.X, Mount->GetActorLocation().Y * 2.0 - Off.Y, Off.Z) : Off;
 }
 
 void AMMOPlayerCharacter::UpdateSeat()
@@ -1667,23 +1996,47 @@ void AMMOPlayerCharacter::UpdateSeat()
 	FVector Feet;
 	float Yaw;
 	Mount->GetSeatTransform(MountSeat, Feet, Yaw);
+	const float Climb = GetClimbProgress();
 	if (IsPassenger())
 	{
-		const FVector Location = Feet + FVector(0.f, 0.f, GetSimpleCollisionHalfHeight());
+		FVector Location = Feet + FVector(0.f, 0.f, GetSimpleCollisionHalfHeight());
+		if (IsClimbing() && GetNetMode() != NM_DedicatedServer) // the camera hangs on the pawn
+		{
+			Location = FMath::Lerp(PawnFrom, Location, double(FMath::SmoothStep(0.0, double(ApproachSeconds + Mount->MountUpSeconds), GetWorld()->GetTimeSeconds() - MountedSince)));
+		}
 		if (HasAuthority() || IsPredictingPawn()) { ForcePredictionTo(Location, 0.f, false); }
 		SetActorLocationAndRotation(Location, FRotator(0.f, Yaw, 0.f));
 	}
 	if (GetNetMode() != NM_DedicatedServer && GetMesh())
 	{
-		// Swing up from the side the seat is on.
-		const float Climb = float(GetWorld()->GetTimeSeconds() - MountedSince) / FMath::Max(0.05f, Mount->MountUpSeconds);
+		FQuat Turn(FRotator(0.f, Yaw, 0.f));
 		if (Climb < 1.f)
 		{
-			const FVector Beside = Mount->GetStepOffPoint(MountSeat);
-			const float Alpha = FMath::SmoothStep(0.15f, 1.f, Climb);
-			Feet = FMath::Lerp(Beside, Feet, double(Alpha)) + FVector(0.0, 0.0, 45.0 * FMath::Sin(UE_PI * Alpha));
+			// Walk up to the side the seat is on, then swing up.
+			const FVector Beside = GetBoardingPoint();
+			const FQuat Began = BodyFrom.GetRotation() * StandingMesh.GetRotation().Inverse();
+			const FVector Way = (Beside - BodyFrom.GetLocation()).GetSafeNormal2D();
+			const FQuat Walks = Way.IsNearlyZero() ? Began : FQuat(FRotator(0.f, Way.Rotation().Yaw, 0.f));
+			if (Climb < 0.f)
+			{
+				const double Part = (GetWorld()->GetTimeSeconds() - MountedSince) / FMath::Max(0.01f, ApproachSeconds);
+				Feet = FMath::Lerp(BodyFrom.GetLocation(), Beside, Part);
+				Turn = FQuat::Slerp(Began, Walks, FMath::Min(1.0, Part * 3.0));
+			}
+			else
+			{
+				const float Alpha = FMath::SmoothStep(0.15f, 1.f, Climb);
+				Feet = FMath::Lerp(ApproachSeconds > 0.05f ? Beside : BodyFrom.GetLocation(), Feet, double(Alpha)) + FVector(0.0, 0.0, 45.0 * FMath::Sin(UE_PI * Alpha));
+				Turn = FQuat::Slerp(ApproachSeconds > 0.05f ? Walks : Began, Turn, FMath::SmoothStep(0.f, 0.5f, Climb));
+			}
 		}
-		GetMesh()->SetWorldLocationAndRotation(Feet, FQuat(FRotator(0.f, Yaw, 0.f)) * StandingMesh.GetRotation());
+		if (Climb >= 0.f && !bClimbShown)
+		{
+			bClimbShown = true;
+			UMMOAnimInstance* Anim = Cast<UMMOAnimInstance>(GetMesh()->GetAnimInstance());
+			if (Anim && AnimSet && !bCrowdBody && Climb < 1.f) { Anim->PlayBodyMontage(AnimSet->MountUp, false); }
+		}
+		GetMesh()->SetWorldLocationAndRotation(Feet, Turn * StandingMesh.GetRotation());
 	}
 }
 
@@ -1700,9 +2053,8 @@ AActor* AMMOPlayerCharacter::FindInteractable() const
 	}
 	AActor* Best = CurrentVendor;
 	double BestDistance = CurrentVendor ? FVector::Dist2D(CurrentVendor->GetActorLocation(), GetActorLocation()) : TNumericLimits<double>::Max();
-	auto Consider = [&](AActor* Thing, float Reach)
+	auto Consider = [&](AActor* Thing, float Reach, double Distance)
 	{
-		const double Distance = FVector::Dist2D(Thing->GetActorLocation(), GetActorLocation());
 		if (Distance <= Reach && Distance < BestDistance
 			&& FMath::Abs(Thing->GetActorLocation().Z - GetActorLocation().Z) < 400.0)
 		{
@@ -1712,18 +2064,23 @@ AActor* AMMOPlayerCharacter::FindInteractable() const
 	};
 	for (TActorIterator<AMMOMount> It(GetWorld()); It; ++It)
 	{
-		if (It->FindFreeSeat() != INDEX_NONE) { Consider(*It, It->InteractRadius); }
+		const double Distance = It->GetDistanceTo(GetActorLocation());
+		if (Distance <= It->InteractRadius && It->FindSeatFor(*this) != INDEX_NONE) { Consider(*It, It->InteractRadius, Distance); }
+	}
+	for (TActorIterator<AMMOPortal> It(GetWorld()); It; ++It)
+	{
+		Consider(*It, It->InteractRadius, FVector::Dist2D(It->GetActorLocation(), GetActorLocation()));
 	}
 	for (TActorIterator<AMMOItemPickup> It(GetWorld()); It; ++It)
 	{
-		if (It->IsAvailable()) { Consider(*It, It->InteractRadius); }
+		if (It->IsAvailable()) { Consider(*It, It->InteractRadius, FVector::Dist2D(It->GetActorLocation(), GetActorLocation())); }
 	}
 	return Best;
 }
 
 void AMMOPlayerCharacter::Server_Interact_Implementation(AActor* Thing)
 {
-	if (bIsDeadMMO)
+	if (bIsDeadMMO || IsIncapacitated())
 	{
 		return;
 	}
@@ -1734,7 +2091,18 @@ void AMMOPlayerCharacter::Server_Interact_Implementation(AActor* Thing)
 	else if (AMMOMount* Ride = Cast<AMMOMount>(Thing))
 	{
 		// A little slack: the client saw both a moment ago.
-		if (FVector::Dist2D(Ride->GetActorLocation(), GetActorLocation()) <= Ride->InteractRadius + 200.f) { Ride->AddRider(this); }
+		if (Ride->GetDistanceTo(GetActorLocation()) <= Ride->InteractRadius + 200.f) { Ride->AddRider(this); }
+	}
+	else if (const AMMOPortal* Portal = Cast<AMMOPortal>(Thing))
+	{
+		if (FVector::Dist2D(Portal->GetActorLocation(), GetActorLocation()) > Portal->InteractRadius + 200.f) { return; }
+		FText Why;
+		if (Portal->Kind == EMMOPortalKind::Exit) { if (Instance) { Instance->Leave(*this); } }
+		else if (Portal->Kind == EMMOPortalKind::Dungeon)
+		{
+			UMMOInstanceSubsystem* All = UMMOInstanceSubsystem::Get(this);
+			if (All && !All->EnterDungeon(*this, Portal->Target, Why) && !Why.IsEmpty()) { Client_Notice(Why); }
+		}
 	}
 	else if (AMMOItemPickup* Pickup = Cast<AMMOItemPickup>(Thing))
 	{
@@ -1778,11 +2146,18 @@ void AMMOPlayerCharacter::SetViewMode(EMMOViewMode NewMode)
 			UE_LOG(LogMMO, Warning, TEXT("VR requested but no rig is registered (MMOModuleVR not loaded)."));
 			return;
 		}
-		// M6: UMMOViewModeSubsystem::SpawnRigFor(this, EMMOViewMode::VR).
+		if (!VRRig)
+		{
+			const APlayerController* PC = Cast<APlayerController>(GetController());
+			UMMOViewModeSubsystem* Modes = PC ? ULocalPlayer::GetSubsystem<UMMOViewModeSubsystem>(PC->GetLocalPlayer()) : nullptr;
+			VRRig = Modes ? Modes->SpawnRigFor(this, EMMOViewMode::VR) : nullptr;
+		}
+		if (!VRRig) { return; }
 	}
-	else if (Rig)
+	else
 	{
-		Rig->ApplyViewMode(NewMode);
+		if (VRRig) { VRRig->DestroyComponent(); VRRig = nullptr; }
+		if (Rig) { Rig->ApplyViewMode(NewMode); }
 	}
 
 	if (HasAuthority())
@@ -1804,5 +2179,23 @@ void AMMOPlayerCharacter::Server_SetViewMode_Implementation(EMMOViewMode NewMode
 
 void AMMOPlayerCharacter::OnRep_VRPose()
 {
-	// M6 feeds UMMOVRAnimInstance's FABRIK chains from here.
+	// UMMOAnimInstance reads it every frame and moves the arms there smoothly.
+}
+
+void AMMOPlayerCharacter::SetVRPose(const FMMOVRPoseState& Pose)
+{
+	VRPose = Pose;
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if (!HasAuthority() && Now - VRPoseSentAt > 1.0 / 15.0)
+	{
+		VRPoseSentAt = Now;
+		Server_SetVRPose(Pose);
+	}
+}
+
+void AMMOPlayerCharacter::Server_SetVRPose_Implementation(const FMMOVRPoseState& Pose)
+{
+	// Only a picture. Nobody's arms are longer than two metres.
+	auto Near = [](const FVector& V) { return !V.ContainsNaN() && V.SizeSquared() < FMath::Square(300.0); };
+	if (Near(Pose.HeadLocation) && Near(Pose.LeftHandLocation) && Near(Pose.RightHandLocation)) { VRPose = Pose; }
 }

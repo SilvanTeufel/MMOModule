@@ -4,11 +4,22 @@
 #include "Abilities/MMOGameplayAbility.h"
 #include "Achievements/MMOAchievementComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Classes/MMOClassComponent.h"
+#include "Classes/MMOSpells.h"
+#include "Status/MMOStatusComponent.h"
 #include "Components/WeaponComponent.h"
 #include "Controller/MMOPlayerController.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Guild/MMOGuildComponent.h"
+#include "Quests/MMOContracts.h"
 #include "Input/MMOControls.h"
+#include "Instances/MMOArenaComponent.h"
+#include "Inventory/MMOSupplyComponent.h"
+#include "Party/MMOGroupFinder.h"
+#include "Party/MMOPartyComponent.h"
+#include "Instances/MMOArenaInstance.h"
+#include "Instances/MMODungeonInstance.h"
+#include "Instances/MMOPortal.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Items/MMOItemTypes.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -198,7 +209,8 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		const int32 Level = Player->GetProgression() ? Player->GetProgression()->Level : 1;
 		Title = Item.DisplayName.ToString();
 		TitleColor = MMOGetRarityColor(Item.Rarity);
-		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), SlotLabel(Item.Slot)), Soft, 9.f });
+		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), Item.Consumable.IsValid() ? TEXT("Vorrat") : SlotLabel(Item.Slot)), Soft, 9.f });
+		if (Item.Consumable.IsValid()) { for (const FText& Line : UMMOSupplyComponent::Describe(Item.Consumable)) { Lines.Add({ Line.ToString(), Good, 9.5f }); } }
 		if (Item.Slot == EMMOEquipSlot::Weapon)
 		{
 			Lines.Add({ FString::Printf(TEXT("%.0f Schaden alle %.1f s"), Item.WeaponDamage, Item.WeaponInterval), FLinearColor::White });
@@ -209,22 +221,76 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		if (Item.ExtraBagSlots != 0) { Lines.Add({ FString::Printf(TEXT("+%d Taschenplätze"), Item.ExtraBagSlots), Good }); }
 		if (Item.RequiredLevel > 1) { Lines.Add({ FString::Printf(TEXT("Benötigt Stufe %d"), Item.RequiredLevel), Level >= Item.RequiredLevel ? Soft : Bad }); }
 		const FMMOItemDef Worn = Inv.GetItemDef(Inv.GetEquippedId(Item.Slot));
-		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ TEXT("Angelegt: ") + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
+		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && !Item.Consumable.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ TEXT("Angelegt: ") + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
 		if (bStore) { Lines.Add({ FString::Printf(TEXT("Preis: %d Gold"), FMath::Max(0, Item.Price)), Gold }); }
 		else if (Hovered.StartsWith(TEXT("sell_"))) { Lines.Add({ FString::Printf(TEXT("Verkaufen für %d Gold"), Inv.GetSellValue(FCString::Atoi(*Hovered.RightChop(5)))), Gold }); }
 		else if (Hovered.StartsWith(TEXT("bag_"))) { Lines.Add({ TEXT("Klick: anlegen"), Soft, 9.f }); }
 		else if (Hovered.StartsWith(TEXT("equip_"))) { Lines.Add({ TEXT("Klick: ablegen"), Soft, 9.f }); }
 	}
 	else if (Hovered.StartsWith(TEXT("equip_"))) { Title = SlotLabel(EMMOEquipSlot(FCString::Atoi(*Hovered.RightChop(6)))); Lines.Add({ TEXT("Nichts angelegt"), Soft }); }
-	else if (Hovered.StartsWith(TEXT("buypotion_"))) { Title = Hovered.EndsWith(TEXT("0")) ? TEXT("Heiltrank") : TEXT("Manatrank"); Lines.Add({ TEXT("Klick: kaufen"), Soft, 9.f }); }
+	else if (Hovered.StartsWith(TEXT("buypotion_"))) { Title = Hovered.EndsWith(TEXT("0")) ? TEXT("Heiltrank") : TEXT("Manatrank"); Lines.Add({ FString::Printf(TEXT("Gibt %.0f %% zurück. Liegt auf der dritten Leiste (Mausrad)."), Player->GetSupplies()->PotionAmount * 100.f), Good, 9.5f }); Lines.Add({ TEXT("Klick: kaufen"), Soft, 9.f }); }
 	else if (Hovered.StartsWith(TEXT("ability_")))
 	{
-		const UMMOGameplayAbility* Info = Player->GetAbilityInfo(FCString::Atoi(*Hovered.RightChop(8)));
-		if (!Info) { return; }
-		Title = Info->DisplayName.ToString();
+		const int32 Slot = FCString::Atoi(*Hovered.RightChop(8));
+		FMMOSlotInfo Info;
+		if (!Player->GetSlotInfo(Slot, Info)) { return; }
+		Title = Info.Name.ToString();
 		TitleColor = FLinearColor(1.f, 0.85f, 0.5f);
-		if (!Info->Description.IsEmpty()) { Lines.Add({ Info->Description.ToString(), FLinearColor(0.88f, 0.88f, 0.92f), 9.5f }); }
-		Lines.Add({ FString::Printf(TEXT("%.0f Mana  ·  %s  ·  %.1f s Abklingzeit"), Info->ManaCost, Info->CastTime > 0.f ? *FString::Printf(TEXT("%.1f s Zauberzeit"), Info->CastTime) : TEXT("Sofort"), Info->CooldownSeconds), Soft, 9.f });
+		if (Info.Count >= 0)
+		{
+			for (const FText& Line : Player->GetSupplies()->DescribeSlot(Slot)) { Lines.Add({ Line.ToString(), Good, 9.5f }); }
+			Lines.Add({ Info.Cooldown > 0.f ? FString::Printf(TEXT("Vorrat: %d  ·  %.0f s Abklingzeit"), Info.Count, Info.Cooldown) : FString::Printf(TEXT("Vorrat: %d"), Info.Count), Soft, 9.f });
+		}
+		else
+		{
+		const FMMOSpell* Spell = Player->GetSpellInfo(Slot);
+		const FText About = Spell ? Spell->Description : Player->GetAbilityInfo(Slot)->Description;
+		if (!About.IsEmpty()) { Lines.Add({ About.ToString(), FLinearColor(0.88f, 0.88f, 0.92f), 9.5f }); }
+		if (Spell) { for (const FText& Line : MMOSpells::Describe(*Player, *Spell)) { Lines.Add({ Line.ToString(), Good, 9.5f }); } }
+		Lines.Add({ FString::Printf(TEXT("%.0f Mana  ·  %s  ·  %.1f s Abklingzeit"), Info.ManaCost, Info.CastTime > 0.f ? *FString::Printf(TEXT("%.1f s Zauberzeit"), Info.CastTime) : TEXT("Sofort"), Info.Cooldown), Soft, 9.f });
+		}
+	}
+	else if (Hovered.StartsWith(TEXT("status_")))
+	{
+		const FStatusTip* Tip = StatusTips.FindByPredicate([this](const FStatusTip& T) { return T.Name == HoveredBox; });
+		const UMMOStatusComponent* Status = Tip ? UMMOStatusComponent::Find(Tip->Unit.Get()) : nullptr;
+		if (!Status || !Status->GetShown().IsValidIndex(Tip->Index)) { return; }
+		const FMMOStatusView& View = Status->GetShown()[Tip->Index];
+		const FMMOStatusInfo& Info = MMOGetStatusInfo(View.Type);
+		Title = Info.Name.ToString();
+		TitleColor = Info.bHarmful ? Bad : Good;
+		Lines.Add({ MMODescribeStatus({ View.Type, Status->GetRemaining(View), View.Magnitude * View.Stacks, 1 }).ToString(), FLinearColor::White });
+	}
+	else if (Hovered.StartsWith(TEXT("switch_bar_")))
+	{
+		Title = TEXT("Leiste wechseln");
+		Lines.Add({ FString::Printf(TEXT("Mausrad oder %s"), *KeyOf(EMMOCommand::SwitchBar)), Soft, 9.f });
+		Lines.Add({ TEXT("Strg + Mausrad: Kamera näher und weiter"), Soft, 9.f });
+	}
+	else if (Hovered.StartsWith(TEXT("tree_node_")) && Player->GetClasses())
+	{
+		FString ClassPart, TalentPart;
+		Hovered.RightChop(10).Split(TEXT("_"), &ClassPart, &TalentPart);
+		const int32 Class = FCString::Atoi(*ClassPart), Index = FCString::Atoi(*TalentPart);
+		const UMMOClassComponent& Classes = *Player->GetClasses();
+		const UMMOClassData* Data = Classes.GetClassData(Class);
+		int32 Branch = 0;
+		const FMMOClassTalent* Talent = Data ? Data->GetTalent(Index, &Branch) : nullptr;
+		if (!Talent) { return; }
+		const int32 Rank = Classes.GetRank(Class, Index);
+		Title = Talent->DisplayName.ToString();
+		TitleColor = Data->Branches[Branch].Color;
+		Lines.Add({ FString::Printf(TEXT("Rang %d von %d"), Rank, Talent->MaxRank), Soft, 9.f });
+		if (Rank > 0) { Lines.Add({ Data->DescribeTalent(Index, Rank).ToString(), Good }); }
+		if (Rank < Talent->MaxRank) { Lines.Add({ (Rank > 0 ? TEXT("Nächster Rang  ") : TEXT("")) + Data->DescribeTalent(Index, Rank + 1).ToString(), FLinearColor::White }); }
+		if (Classes.GetSpent(Class, Branch) < Talent->NeedsPoints) { Lines.Add({ FString::Printf(TEXT("Benötigt %d Punkte in %s"), Talent->NeedsPoints, *Data->Branches[Branch].DisplayName.ToString()), Bad, 9.f }); }
+		else if (Classes.CanInvest(Class, Index)) { Lines.Add({ TEXT("Klick: Punkt vergeben"), Soft, 9.f }); }
+	}
+	else if (Hovered.StartsWith(TEXT("tree_page_")) && Player->GetClasses())
+	{
+		const UMMOClassData* Data = Player->GetClasses()->GetClassData(FCString::Atoi(*Hovered.RightChop(10)));
+		Title = Data ? Data->DisplayName.ToString() : FString(TEXT("Allgemein"));
+		Lines.Add({ Data ? Data->Description.ToString() : FString(TEXT("Gilt für alle Klassen")), Soft, 9.5f });
 	}
 	if (Title.IsEmpty()) { return; }
 
@@ -315,12 +381,326 @@ void AMMOHUD::DrawQuestLog(AMMOPlayerCharacter* Player)
 void AMMOHUD::DrawTalents(AMMOPlayerCharacter* Player)
 {
 	const UMMOTalentComponent* T = Player->GetTalents();
+	const UMMOClassComponent* Classes = Player->GetClasses();
 	if (!T) { return; }
-	const int32 Num = int32(EMMOTalent::Count);
-	const float W = 520.f, RowH = 62.f, H = 62.f + Num * RowH + 62.f + 30.f + T->NumSpecSlots * 32.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(14.f, (ViewH - H) * 0.35f);
+	const int32 NumClasses = Classes ? Classes->NumClasses() : 0;
+	const int32 Current = NumClasses ? Classes->GetCurrentIndex() : 0;
+	const int32 Page = TalentPage >= 0 && TalentPage <= NumClasses ? TalentPage : Current >= 0 ? Current : NumClasses;
+	const bool bGeneral = Page >= NumClasses;
+	const float W = 940.f, H = 690.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.35f);
 	Window(TEXT("Talente"), EMMOIcon::Star, X, Y, W, H, TEXT("close_talents"));
-	Text(FString::Printf(TEXT("%d Punkte frei"), T->GetAvailablePoints()), X + W - 56.f, Y + 19.f, 11.f, T->GetAvailablePoints() > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
+	const int32 Free = bGeneral ? T->GetAvailablePoints() : Classes->GetFreePoints(Page);
+	Text(FString::Printf(TEXT("%d Punkte frei"), Free), X + W - 56.f, Y + 19.f, 11.f, Free > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
 
+	const float TabW = (W - 32.f) / (NumClasses + 1);
+	for (int32 i = 0; i <= NumClasses; ++i)
+	{
+		const UMMOClassData* Data = i < NumClasses ? Classes->GetClassData(i) : nullptr;
+		const FString Name = FString::Printf(TEXT("tree_page_%d"), i);
+		const float TabX = X + 16.f + i * TabW;
+		const FLinearColor Color = Data ? Data->Color : FLinearColor(0.8f, 0.6f, 1.f);
+		Tile(ButtonMaterial, TabX + 2.f, Y + 52.f, TabW - 4.f, 40.f, i == Page ? Color * 0.55f : FLinearColor(0.14f, 0.14f, 0.18f), IsHovered(Name) ? 1 : 0);
+		Icon(Data ? EMMOIcon(Data->Symbol) : EMMOIcon::Star, TabX + 9.f, Y + 57.f, 30.f, Color, i != Page && !IsHovered(Name));
+		Text(Fit(Data ? Data->DisplayName.ToString() : FString(TEXT("Allgemein")), 10.f, TabW - 50.f, true), TabX + 44.f, Y + 63.f, 10.f, i == Page ? FLinearColor::White : Soft, 0.f, true);
+		if (i == Current && NumClasses) { Icon(EMMOIcon::Dot, TabX + TabW - 20.f, Y + 50.f, 16.f, Green); }
+		Box(Name, TabX, Y + 52.f, TabW, 40.f);
+	}
+	if (bGeneral) { DrawGeneralTalents(Player, X + (W - 560.f) * 0.5f, Y + 48.f, 560.f); }
+	else { DrawClassTree(Player, Page, X + 16.f, Y + 102.f, W - 32.f, H - 118.f); }
+}
+
+void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, float Y, float W, float H)
+{
+	const UMMOClassComponent& Classes = *Player->GetClasses();
+	const UMMOClassData* Data = Classes.GetClassData(Class);
+	if (!Data || Data->Branches.IsEmpty()) { return; }
+
+	// The five spells of the class, so that it is clear what the talents change.
+	const float SpellW = W / FMath::Max(1, Data->Spells.Num());
+	for (int32 i = 0; i < Data->Spells.Num(); ++i)
+	{
+		const FMMOSpell& Spell = Data->Spells[i];
+		Tile(SlotMaterial, X + i * SpellW, Y, 40.f, 40.f, Data->Color * 0.7f, 2);
+		Icon(EMMOIcon(Spell.Symbol), X + i * SpellW + 5.f, Y + 5.f, 30.f, Spell.Color);
+		Text(Fit(Spell.DisplayName.ToString(), 9.5f, SpellW - 52.f, true), X + i * SpellW + 46.f, Y + 12.f, 9.5f, FLinearColor(0.9f, 0.88f, 0.82f), 0.f, true);
+	}
+
+	const float Top = Y + 50.f, ColumnW = W / Data->Branches.Num(), ColumnH = H - 88.f, NodeSize = 52.f;
+	int32 Index = 0;
+	for (int32 b = 0; b < Data->Branches.Num(); ++b)
+	{
+		const FMMOClassBranch& Branch = Data->Branches[b];
+		const int32 Spent = Classes.GetSpent(Class, b);
+		const float CX = X + b * ColumnW;
+		Tile(PanelMaterial, CX + 3.f, Top, ColumnW - 6.f, ColumnH, FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.9f), Branch.Color, 0.25f), 1);
+		Icon(EMMOIcon(Branch.Symbol), CX + 14.f, Top + 10.f, 34.f, Branch.Color);
+		Text(Branch.DisplayName.ToString(), CX + 56.f, Top + 9.f, 13.f, Branch.Color, 0.f, true);
+		Text(Fit(Branch.Description.ToString(), 8.5f, ColumnW - 72.f), CX + 56.f, Top + 31.f, 8.5f, Soft);
+		Text(FString::FromInt(Spent), CX + ColumnW - 18.f, Top + 9.f, 13.f, Spent > 0 ? FLinearColor::White : Soft, 1.f, true);
+
+		const float RowH = (ColumnH - 62.f) / FMath::Max(1, Branch.Talents.Num());
+		for (int32 t = 0; t < Branch.Talents.Num(); ++t, ++Index)
+		{
+			const FMMOClassTalent& Talent = Branch.Talents[t];
+			const int32 Rank = Classes.GetRank(Class, Index);
+			const bool bOpen = Spent >= Talent.NeedsPoints, bCan = Classes.CanInvest(Class, Index);
+			const float NX = CX + 20.f, NY = Top + 56.f + t * RowH + (RowH - NodeSize) * 0.5f;
+			const FString Name = FString::Printf(TEXT("tree_node_%d_%d"), Class, Index);
+			if (t > 0) { DrawRect(bOpen ? Branch.Color * 0.8f : FLinearColor(0.1f, 0.1f, 0.12f), (NX + NodeSize * 0.5f - 2.f) * UnitScale, (NY - RowH + NodeSize) * UnitScale, 4.f * UnitScale, (RowH - NodeSize) * UnitScale); }
+			Tile(SlotMaterial, NX, NY, NodeSize, NodeSize, Rank > 0 || bCan ? Branch.Color : FLinearColor(0.25f, 0.25f, 0.28f), (IsHovered(Name) ? 1 : 0) + (Rank > 0 ? 2 : 0) + (bOpen ? 0 : 4));
+			Icon(EMMOIcon(Talent.Symbol), NX + 7.f, NY + 7.f, NodeSize - 14.f, Branch.Color, !bOpen);
+			Text(FString::Printf(TEXT("%d/%d"), Rank, Talent.MaxRank), NX + NodeSize - 3.f, NY + NodeSize - 14.f, 9.f, Rank == Talent.MaxRank ? FLinearColor(1.f, 0.8f, 0.3f) : Rank > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
+			const float TX = NX + NodeSize + 10.f, TW = ColumnW - NodeSize - 46.f;
+			Text(Fit(Talent.DisplayName.ToString(), 10.5f, TW, true), TX, NY + 3.f, 10.5f, bOpen ? FLinearColor(1.f, 0.93f, 0.8f) : Soft, 0.f, true);
+			// Two lines: which spell, and what changes.
+			FString Whom, What;
+			if (Data->DescribeTalent(Index, FMath::Max(1, Rank)).ToString().Split(TEXT(": "), &Whom, &What))
+			{
+				Text(Fit(Whom, 8.5f, TW), TX, NY + 20.f, 8.5f, Soft);
+				Text(Fit(What, 9.f, TW), TX, NY + 34.f, 9.f, Rank > 0 ? FLinearColor(0.55f, 0.95f, 0.55f) : FLinearColor(0.75f, 0.77f, 0.82f));
+			}
+			Box(Name, NX, NY, ColumnW - 36.f, NodeSize);
+		}
+	}
+	Button(TEXT("Punkte zurücksetzen"), X + 4.f, Y + H - 32.f, 190.f, 28.f, FString::Printf(TEXT("tree_reset_%d"), Class), Red);
+	Text(TEXT("Jede Klasse hat eigene Punkte. Die Klasse richtet sich nach der Waffe."), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
+}
+
+namespace
+{
+	FString Clock(float Seconds) { return FString::Printf(TEXT("%d:%02d"), int32(Seconds) / 60, int32(Seconds) % 60); }
+}
+
+void AMMOHUD::DrawArena(AMMOPlayerCharacter* Player)
+{
+	const UMMOArenaComponent* Arena = Player->GetArena();
+	if (!Arena || Player->GetInstance() || !AMMOPortal::FindNear(*Player, EMMOPortalKind::Arena, 200.f)) { bArenaOpen = false; return; }
+	const float W = 660.f, H = 372.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.35f, CardW = (W - 56.f) / 3.f;
+	Window(TEXT("Arena"), EMMOIcon::Duel, X, Y, W, H, TEXT("close_arena"));
+	for (int32 Size = 1; Size <= UMMOArenaComponent::MaxTeamSize; ++Size)
+	{
+		const FMMOArenaRecord& Record = Arena->GetRecord(Size);
+		const float CX = X + 16.f + (Size - 1) * (CardW + 12.f), Middle = CX + CardW * 0.5f;
+		const bool bQueued = Arena->GetQueuedSize() == Size;
+		Tile(PanelMaterial, CX, Y + 58.f, CardW, 218.f, bQueued ? FLinearColor(1.f, 0.85f, 0.55f) : FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
+		for (int32 i = 0; i < Size; ++i) { Icon(EMMOIcon::Fist, Middle - Size * 17.f + i * 34.f, Y + 70.f, 32.f, FLinearColor(1.f, 0.7f, 0.35f)); }
+		Text(FString::Printf(TEXT("%d gegen %d"), Size, Size), Middle, Y + 108.f, 15.f, FLinearColor(1.f, 0.92f, 0.75f), 0.5f, true);
+		Text(FString::Printf(TEXT("Wertung %d"), Record.Rating), Middle, Y + 142.f, 12.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true);
+		Text(FString::Printf(TEXT("%d Siege  ·  %d Niederlagen"), Record.Wins, Record.Losses), Middle, Y + 168.f, 9.f, Soft, 0.5f);
+		if (bQueued)
+		{
+			Text(FString::Printf(TEXT("Suche Gegner  %s"), *Clock(Arena->GetQueuedSeconds())), Middle, Y + 200.f, 10.f, FLinearColor(1.f, 0.85f, 0.45f), 0.5f, true);
+			Button(TEXT("Abmelden"), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, TEXT("arena_leave"), Red);
+		}
+		else { Button(TEXT("Anmelden"), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, FString::Printf(TEXT("arena_join_%d"), Size), Green); }
+	}
+	Text(TEXT("Der Gruppenanführer meldet die ganze Gruppe an. Fehlende Mitspieler kommen dazu."), X + 20.f, Y + 288.f, 9.f, Soft);
+	Button(TEXT("Übungskampf"), X + 16.f, Y + H - 52.f, 190.f, 34.f, TEXT("arena_join_0"));
+	Text(TEXT("Allein gegen einen Gegner des Computers, ohne Wertung"), X + 220.f, Y + H - 43.f, 9.f, Soft);
+}
+
+void AMMOHUD::DrawContracts(AMMOPlayerCharacter* Player)
+{
+	UMMOContractSubsystem* Contracts = UMMOContractSubsystem::Get(this);
+	UMMOQuestComponent* Quests = Player->GetQuests();
+	const AMMOVendor* Board = Player->GetCurrentVendor();
+	if (!Contracts || !Quests || !Player->GetProgression() || !Board || !Board->bContractBoard) { bContractsOpen = false; return; }
+	const TArray<FMMOContract>& All = Contracts->GetAll();
+	const int32 Mine = Player->GetProgression()->Level, Pages = FMath::Max(1, FMath::DivideAndRoundUp(All.Num(), ContractsPerPage));
+	ContractPage = FMath::Clamp(ContractPage, 0, Pages - 1);
+	const float RowH = 62.f, W = 760.f, H = 112.f + ContractsPerPage * RowH, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.3f), RX = X + 16.f, RW = W - 32.f;
+	Window(TEXT("Aufträge der Gilde"), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_contracts"));
+	int32 Taken = 0;
+	for (int32 i = 0; i < Quests->GetActiveQuestCount(); ++i) { Taken += UMMOContractSubsystem::IsContract(Quests->GetActiveQuestAt(i).QuestId) ? 1 : 0; }
+	Text(FString::Printf(TEXT("Deine Stufe %d   ·   %d von %d angenommen"), Mine, Taken, UMMOContractSubsystem::MaxActive), X + W - 56.f, Y + 19.f, 10.f, Soft, 1.f);
+
+	if (All.IsEmpty()) { Text(TEXT("In dieser Gegend gibt es nichts zu tun."), X + W * 0.5f, Y + 160.f, 11.f, Soft, 0.5f); }
+	for (int32 i = 0; i < ContractsPerPage && ContractPage * ContractsPerPage + i < All.Num(); ++i)
+	{
+		const FMMOContract& One = All[ContractPage * ContractsPerPage + i];
+		const FMMOQuestDef Def = Quests->GetQuestDef(One.Id);
+		const EMMOQuestRank Rank = UMMOContractSubsystem::RankOf(Def.Level);
+		const FLinearColor Color = UMMOContractSubsystem::RankColor(Rank);
+		const bool bHas = Quests->HasQuest(One.Id), bReady = Quests->GetQuestState(One.Id) == EMMOQuestState::ReadyToTurnIn, bTooHigh = Mine + UMMOContractSubsystem::LevelsAbove < Def.Level;
+		const float RY = Y + 56.f + i * RowH;
+		Tile(PanelMaterial, RX, RY, RW, RowH - 6.f, bReady ? FLinearColor(1.f, 0.85f, 0.55f) : FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
+		Tile(SlotMaterial, RX + 8.f, RY + 6.f, 44.f, 44.f, Color, 2);
+		Text(UMMOContractSubsystem::RankName(Rank), RX + 30.f, RY + 13.f, 18.f, Color, 0.5f, true);
+		Text(Fit(One.Mob.ToString(), 11.5f, 250.f, true), RX + 64.f, RY + 7.f, 11.5f, bTooHigh ? Soft : FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
+		Text(Fit(One.Area.ToString(), 9.5f, 250.f), RX + 64.f, RY + 30.f, 9.5f, Soft);
+		// Green is easy, yellow fits, red is dangerous.
+		const int32 Above = Def.Level - Mine;
+		Text(One.MinLevel == One.MaxLevel ? FString::Printf(TEXT("Stufe %d"), One.MinLevel) : FString::Printf(TEXT("Stufe %d–%d"), One.MinLevel, One.MaxLevel), RX + 330.f, RY + 8.f, 10.5f,
+			Above > 1 ? FLinearColor(1.f, 0.35f, 0.25f) : Above >= -2 ? FLinearColor(1.f, 0.85f, 0.35f) : FLinearColor(0.45f, 0.85f, 0.45f), 0.f, true);
+		Text(FString::Printf(TEXT("%d erlegen"), Def.Objective.Count), RX + 330.f, RY + 30.f, 9.5f, Soft);
+		Icon(EMMOIcon::Coin, RX + 452.f, RY + 6.f, 20.f, FLinearColor(1.f, 0.82f, 0.3f));
+		Text(FString::FromInt(Def.RewardGold), RX + 476.f, RY + 8.f, 10.f, FLinearColor(1.f, 0.85f, 0.45f), 0.f, true);
+		Icon(EMMOIcon::Star, RX + 452.f, RY + 28.f, 20.f, FLinearColor(0.65f, 0.55f, 1.f));
+		Text(FString::Printf(TEXT("%d EP"), Def.RewardXP), RX + 476.f, RY + 30.f, 10.f, FLinearColor(0.75f, 0.7f, 1.f), 0.f, true);
+		const float BX = RX + RW - 162.f;
+		if (bReady) { Button(TEXT("Abgeben"), BX, RY + 12.f, 150.f, 32.f, TEXT("turnin_") + One.Id.ToString(), Green); }
+		else if (bHas) { Bar(BX, RY + 18.f, 150.f, 20.f, float(Quests->GetQuestProgress(One.Id)) / FMath::Max(1, Def.Objective.Count), FLinearColor(0.75f, 0.5f, 0.1f), FString::Printf(TEXT("%d / %d"), Quests->GetQuestProgress(One.Id), Def.Objective.Count)); }
+		else if (bTooHigh) { Text(FString::Printf(TEXT("ab Stufe %d"), Def.Level - UMMOContractSubsystem::LevelsAbove), BX + 75.f, RY + 19.f, 10.f, FLinearColor(1.f, 0.4f, 0.3f), 0.5f, true); }
+		else if (Taken >= UMMOContractSubsystem::MaxActive) { Text(TEXT("genug angenommen"), BX + 75.f, RY + 19.f, 9.5f, Soft, 0.5f); }
+		else { Button(TEXT("Annehmen"), BX, RY + 12.f, 150.f, 32.f, TEXT("accept_") + One.Id.ToString(), Green); }
+	}
+	const float BY = Y + H - 46.f;
+	Text(TEXT("Nur Gegner aus dem genannten Gebiet zählen. Der Rang richtet sich nach ihrer Stufe."), RX + 4.f, BY + 8.f, 9.f, Soft);
+	if (ContractPage > 0) { Button(TEXT("<"), X + W - 190.f, BY, 44.f, 30.f, TEXT("contracts_back")); }
+	Text(FString::Printf(TEXT("%d / %d"), ContractPage + 1, Pages), X + W - 108.f, BY + 7.f, 10.f, Soft, 0.5f, true);
+	if (ContractPage + 1 < Pages) { Button(TEXT(">"), X + W - 66.f, BY, 44.f, 30.f, TEXT("contracts_next")); }
+}
+
+void AMMOHUD::DrawGroups(AMMOPlayerCharacter* Player)
+{
+	UMMOGroupFinderComponent* Finder = Player->GetGroupFinder();
+	const UMMOClassComponent* Classes = Player->GetClasses();
+	const UMMOPartyComponent* Party = Player->GetParty();
+	if (!Finder || !Classes || !Party || Player->GetInstance() || !AMMOPortal::FindNear(*Player, EMMOPortalKind::GroupBoard, 200.f)) { bGroupsOpen = false; return; }
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if (Now - GroupsRead > 1.0) { GroupsRead = Now; Finder->Server_Read(); }
+
+	const TArray<TPair<FName, FText>> Goals = UMMOGroupFinderComponent::GetGoals(GetWorld());
+	GroupGoal = FMath::Clamp(GroupGoal, 0, Goals.Num() - 1);
+	const FName Goal = Goals[GroupGoal].Key;
+	const float W = 780.f, H = 500.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.35f, Left = 196.f;
+	Window(TEXT("Gruppensuche"), EMMOIcon::Party, X, Y, W, H, TEXT("close_groups"));
+
+	// What for, on the left.
+	for (int32 i = 0; i < Goals.Num(); ++i)
+	{
+		Button(Fit(Goals[i].Value.ToString(), 10.f, Left - 20.f, true), X + 16.f, Y + 56.f + i * 40.f, Left, 34.f, FString::Printf(TEXT("group_goal_%d"), i),
+			i == GroupGoal ? FLinearColor(0.32f, 0.2f, 0.05f, 1.f) : FLinearColor(0.05f, 0.11f, 0.2f, 1.f));
+	}
+
+	// Who is looking, on the right. "Everything" shows all of them.
+	const float RX = X + Left + 32.f, RW = W - Left - 48.f, RowH = 54.f;
+	const int32 Fits = 6;
+	int32 Row = 0, More = 0;
+	for (const FMMOGroupEntry& Entry : Finder->GetEntries())
+	{
+		if (Goal != UMMOGroupFinderComponent::Anything && Entry.Goal != Goal && Entry.Goal != UMMOGroupFinderComponent::Anything) { continue; }
+		if (Row >= Fits) { ++More; continue; }
+		const float RY = Y + 56.f + Row++ * RowH;
+		const bool bMine = Player->GetPlayerState() && Entry.Id == Player->GetPlayerState()->GetPlayerId();
+		Tile(PanelMaterial, RX, RY, RW, RowH - 6.f, bMine ? FLinearColor(1.f, 0.85f, 0.55f) : FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
+		const TPair<FName, FText>* What = Goals.FindByPredicate([&Entry](const auto& G) { return G.Key == Entry.Goal; });
+		Text(Fit(FString::Printf(TEXT("%s  (Stufe %d)"), *Entry.Leader, Entry.Level), 10.5f, 190.f, true), RX + 12.f, RY + 8.f, 10.5f, FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
+		Text(What ? What->Value.ToString() : Entry.Goal.ToString(), RX + 12.f, RY + 27.f, 9.f, Soft);
+		for (int32 i = 0; i < UMMOPartyComponent::MaxMembers; ++i)
+		{
+			const float IX = RX + 214.f + i * 36.f;
+			const UMMOClassData* Class = Entry.Classes.IsValidIndex(i) ? Classes->GetClassData(Entry.Classes[i] == 255 ? INDEX_NONE : Entry.Classes[i]) : nullptr;
+			Tile(SlotMaterial, IX, RY + 8.f, 32.f, 32.f, FLinearColor(0.4f, 0.32f, 0.2f), 2);
+			if (Entry.Classes.IsValidIndex(i)) { Icon(Class ? EMMOIcon(Class->Symbol) : EMMOIcon::Person, IX + 4.f, RY + 12.f, 24.f, Class ? Class->Color : Soft); }
+		}
+		if (!bMine && !Party->IsInParty()) { Button(TEXT("Beitreten"), RX + RW - 114.f, RY + 9.f, 102.f, 30.f, FString::Printf(TEXT("group_join_%d"), Entry.Id), Green); }
+	}
+	if (Row == 0) { Text(TEXT("Hier hängt noch kein Zettel. Mach den Anfang!"), RX + RW * 0.5f, Y + 150.f, 11.f, Soft, 0.5f); }
+	if (More > 0) { Text(FString::Printf(TEXT("und %d weitere"), More), RX + RW * 0.5f, Y + 56.f + Fits * RowH, 9.f, Soft, 0.5f); }
+
+	const float BY = Y + H - 82.f;
+	if (!Finder->GetOffer().IsNone()) { Button(TEXT("Zettel abnehmen"), RX, BY, 170.f, 34.f, TEXT("group_withdraw"), Red); }
+	else if (!Party->IsInParty() || Party->IsLeader())
+	{
+		if (!Party->IsInParty()) { Button(TEXT("Schnellsuche"), RX, BY, 170.f, 34.f, TEXT("group_search"), Green); }
+		Button(TEXT("Zettel aufhängen"), RX + (Party->IsInParty() ? 0.f : 182.f), BY, 170.f, 34.f, TEXT("group_offer"));
+	}
+	static const TCHAR* Roles[] = { TEXT("Kämpfer"), TEXT("Beschützer"), TEXT("Heiler") };
+	Text(FString::Printf(TEXT("Deine Aufgabe mit dieser Waffe: %s"), Roles[int32(UMMOGroupFinderComponent::GetRole(Classes->GetCurrentClass()))]), RX, Y + H - 42.f, 9.f, FLinearColor(0.65f, 0.85f, 1.f));
+	Text(TEXT("Der Zettel gilt, bis fünf zusammen sind; du kannst weiterspielen."), RX, Y + H - 26.f, 9.f, Soft);
+}
+
+void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
+{
+	const float Middle = ViewW * 0.5f;
+	if (const UMMOGroupFinderComponent* Finder = Player->GetGroupFinder(); Finder && !Finder->GetOffer().IsNone() && !bGroupsOpen && !Player->GetInstance())
+	{
+		Icon(EMMOIcon::Party, 24.f, 142.f, 22.f, FLinearColor(1.f, 0.8f, 0.4f));
+		Text(TEXT("Suche Mitspieler"), 50.f, 146.f, 9.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
+	}
+	const UMMOArenaComponent* Record = Player->GetArena();
+	if (Record && Record->GetQueuedSize() > 0 && !bArenaOpen)
+	{
+		const FString Line = FString::Printf(TEXT("Arena %dv%d: suche Gegner  %s"), Record->GetQueuedSize(), Record->GetQueuedSize(), *Clock(Record->GetQueuedSeconds()));
+		const float W = TextWidth(Line, 10.f, true) + 50.f;
+		Tile(PanelMaterial, Middle - W * 0.5f, 14.f, W, 32.f, FLinearColor(1.f, 1.f, 1.f, 0.85f), 1);
+		Icon(EMMOIcon::Duel, Middle - W * 0.5f + 8.f, 18.f, 24.f, FLinearColor(1.f, 0.7f, 0.35f));
+		Text(Line, Middle - W * 0.5f + 38.f, 21.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.f, true);
+	}
+
+	if (const AMMODungeonInstance* Dungeon = Cast<AMMODungeonInstance>(Player->GetInstance()))
+	{
+		const float W = 250.f, X = ViewW - W - 20.f, Y = 236.f;
+		Tile(PanelMaterial, X, Y, W, 72.f, FLinearColor(1.f, 1.f, 1.f, 0.88f), 1);
+		Icon(EMMOIcon::Skull, X + 10.f, Y + 14.f, 42.f, Dungeon->IsWon() ? FLinearColor(0.4f, 0.9f, 0.4f) : FLinearColor(1.f, 0.5f, 0.3f));
+		Text(Fit(Dungeon->DisplayName.ToString(), 12.f, W - 74.f, true), X + 62.f, Y + 11.f, 12.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
+		Text(Dungeon->IsWon() ? FString(TEXT("Geschafft! Zurück durchs Portal")) : Dungeon->GetGroupsLeft() > 0 ? FString::Printf(TEXT("Gruppen: %d   ·   Boss"), Dungeon->GetGroupsLeft()) : FString(TEXT("Besiege den Boss")),
+			X + 62.f, Y + 37.f, 9.5f, FLinearColor(0.88f, 0.88f, 0.92f));
+	}
+	else if (const AMMOArenaInstance* Arena = Cast<AMMOArenaInstance>(Player->GetInstance()))
+	{
+		const EMMOArenaPhase Phase = Arena->GetPhase();
+		const float Left = Arena->GetSecondsLeft();
+		Tile(PanelMaterial, Middle - 60.f, 12.f, 120.f, 44.f, FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
+		Text(Phase == EMMOArenaPhase::Fight ? Clock(Left) : FString(TEXT("Arena")), Middle, 20.f, 15.f, FLinearColor(1.f, 0.88f, 0.6f), 0.5f, true);
+		float Rows[2] = { 62.f, 62.f };
+		for (const AMMOPlayerCharacter* Member : Arena->GetMembers())
+		{
+			if (!Member || !Member->Attributes) { continue; }
+			const int32 Side = Member->GetInstanceTeam() == Player->GetInstanceTeam() ? 0 : 1;
+			const float X = Side == 0 ? Middle - 270.f : Middle + 70.f, W = 200.f;
+			Text(Fit(UnitLabel(Member), 9.f, W, true), Side == 0 ? X + W : X, Rows[Side] - 44.f, 9.f, Side == 0 ? FLinearColor(0.7f, 1.f, 0.75f) : FLinearColor(1.f, 0.65f, 0.55f), Side == 0 ? 1.f : 0.f, true);
+			Bar(X, Rows[Side] - 27.f, W, 13.f, Member->IsMMODead() ? 0.f : Member->Attributes->GetHealth() / FMath::Max(1.f, Member->Attributes->GetMaxHealth()), Side == 0 ? FLinearColor(0.1f, 0.6f, 0.15f) : FLinearColor(0.7f, 0.08f, 0.05f));
+			Rows[Side] += 34.f;
+		}
+		if (Phase == EMMOArenaPhase::Countdown) { Text(FString::Printf(TEXT("%d"), FMath::CeilToInt(Left)), Middle, ViewH * 0.24f, 54.f, FLinearColor(1.f, 0.85f, 0.4f), 0.5f, true); }
+		else if (Phase == EMMOArenaPhase::Over)
+		{
+			const bool bDraw = Arena->GetWinner() < 0, bWon = Arena->GetWinner() == Player->GetInstanceTeam();
+			Text(bDraw ? TEXT("Unentschieden") : bWon ? TEXT("Sieg") : TEXT("Niederlage"), Middle, ViewH * 0.24f, 40.f, bDraw ? Soft : bWon ? FLinearColor(0.5f, 1.f, 0.5f) : FLinearColor(1.f, 0.35f, 0.25f), 0.5f, true);
+			if (!Arena->IsPractice() && Record) { Text(FString::Printf(TEXT("Wertung %+d"), Record->GetLastChange()), Middle, ViewH * 0.24f + 66.f, 15.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true); }
+		}
+	}
+}
+
+float AMMOHUD::DrawStatuses(const AUnitBase* Unit, float X, float Y, float Size, float Align, bool bTime, int32 Wanted, int32 PerRow)
+{
+	const UMMOStatusComponent* Status = UMMOStatusComponent::Find(Unit);
+	if (!Status) { return 0.f; }
+	TArray<int32, TInlineAllocator<16>> Which;
+	for (int32 i = 0; i < Status->GetShown().Num(); ++i)
+	{
+		if (Wanted < 0 || MMOGetStatusInfo(Status->GetShown()[i].Type).bHarmful == (Wanted == 1)) { Which.Add(i); }
+	}
+	if (Which.IsEmpty()) { return 0.f; }
+	const float Step = Size + 4.f, RowH = Size + (bTime ? 14.f : 4.f);
+	for (int32 n = 0; n < Which.Num(); ++n)
+	{
+		const FMMOStatusView& View = Status->GetShown()[Which[n]];
+		const FMMOStatusInfo& Info = MMOGetStatusInfo(View.Type);
+		const int32 Row = n / PerRow, InRow = FMath::Min(PerRow, Which.Num() - Row * PerRow);
+		const float PX = X + (n % PerRow) * Step - (InRow * Step - 4.f) * Align, PY = Y + Row * RowH, Left = Status->GetRemaining(View);
+		// About to end: it breathes.
+		const float Fade = Left < 5.f && View.Duration > 8.f ? 0.65f + 0.35f * FMath::Sin(GetWorld()->GetTimeSeconds() * 7.f) : 1.f;
+		Tile(SlotMaterial, PX, PY, Size, Size, (Info.bHarmful ? FLinearColor(0.75f, 0.12f, 0.08f) : FLinearColor(0.15f, 0.6f, 0.25f)) * Fade, 2);
+		Icon(EMMOIcon(Info.Symbol), PX + 3.f, PY + 3.f, Size - 6.f, Info.Color * Fade);
+		if (View.Duration > 0.f) { Tile(CooldownMaterial, PX + 2.f, PY + 2.f, Size - 4.f, Size - 4.f, FLinearColor(0.f, 0.f, 0.f, 0.55f), FMath::RoundToInt((1.f - Left / View.Duration) * 1000.f)); }
+		if (View.Stacks > 1) { Text(FString::FromInt(View.Stacks), PX + Size - 2.f, PY + Size - 14.f, 9.f, FLinearColor::White, 1.f, true); }
+		if (!bTime) { continue; }
+		Text(MMOFormatSeconds(Left).ToString(), PX + Size * 0.5f, PY + Size - 1.f, 8.f, FLinearColor(0.9f, 0.9f, 0.9f), 0.5f, true);
+		const FString Name = FString::Printf(TEXT("status_%d_%d"), Unit->GetUniqueID(), Which[n]);
+		Box(Name, PX, PY, Size, Size);
+		StatusTips.Add({ FName(Name), Unit, Which[n] });
+	}
+	return ((Which.Num() - 1) / PerRow + 1) * RowH;
+}
+
+void AMMOHUD::DrawGeneralTalents(AMMOPlayerCharacter* Player, float X, float Y, float W)
+{
+	const UMMOTalentComponent* T = Player->GetTalents();
+	const int32 Num = int32(EMMOTalent::Count);
+	const float RowH = 62.f;
 	static const EMMOIcon Symbols[] = { EMMOIcon::Heart, EMMOIcon::Drop, EMMOIcon::Sword, EMMOIcon::Hourglass, EMMOIcon::Heal, EMMOIcon::Star };
 	float RowY = Y + 56.f;
 	for (int32 i = 0; i < Num; ++i, RowY += RowH)
@@ -458,7 +838,7 @@ void AMMOHUD::DrawMenu()
 		{ EMMOCommand::Trade, EMMOIcon::Trade }, { EMMOCommand::Duel, EMMOIcon::Duel }, { EMMOCommand::ViewMode, EMMOIcon::Eye } };
 	const float BW = 250.f, BH = 40.f, Gap = 8.f;
 	const int32 Rows = (UE_ARRAY_COUNT(Entries) + 1) / 2;
-	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 3) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
+	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 4) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
 	Window(TEXT("Menü"), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_toggle"));
 	float RowY = Y + 60.f;
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Entries); ++i)
@@ -474,7 +854,8 @@ void AMMOHUD::DrawMenu()
 	}
 	RowY += Gap;
 	const float Wide = W - 36.f;
-	Button(TEXT("Steuerung"), X + 18.f, RowY, Wide, BH, TEXT("menu_controls"), Green); RowY += BH + Gap;
+	Button(TEXT("Charaktere"), X + 18.f, RowY, Wide, BH, TEXT("chars_toggle"), Green); RowY += BH + Gap;
+	Button(TEXT("Steuerung"), X + 18.f, RowY, Wide, BH, TEXT("menu_controls")); RowY += BH + Gap;
 	Button(TEXT("Weiterspielen"), X + 18.f, RowY, Wide, BH, TEXT("menu_toggle")); RowY += BH + Gap;
 	Button(TEXT("Spiel verlassen"), X + 18.f, RowY, Wide, BH, TEXT("menu_quit"), Red);
 }

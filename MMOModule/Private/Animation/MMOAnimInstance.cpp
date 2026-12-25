@@ -4,8 +4,14 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "BoneContainer.h"
+#include "BonePose.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "TwoBoneIK.h"
 #include "GAS/AttributeSetBase.h"
+#include "Inventory/MMOSupplyComponent.h"
+#include "Status/MMOStatusComponent.h"
 
 struct FMMOAnimProxy : public FAnimInstanceProxy
 {
@@ -27,13 +33,16 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 		const UAnimMontage* Montage = From->GetCurrentActiveMontage();
 		Slot = Montage && Montage->SlotAnimTracks.Num() ? Montage->SlotAnimTracks[0].SlotName : Slot;
 		bWholeBody = From->bWholeBody;
+		HandWeight = From->HandWeight;
+		Hands[0] = From->Hands[0];
+		Hands[1] = From->Hands[1];
 		if (BaseChanges != From->BaseChanges)
 		{
 			BaseChanges = From->BaseChanges;
 			Frozen = Shown;
 			Fade = 0.f;
 		}
-		Fade = FMath::Min(1.f, Fade + DeltaSeconds / 0.16f);
+		Fade = FMath::Min(1.f, Fade + DeltaSeconds / FMath::Max(0.01f, From->FadeSeconds));
 	}
 
 	virtual bool Evaluate(FPoseContext& Output) override
@@ -109,10 +118,65 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 				Mix(Over, 1.f, bWholeBody ? 1.f : StandWeight);
 			}
 		}
+		if (HandWeight > 0.f) { MoveHands(Pose); }
 		return true;
 	}
 
 private:
+	/** Bends both arms so that the hands are where the controllers are. */
+	void MoveHands(FCompactPose& Pose) const
+	{
+		const FBoneContainer& Bones = Pose.GetBoneContainer();
+		auto Find = [&Bones](const TCHAR* Name)
+		{
+			const int32 Index = Bones.GetPoseBoneIndexForBoneName(Name);
+			return Index != INDEX_NONE ? Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index)) : FCompactPoseBoneIndex(INDEX_NONE);
+		};
+		static const TCHAR* Names[2][6] = {
+			{ TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("middle_01_l"), TEXT("index_01_l"), TEXT("pinky_01_l") },
+			{ TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), TEXT("middle_01_r"), TEXT("index_01_r"), TEXT("pinky_01_r") } };
+		FCSPose<FCompactPose> Whole;
+		Whole.InitPose(Pose);
+		TArray<FBoneTransform> Changed;
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FCompactPoseBoneIndex Upper1 = Find(Names[Side][0]), Lower = Find(Names[Side][1]), Hand = Find(Names[Side][2]);
+			const int32 Middle = Bones.GetReferenceSkeleton().FindBoneIndex(Names[Side][3]), Index = Bones.GetReferenceSkeleton().FindBoneIndex(Names[Side][4]),
+				Pinky = Bones.GetReferenceSkeleton().FindBoneIndex(Names[Side][5]);
+			if (Upper1.GetInt() == INDEX_NONE || Lower.GetInt() == INDEX_NONE || Hand.GetInt() == INDEX_NONE || Middle == INDEX_NONE || Index == INDEX_NONE || Pinky == INDEX_NONE) { continue; }
+
+			// How this skeleton's hand lies in its bone: the way of the fingers, and across the palm to the thumb.
+			// Fingers may hang on metacarpal bones between them and the hand.
+			auto InHand = [&](int32 Bone)
+			{
+				const TArray<FTransform>& Ref = Bones.GetReferenceSkeleton().GetRefBonePose();
+				const int32 HandIndex = Bones.GetReferenceSkeleton().FindBoneIndex(Names[Side][2]);
+				FTransform T = Ref[Bone];
+				for (int32 P = Bones.GetReferenceSkeleton().GetParentIndex(Bone); P != INDEX_NONE && P != HandIndex; P = Bones.GetReferenceSkeleton().GetParentIndex(P)) { T = T * Ref[P]; }
+				return T.GetLocation();
+			};
+			const FVector Fingers = InHand(Middle).GetSafeNormal(), Thumb = InHand(Index) - InHand(Pinky);
+			const FQuat Lie = FRotationMatrix::MakeFromZX(Fingers, Thumb).ToQuat();
+			// A stick in the fist points where the controller points, the knuckles look down.
+			const FQuat Grip = Hands[Side].GetRotation();
+			const FQuat Turn = FRotationMatrix::MakeFromZX(-Grip.GetAxisZ(), Grip.GetAxisX()).ToQuat() * Lie.Inverse();
+			const FVector Wrist = Hands[Side].GetLocation() - Turn.RotateVector(Fingers) * 8.0;
+
+			FTransform A = Whole.GetComponentSpaceTransform(Upper1), B = Whole.GetComponentSpaceTransform(Lower), C = Whole.GetComponentSpaceTransform(Hand);
+			const FVector Goal = FMath::Lerp(C.GetLocation(), Wrist, double(HandWeight));
+			// The mesh looks along +Y; elbows hang down and a little outward.
+			const FVector Elbow = A.GetLocation() + FVector(Side == 0 ? 25.0 : -25.0, -30.0, -60.0);
+			AnimationCore::SolveTwoBoneIK(A, B, C, Elbow, Goal, false, 1.0, 1.05);
+			C.SetRotation(FQuat::Slerp(C.GetRotation(), Turn, HandWeight));
+			Changed.Reset();
+			Changed.Add(FBoneTransform(Upper1, A));
+			Changed.Add(FBoneTransform(Lower, B));
+			Changed.Add(FBoneTransform(Hand, C));
+			Whole.LocalBlendCSBoneTransforms(Changed, 1.f);
+		}
+		FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Whole), Pose);
+	}
+
 	static void Sample(const UAnimSequence& Sequence, float Time, bool bLoop, FPoseContext& Output)
 	{
 		Output.ResetToRefPose();
@@ -133,6 +197,8 @@ private:
 	TArray<FTransform> Shown, Frozen;
 	TBitArray<> Upper;
 	uint16 UpperSerial = 0;
+	FTransform Hands[2];
+	float HandWeight = 0.f;
 };
 
 FAnimInstanceProxy* UMMOAnimInstance::CreateAnimInstanceProxy()
@@ -199,8 +265,11 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	UpperBody = Set->UpperBody;
 
 	const FVector Velocity = Me->GetVelocity();
-	const float Speed = Velocity.Size2D();
 	const bool bMounted = Me->GetMount() != nullptr;
+	// While getting on: walk up to the mount, then stand under the climbing montage, and sit when that has lifted the body.
+	const float Climb = Me->GetClimbProgress();
+	const float Speed = !bMounted ? float(Velocity.Size2D()) : Climb < 0.f ? 420.f : 0.f;
+	const UMMOStatusComponent* Status = Me->GetStatus();
 	// On a slope the height changes as well, but never faster than the walk itself.
 	const bool bRises = !bMounted && FMath::Abs(Velocity.Z) > 100.f + 0.8f * Speed;
 	AirTime = bRises ? 0.15f : FMath::Max(0.f, AirTime - DeltaSeconds); // at the top of a jump the speed is zero
@@ -208,12 +277,16 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const UAnimSequence* Next = Set->Idle;
 	float Rate = 1.f;
 	bool bLoops = true;
+	float Blend = 0.16f;
 	if (Me->IsMMODead())        { Next = Set->Death; bLoops = false; }
-	else if (bMounted)          { Next = Set->Sit; }
+	else if (Set->Sleep && Status->Has(EMMOStatus::Sleep))  { Next = Set->Sleep; bLoops = false; Blend = 0.25f; }
+	else if (Set->Stunned && Status->Has(EMMOStatus::Stun)) { Next = Set->Stunned; Blend = 0.2f; }
+	else if (bMounted && Climb >= 0.f) { Next = Climb < 0.45f ? Set->Idle : Set->Sit; Blend = 0.3f; }
+	else if (Set->Eat && Speed < 10.f && AirTime <= 0.f && Me->GetSupplies()->IsEating()) { Next = Set->Eat; Blend = 0.4f; }
 	else if (AirTime > 0.f)     { Next = Velocity.Z > 0.f ? Set->Jump : Set->Fall; bLoops = Next == Set->Fall; }
 	else if (Speed > 10.f)
 	{
-		const bool bBack = FVector::DotProduct(Velocity.GetSafeNormal2D(), Me->GetActorForwardVector()) < -0.3;
+		const bool bBack = !bMounted && FVector::DotProduct(Velocity.GetSafeNormal2D(), Me->GetActorForwardVector()) < -0.3;
 		// Who already runs keeps running down to a lower speed, so nobody flickers at the border.
 		const bool bRun = !bBack && Speed > (Base == Set->Run ? 280.f : 330.f);
 		Next = bRun ? Set->Run : Set->Walk;
@@ -222,6 +295,8 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (!Next) { Next = Set->Idle; }
 	if (Next != Base)
 	{
+		if (Base == Set->Sit || Base == Set->Sleep || Base == Set->Eat) { Blend = 0.35f; } // gets up
+		FadeSeconds = Blend;
 		Base = Next;
 		BaseTime = 0.f;
 		++BaseChanges;
@@ -250,6 +325,24 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	else { bEnds = true; }
 	ActionWeight = FMath::Clamp(ActionWeight + DeltaSeconds * (bEnds ? -7.f : 12.f), 0.f, 1.f);
 	if (bEnds && ActionWeight <= 0.f) { Action = EMMOAction::None; }
+	// ---- Arms of a VR player ----
+	const bool bHands = Me->GetReplicatedViewMode() == EMMOViewMode::VR && !Me->IsMMODead() && !Me->IsIncapacitated();
+	if (bHands && GetSkelMeshComponent())
+	{
+		const FMMOVRPoseState& Pose = Me->GetVRPose();
+		const FTransform ToMesh = Me->GetActorTransform() * GetSkelMeshComponent()->GetComponentTransform().Inverse();
+		const FVector At[2] = { Pose.LeftHandLocation, Pose.RightHandLocation };
+		const uint32 Turn[2] = { Pose.PackedLeftHandRot, Pose.PackedRightHandRot };
+		// One's own hands must not trail. Those of others arrive a few times a second.
+		const float Alpha = Me->IsLocallyControlled() || HandWeight <= 0.f ? 1.f : 1.f - FMath::Exp(-14.f * DeltaSeconds);
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const FTransform Wanted = FTransform(FMMOVRPoseState::UnpackRotator(Turn[i]), At[i]) * ToMesh;
+			Hands[i].Blend(FTransform(Hands[i]), Wanted, Alpha);
+		}
+	}
+	HandWeight = FMath::FInterpConstantTo(HandWeight, bHands ? 1.f : 0.f, DeltaSeconds, 4.f);
+
 	const bool bStands = Speed <= 10.f && !bMounted && AirTime <= 0.f;
 	StandWeight = FMath::FInterpConstantTo(StandWeight, bStands ? 1.f : 0.f, DeltaSeconds, 6.f);
 }

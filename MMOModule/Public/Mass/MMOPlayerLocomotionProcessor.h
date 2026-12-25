@@ -49,6 +49,15 @@ public:
 		const class UNavigationSystemV1* NavSys,
 		const UObject* NavContext);
 
+	/**
+	 * Server: how far something gets that is pushed or dashes along the ground. Walls stop it, and so do cliffs.
+	 * bToGround puts the result on the ground, else it keeps the height above it.
+	 */
+	static FVector Slide(const UWorld& World, const FVector& From, const FVector& Delta, float Radius, float HalfHeight, bool bToGround = false);
+
+	/** A player who is moved by less than this glides there on the screen, everything else is a teleport. */
+	static constexpr double GlideDistance = 1400.0;
+
 protected:
 	virtual void ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager) override;
 	virtual void Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) override;

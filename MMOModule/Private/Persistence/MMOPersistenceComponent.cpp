@@ -11,6 +11,21 @@
 #include "Talents/MMOTalentComponent.h"
 #include "Achievements/MMOAchievementComponent.h"
 #include "Guild/MMOGuildComponent.h"
+#include "Instances/MMOArenaComponent.h"
+#include "Classes/MMOClassComponent.h"
+#include "Status/MMOStatusComponent.h"
+#include "Components/WeaponComponent.h"
+#include "EngineUtils.h"
+#include "Combat/MMODuelComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+#include "Trade/MMOTradeComponent.h"
+#include "UI/MMOHUD.h"
+#include "GameFramework/GameSession.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "NavigationSystem.h"
+#include "Persistence/MMOLocalIdentity.h"
 #include "PlayerState/MMOPlayerState.h"
 #include "GameModes/MMOZoneGameMode.h"
 #include "Settings/MMOModuleSettings.h"
@@ -26,11 +41,61 @@ namespace
 	// Fixed identity for the local dev character so its save slot is the SAME every session. A random
 	// FGuid::NewGuid() here would create a brand-new (empty) slot on every launch — i.e. no persistence.
 	const FGuid GLocalDevCharacterId(0x4D4D4F43u, 0x68617231u, 0x00000000u, 0x00000001u);
+
+	/** Tests always begin with a new character and leave nothing behind. */
+	bool GSwitchedOff = false;
+	bool IsSwitchedOff()
+	{
+		static const bool bOff = FParse::Param(FCommandLine::Get(), TEXT("MMONoSave"));
+		return bOff || GSwitchedOff;
+	}
+
+	FName MapOf(const UObject* Context)
+	{
+		const UWorld* World = Context->GetWorld();
+		return World ? FName(*UWorld::RemovePIEPrefix(World->GetOutermost()->GetName())) : NAME_None;
+	}
 }
 
 UMMOPersistenceComponent::UMMOPersistenceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true); // for Server_Identify
+}
+
+void UMMOPersistenceComponent::Identify()
+{
+	if (Character && Character->GetLocalRole() == ROLE_AutonomousProxy && Character->IsLocallyControlled())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(IdentifyTimer);
+		Server_Identify(UMMOLocalIdentity::Get(*GetWorld()));
+	}
+}
+
+void UMMOPersistenceComponent::Server_Identify_Implementation(const FString& Secret)
+{
+	if (!bKeyResolved && Secret.Len() >= 3 && Secret.Len() <= 200) { ClaimedId = FGuid::NewDeterministicGuid(TEXT("MMOIdentity:") + Secret); }
+}
+
+FString UMMOPersistenceComponent::GetSlotName() const
+{
+	return bKeyResolved ? UMMOSaveGamePersistence::SlotNameFor(AccountId, CharacterId) : FString();
+}
+
+void UMMOPersistenceComponent::TakeOver()
+{
+	for (TActorIterator<AMMOPlayerCharacter> It(GetWorld()); It; ++It)
+	{
+		UMMOPersistenceComponent* Other = It->GetPersistence();
+		if (*It == Character || !Other || !Other->bKeyResolved || Other->bReplaced || Other->AccountGuid != AccountGuid || Other->AccountId != AccountId) { continue; }
+		// After a lost connection the old pawn stays for a while. Two that save the same character would copy items.
+		UE_LOG(LogMMO, Log, TEXT("Persistence: the account of '%s' logged in again, the older login is closed."), *GetSlotName());
+		Other->SaveNow();
+		Other->bReplaced = true;
+		AGameModeBase* Mode = GetWorld()->GetAuthGameMode();
+		APlayerController* Old = Cast<APlayerController>(It->GetController());
+		if (Mode && Mode->GameSession && Old && !Old->IsLocalController()) { Mode->GameSession->KickPlayer(Old, NSLOCTEXT("MMO", "LoggedInElsewhere", "Dein Charakter wurde woanders angemeldet.")); }
+	}
 }
 
 void UMMOPersistenceComponent::BeginPlay()
@@ -38,6 +103,10 @@ void UMMOPersistenceComponent::BeginPlay()
 	Super::BeginPlay();
 
 	Character = Cast<AMMOPlayerCharacter>(GetOwner());
+	if (Character && !GetOwner()->HasAuthority())
+	{
+		GetWorld()->GetTimerManager().SetTimer(IdentifyTimer, this, &UMMOPersistenceComponent::Identify, 0.5f, true, 0.1f);
+	}
 	if (!Character || !GetOwner()->HasAuthority())
 	{
 		return; // clients hold no authoritative state
@@ -113,6 +182,7 @@ void UMMOPersistenceComponent::ResolveKey()
 			{
 				CharacterId = PS->CharacterId;
 				bUsingSharedDevKey = false; // real per-character slot; no sharing, safe for every player
+				bGivenCharacter = true;
 			}
 			// No handoff ticket, but a platform account: one character per account. The Null platform is left out, its
 			// ids change with every start and would leave a new save behind each time.
@@ -122,14 +192,21 @@ void UMMOPersistenceComponent::ResolveKey()
 				CharacterId = FGuid::NewDeterministicGuid(NetId.GetType().ToString() + NetId.ToString());
 				bUsingSharedDevKey = false;
 			}
+			else if (ClaimedId.IsValid())
+			{
+				AccountId = TEXT("Local");
+				CharacterId = ClaimedId;
+				bUsingSharedDevKey = false;
+			}
 		}
 	}
+	AccountGuid = CharacterId;
 	bKeyResolved = true;
 }
 
 bool UMMOPersistenceComponent::ShouldPersist() const
 {
-	if (!Character || !GetOwner() || !GetOwner()->HasAuthority())
+	if (!Character || !GetOwner() || !GetOwner()->HasAuthority() || bReplaced || IsSwitchedOff())
 	{
 		return false;
 	}
@@ -144,7 +221,7 @@ bool UMMOPersistenceComponent::ShouldPersist() const
 		// The fixed dev slot is single-character: restrict it to the primary local player so a second
 		// player-controlled MMO character in the same world cannot overwrite the player's save.
 		const UWorld* World = GetWorld();
-		return World && PC == World->GetFirstPlayerController();
+		return World && PC->IsLocalController() && PC == World->GetFirstPlayerController();
 	}
 	return true; // unique key from the PlayerState — every character has its own slot
 }
@@ -152,6 +229,9 @@ bool UMMOPersistenceComponent::ShouldPersist() const
 void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 {
 	Out = FMMOCharacterState();
+	Out.SaveVersion = FMMOCharacterState::CurrentVersion;
+	Out.SavedAt = FDateTime::UtcNow();
+	Out.MapName = MapOf(this);
 	Out.AccountId = AccountId;
 	Out.CharacterId = CharacterId;
 
@@ -163,7 +243,12 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 	{
 		Out.ZoneId = GM->ZoneId;
 	}
-	Out.Transform = Character->GetActorTransform();
+	// Dungeons and arenas do not outlast a session.
+	Out.Transform = Character->GetInstance() ? Character->GetReturnTransform() : Character->GetActorTransform();
+	if (const UMMOArenaComponent* Arena = Character->GetArena())
+	{
+		for (const FMMOArenaRecord& Record : Arena->GetRecords()) { Out.Arena.Append({ Record.Rating, Record.Wins, Record.Losses }); }
+	}
 
 	if (const UMMOProgressionComponent* Prog = Character->GetProgression())
 	{
@@ -182,6 +267,7 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 		Out.EquippedItemIds = Inv->GetEquippedIds();
 		Out.BagItemIds = Inv->GetBagItemIds();
 	}
+	Out.Supplies = Character->GetSupplies()->GetSupplies();
 	if (const UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Out.Quests = Q->GetActiveQuestsSnapshot();
@@ -191,6 +277,14 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 		Out.TalentPoints = Tal->GetAvailablePointsSnapshot();
 		Out.TalentRanks = Tal->GetRanksSnapshot();
 		Out.TalentSpecs = Tal->GetSpecsSnapshot();
+	}
+	if (const UMMOClassComponent* Classes = Character->GetClasses()) { Classes->Save(Out.ClassTalents); }
+	if (const UMMOStatusComponent* Status = Character->GetStatus()) { Status->SaveLong(Out.Buffs); }
+	if (const UWeaponComponent* Wallet = Character->GetWeaponComponent())
+	{
+		Out.Gold = Wallet->GetGold();
+		Out.HealPotions = Wallet->GetHealPotions();
+		Out.ManaPotions = Wallet->GetManaPotions();
 	}
 	if (const UMMOAchievementComponent* Ach = Character->GetAchievements())
 	{
@@ -223,6 +317,24 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 	{
 		Tal->RestoreTalents(State.TalentPoints, State.TalentRanks, State.TalentSpecs); // folds Vitality/Wisdom onto Default*
 	}
+	if (State.SaveVersion >= 2)
+	{
+		if (UMMOClassComponent* Classes = Character->GetClasses()) { Classes->Restore(State.ClassTalents); } // after the level, which gives the points
+		if (UMMOStatusComponent* Status = Character->GetStatus()) { Status->RestoreLong(State.Buffs); } // after the equipment: a part of the maximum
+		Character->GetSupplies()->Restore(State.Supplies);
+		if (UMMOArenaComponent* Arena = Character->GetArena())
+		{
+			TArray<FMMOArenaRecord> Records;
+			for (int32 i = 0; i + 2 < State.Arena.Num(); i += 3) { Records.Add({ State.Arena[i], State.Arena[i + 1], State.Arena[i + 2] }); }
+			Arena->SetRecords(Records);
+		}
+		if (UWeaponComponent* Wallet = Character->GetWeaponComponent())
+		{
+			Wallet->AddGold(State.Gold - Wallet->GetGold());
+			Wallet->AddHealPotions(State.HealPotions - Wallet->GetHealPotions());
+			Wallet->AddManaPotions(State.ManaPotions - Wallet->GetManaPotions());
+		}
+	}
 	if (UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Q->RestoreQuests(State.Quests); // after inventory so Collect progress recomputes correctly
@@ -250,9 +362,21 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 		}
 	}
 
-	// NOTE: State.Transform is captured but deliberately NOT applied here. This pawn's position is
-	// owned by the Mass client-prediction/reconciliation pipeline (M2b); teleporting the actor would
-	// fight it. Restoring the saved location is a follow-up that must go through that pipeline.
+	// Through the movement simulation, not by moving the actor. Only onto the ground of the same map.
+	if (UMMOModuleSettings::Get()->bRestoreLocation && !State.MapName.IsNone() && State.MapName == MapOf(this) && !Character->IsMMODead() && !Character->GetMount())
+	{
+		const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+		FNavLocation Ground;
+		if (Nav && Nav->ProjectPointToNavigation(State.Transform.GetLocation(), Ground, FVector(300.f, 300.f, 3000.f)))
+		{
+			Character->TeleportServer(Ground.Location + FVector(0.0, 0.0, Character->GetSimpleCollisionHalfHeight() + 5.0));
+		}
+	}
+}
+
+void UMMOPersistenceComponent::SetSwitchedOff(bool bOff)
+{
+	GSwitchedOff = bOff;
 }
 
 void UMMOPersistenceComponent::LoadNow()
@@ -261,11 +385,30 @@ void UMMOPersistenceComponent::LoadNow()
 	{
 		return;
 	}
+	const APlayerController* PC = Cast<APlayerController>(Character->GetController());
+	if (IsSwitchedOff() && PC)
+	{
+		HandleLoaded(false, FMMOCharacterState());
+		return;
+	}
+	if (PC && !PC->IsLocalController() && !ClaimedId.IsValid() && !bKeyResolved && Waits++ < 10)
+	{
+		// The identity is still on its way. It does not come for platform accounts, but costs them nothing either.
+		const FUniqueNetIdRepl NetId = PC->PlayerState ? PC->PlayerState->GetUniqueId() : FUniqueNetIdRepl();
+		if (!NetId.IsValid() || NetId.GetType() == FName(TEXT("NULL")))
+		{
+			GetWorld()->GetTimerManager().SetTimer(LoadTimer, this, &UMMOPersistenceComponent::LoadNow, 0.5f, false);
+			return;
+		}
+	}
+	if (bLoading) { return; }
 	ResolveKey();
 	if (!ShouldPersist())
 	{
 		return; // not the persisted character (AI, or a non-primary holder of the shared dev slot)
 	}
+	TakeOver();
+	bLoading = true;
 
 	IMMOPersistenceProvider* Provider = GetProvider();
 	if (!Provider)
@@ -276,12 +419,16 @@ void UMMOPersistenceComponent::LoadNow()
 
 	FMMOCharacterKey Key;
 	Key.AccountId = AccountId;
+	Key.CharacterId = AccountGuid;
+	if (!bRosterKnown && !bGivenCharacter) { Provider->LoadRoster(Key, FOnMMORosterLoaded::CreateUObject(this, &UMMOPersistenceComponent::HandleRoster)); return; }
 	Key.CharacterId = CharacterId;
+	PlayingId = CharacterId;
 	Provider->LoadCharacter(Key, FOnMMOCharacterLoaded::CreateUObject(this, &UMMOPersistenceComponent::HandleLoaded));
 }
 
 void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterState& State)
 {
+	bLoading = false;
 	if (bSuccess)
 	{
 		ApplyState(State);
@@ -294,7 +441,15 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); }
 	}
 
+	const FMMOCharacterEntry* Entry = Roster.Find(CharacterId);
+	FString Name = Entry && !Entry->Name.IsEmpty() ? Entry->Name : State.CharacterName;
+	const APlayerState* Known = Character ? Character->GetPlayerState() : nullptr;
+	// Without a platform the engine calls players after their computer. Nobody else has to read that.
+	if (Name.IsEmpty() && bRosterKnown && Known && (!Known->GetUniqueId().IsValid() || Known->GetUniqueId().GetType() == FName(TEXT("NULL")))) { Name = FMMORoster::SuggestName(); }
+	ShowName(Name);
 	bLoaded = true; // even on "no save": the character is now the authoritative baseline to persist
+
+	if (bKeyResolved && ShouldPersist()) { UpdateRoster(true); }
 
 	// Start autosaving now that we have a safe baseline (never before load, or we'd clobber the save).
 	if (AutosaveIntervalSeconds > 0.f && GetWorld())
@@ -332,4 +487,140 @@ void UMMOPersistenceComponent::SaveNow()
 	FMMOCharacterState State;
 	GatherState(State);
 	Provider->SaveCharacter(State, FOnMMOSaved());
+	UpdateRoster(false);
+}
+
+// ---- More than one character ------------------------------------------------------------------
+
+void UMMOPersistenceComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UMMOPersistenceComponent, Roster, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UMMOPersistenceComponent, PlayingId, COND_OwnerOnly);
+}
+
+void UMMOPersistenceComponent::HandleRoster(const FMMORoster& Loaded)
+{
+	bLoading = false;
+	bRosterKnown = true;
+	Roster = Loaded;
+	if (Roster.Find(Roster.Chosen)) { CharacterId = Roster.Chosen; }
+	LoadNow();
+}
+
+void UMMOPersistenceComponent::ShowName(const FString& Name)
+{
+	AMMOPlayerState* State = Character ? Character->GetPlayerState<AMMOPlayerState>() : nullptr;
+	if (!State || Name.IsEmpty()) { return; }
+	State->CharacterName = Name;
+	State->SetPlayerName(Name); // group, trade, duel and nameplates all show this one
+}
+
+void UMMOPersistenceComponent::UpdateRoster(bool bWrite)
+{
+	IMMOPersistenceProvider* Provider = GetProvider();
+	if (bGivenCharacter || !bRosterKnown || !Provider || !Character) { return; }
+	FMMOCharacterEntry* Entry = Roster.Find(CharacterId);
+	if (!Entry)
+	{
+		Entry = &Roster.Characters.AddDefaulted_GetRef();
+		Entry->Id = CharacterId;
+		bWrite = true;
+	}
+	const FMMOCharacterEntry Before = *Entry;
+	const AMMOPlayerState* State = Character->GetPlayerState<AMMOPlayerState>();
+	if (State) { Entry->Name = State->CharacterName.IsEmpty() ? State->GetPlayerName().Left(16) : State->CharacterName; }
+	Entry->Level = Character->GetProgression() ? Character->GetProgression()->Level : 1;
+	Entry->ClassIndex = Character->GetClasses() ? Character->GetClasses()->GetCurrentIndex() : INDEX_NONE;
+	Entry->MapName = MapOf(this);
+	Entry->PlayedAt = FDateTime::UtcNow();
+	Roster.Chosen = CharacterId;
+	// Not with every autosave: the time alone is not worth a file.
+	if (bWrite || Entry->Name != Before.Name || Entry->Level != Before.Level || Entry->ClassIndex != Before.ClassIndex || Entry->MapName != Before.MapName
+		|| Entry->PlayedAt - Before.PlayedAt > FTimespan::FromMinutes(5.0))
+	{
+		FMMOCharacterKey Account;
+		Account.AccountId = AccountId;
+		Account.CharacterId = AccountGuid;
+		Provider->SaveRoster(Account, Roster);
+	}
+}
+
+FText UMMOPersistenceComponent::WhyStay() const
+{
+	if (!Character || IsSwitchedOff() || !PlayingId.IsValid() || Roster.Characters.IsEmpty()) { return NSLOCTEXT("MMO", "RosterOff", "Hier werden keine Charaktere gespeichert."); }
+	if (Character->GetInstance()) { return NSLOCTEXT("MMO", "RosterInstance", "Verlasse zuerst den Dungeon oder die Arena."); }
+	if (Character->GetSyncedTimeSeconds() - Character->GetLastFightTime() < 6.f || (Character->GetDuel() && Character->GetDuel()->IsDueling())) { return NSLOCTEXT("MMO", "RosterFight", "Nicht während eines Kampfes."); }
+	if (Character->GetTrade() && Character->GetTrade()->IsTrading()) { return NSLOCTEXT("MMO", "RosterTrade", "Beende zuerst den Handel."); }
+	return FText();
+}
+
+void UMMOPersistenceComponent::Reenter(const FGuid& Id)
+{
+	SaveNow();
+	Roster.Chosen = Id;
+	FMMOCharacterKey Account;
+	Account.AccountId = AccountId;
+	Account.CharacterId = AccountGuid;
+	GetProvider()->SaveRoster(Account, Roster);
+	bReplaced = true; // from here on this pawn must not write over the choice
+	Client_Reenter();
+}
+
+void UMMOPersistenceComponent::Client_Reenter_Implementation()
+{
+	APlayerController* Player = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!Player) { return; }
+	UE_LOG(LogMMO, Log, TEXT("Persistence: coming back with another character."));
+	if (GetNetMode() == NM_Client) { Player->ConsoleCommand(TEXT("reconnect")); }
+	else if (GetNetMode() == NM_ListenServer) { GetWorld()->ServerTravel(MapOf(this).ToString() + TEXT("?listen")); }
+	else { UGameplayStatics::OpenLevel(this, MapOf(this)); }
+}
+
+void UMMOPersistenceComponent::Client_Refused_Implementation(const FText& Why)
+{
+	const APlayerController* Player = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (AMMOHUD* Hud = Player ? Cast<AMMOHUD>(Player->GetHUD()) : nullptr) { Hud->ShowNotice(Why); }
+}
+
+void UMMOPersistenceComponent::Server_PlayCharacter_Implementation(const FGuid& Id)
+{
+	const FText Why = WhyStay();
+	if (!Why.IsEmpty()) { Client_Refused(Why); return; }
+	if (bLoaded && !bReplaced && Id != CharacterId && Roster.Find(Id)) { Reenter(Id); }
+}
+
+void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString& Name)
+{
+	const FString Clean = FMMORoster::CleanName(Name);
+	FText Why = WhyStay();
+	if (Why.IsEmpty() && Clean.IsEmpty()) { Why = NSLOCTEXT("MMO", "RosterName", "Ein Name hat 3 bis 16 Buchstaben."); }
+	if (Why.IsEmpty() && Roster.IsNameTaken(Clean)) { Why = NSLOCTEXT("MMO", "RosterTaken", "So heißt schon einer deiner Charaktere."); }
+	if (Why.IsEmpty() && Roster.Characters.Num() >= FMMORoster::MaxCharacters) { Why = NSLOCTEXT("MMO", "RosterFull", "Mehr Charaktere passen nicht."); }
+	if (!Why.IsEmpty()) { Client_Refused(Why); return; }
+	if (!bLoaded || bReplaced) { return; }
+	FMMOCharacterEntry& Entry = Roster.Characters.AddDefaulted_GetRef();
+	Entry.Id = FGuid::NewGuid();
+	Entry.Name = Clean;
+	Entry.MapName = MapOf(this);
+	Entry.PlayedAt = FDateTime::UtcNow();
+	Reenter(FGuid(Entry.Id));
+}
+
+void UMMOPersistenceComponent::Server_DeleteCharacter_Implementation(const FGuid& Id)
+{
+	if (!bLoaded || bReplaced || Id == CharacterId || !Roster.Find(Id)) { return; }
+	UE_LOG(LogMMO, Log, TEXT("Persistence: '%s' was taken off the list, its file stays."), *UMMOSaveGamePersistence::SlotNameFor(AccountId, Id));
+	Roster.Characters.RemoveAll([&Id](const FMMOCharacterEntry& One) { return One.Id == Id; });
+	UpdateRoster(true);
+}
+
+void UMMOPersistenceComponent::Server_RenameCharacter_Implementation(const FString& Name)
+{
+	const FString Clean = FMMORoster::CleanName(Name);
+	FMMOCharacterEntry* Entry = Roster.Find(CharacterId);
+	if (!bLoaded || bReplaced || !Entry) { return; }
+	if (Clean.IsEmpty() || (Roster.IsNameTaken(Clean) && !Entry->Name.Equals(Clean, ESearchCase::IgnoreCase))) { Client_Refused(NSLOCTEXT("MMO", "RosterBadName", "Dieser Name geht nicht.")); return; }
+	ShowName(Clean);
+	SaveNow();
 }

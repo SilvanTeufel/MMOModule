@@ -9,8 +9,10 @@
 #include "MMOPersistenceProvider.generated.h"
 
 struct FMMOCharacterState;
+struct FMMORoster;
 
 DECLARE_DELEGATE_TwoParams(FOnMMOCharacterLoaded, bool /*bSuccess*/, const FMMOCharacterState& /*State*/);
+DECLARE_DELEGATE_OneParam(FOnMMORosterLoaded, const FMMORoster& /*Empty if there is none*/);
 DECLARE_DELEGATE_OneParam(FOnMMOSaved, bool /*bSuccess*/);
 DECLARE_DELEGATE_TwoParams(FOnMMOHandoffReady, bool /*bSuccess*/, const FMMOHandoffTicket& /*Ticket*/);
 DECLARE_DELEGATE_ThreeParams(FOnMMOTicketRedeemed, bool /*bSuccess*/, const FMMOCharacterKey& /*Key*/, const FMMOCharacterState& /*State*/);
@@ -39,6 +41,10 @@ public:
 	virtual void LoadCharacter(const FMMOCharacterKey& Key, FOnMMOCharacterLoaded OnLoaded) = 0;
 
 	virtual void SaveCharacter(const FMMOCharacterState& State, FOnMMOSaved OnSaved) = 0;
+
+	/** The characters of an account. The key is the account with its first character. Without these two everybody has one character. */
+	virtual void LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded);
+	virtual void SaveRoster(const FMMOCharacterKey& Account, const FMMORoster& Roster) {}
 
 	/** Source zone: persist first, then ask for the permit. Never hand state to the client. */
 	virtual void RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady) = 0;

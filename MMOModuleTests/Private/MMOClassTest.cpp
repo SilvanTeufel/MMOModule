@@ -1,0 +1,405 @@
+// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+
+// MMO.Test.Classes takes one weapon after the other into the hands and uses every ability and every buff of the class
+// it makes, with the calls the keys use, on two mobs that are held in front of the player. It checks what the data of
+// the spell promises: damage, healing, statuses, movement. Standalone or on the server.
+
+#include "CoreMinimal.h"
+
+#if !UE_BUILD_SHIPPING
+
+#include "Abilities/MMOGameplayAbility.h"
+#include "Characters/MMOPlayerCharacter.h"
+#include "Classes/MMOClassComponent.h"
+#include "Classes/MMOOrbComponent.h"
+#include "Classes/MMOSpells.h"
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "GAS/AttributeSetBase.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Inventory/MMOInventoryComponent.h"
+#include "Mass/MassActorBindingComponent.h"
+#include "MMOLog.h"
+#include "MMOTestRun.h"
+#include "Progression/MMOProgressionComponent.h"
+#include "Spawning/MMOMobSpawner.h"
+#include "Status/MMOStatusComponent.h"
+#include "Controller/MMOPlayerController.h"
+
+namespace MMOClassTest
+{
+	struct FStep { FString Name; TFunction<bool()> Run; float Limit; };
+	static TWeakObjectPtr<UWorld> GWorldPtr;
+	static TArray<FStep> GSteps;
+	static int32 GStep = 0, GMark = 0;
+	static float GTime = 0.f, GClock = 0.f, GBefore = 0.f, GBefore2 = 0.f;
+	static FString GNote;
+	static bool GShots = false;
+	static FVector GHome, GFrom;
+	static float GLast = 0.f;
+	static TWeakObjectPtr<AUnitBase> GFoes[2];
+	static uint32 GSeen = 0, GSeenSelf = 0;
+	static bool GHurt = false, GHealed = false, GMoved = false;
+
+	static APlayerController* PC() { return GWorldPtr.IsValid() ? GWorldPtr->GetFirstPlayerController() : nullptr; }
+	static AMMOPlayerCharacter* Me() { return PC() ? Cast<AMMOPlayerCharacter>(PC()->GetPawn()) : nullptr; }
+	static float Health(const AUnitBase* U) { return U && U->Attributes ? U->Attributes->GetHealth() : 0.f; }
+	static void Add(const FString& Name, float Limit, TFunction<bool()> Run) { GSteps.Add({ Name, MoveTemp(Run), Limit }); }
+	static void Shot(const FString& Name)
+	{
+		if (GShots) { UE_LOG(LogMMO, Display, TEXT("MMO_SHOT %s"), *Name); PC()->ConsoleCommand(TEXT("Shot showui")); }
+	}
+
+	static uint32 StatusesOf(const AActor* Unit)
+	{
+		uint32 Bits = 0;
+		if (const UMMOStatusComponent* Status = UMMOStatusComponent::Find(Unit))
+		{
+			for (int32 i = 0; i < int32(EMMOStatus::Count); ++i) { Bits |= Status->Has(EMMOStatus(i)) ? 1u << i : 0u; }
+		}
+		return Bits;
+	}
+
+	static uint32 Wanted(const TArray<FMMOStatusApply>& List)
+	{
+		uint32 Bits = 0;
+		for (const FMMOStatusApply& S : List) { Bits |= 1u << int32(S.Type); }
+		return Bits;
+	}
+
+	static FString Names(uint32 Bits)
+	{
+		FString Out;
+		for (int32 i = 0; i < int32(EMMOStatus::Count); ++i) { if (Bits >> i & 1) { Out += TEXT(" ") + StaticEnum<EMMOStatus>()->GetNameStringByIndex(i); } }
+		return Out.IsEmpty() ? TEXT(" -") : Out;
+	}
+
+	/** Everybody in place, healthy and free of statuses. */
+	static bool Prepare(float Distance)
+	{
+		if (UMMOStatusComponent* Mine = UMMOStatusComponent::Find(Me())) { Mine->Clear(); }
+		for (int32 i = 0; i < 2; ++i)
+		{
+			AUnitBase* Foe = GFoes[i].Get();
+			if (!Foe || Health(Foe) <= 0.f) { return false; }
+			if (UMMOStatusComponent* Its = UMMOStatusComponent::Find(Foe)) { Its->Clear(); }
+			Foe->Attributes->SetAttributeMaxHealth(5000.f);
+			Foe->Attributes->SetAttributeHealth(5000.f);
+			Foe->Attributes->SetAttributeAttackDamage(0.f);
+		}
+		Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth() * 0.5f);
+		const FVector To = GFoes[0]->GetActorLocation() - Me()->GetActorLocation();
+		PC()->SetControlRotation(FRotator(GShots ? -10.f : -14.f, To.Rotation().Yaw, 0.f));
+		if (To.Size2D() > Distance)
+		{
+			if (FMath::Fmod(GTime, 0.4f) < 0.04f) { Me()->DashTo(GFoes[0]->GetActorLocation() - To.GetSafeNormal2D() * Distance * 0.7); }
+			return false;
+		}
+		return true;
+	}
+
+	static void AddSpell(int32 Slot, const FString& Label)
+	{
+		Add(FString::Printf(TEXT("%s %d"), *Label, Slot), 16.f, [Slot, Label]()
+		{
+			const FMMOSpell* Spell = Me()->GetSpellInfo(Slot);
+			if (!Spell) { GNote = TEXT("gibt es nicht"); return false; }
+			AUnitBase* Foe = GFoes[0].Get();
+			if (GMark == 0)
+			{
+				GNote = FString::Printf(TEXT("%s: kommt nicht dazu (Abklingzeit %.1f, GCD %.1f, zaubert %d)"), *Spell->DisplayName.ToString(), Me()->GetAbilityCooldownRemaining(Slot), Me()->GetGCDRemaining(), Me()->IsCasting());
+				if (Me()->GetCurrentTarget() != Foe) { Me()->Server_SetTarget(Foe); return false; }
+				if (!Prepare(Spell->Shape == EMMOSpellShape::AroundCaster ? Spell->Radius * 0.8f : Spell->Range > 0.f ? Spell->Range * 0.8f : 1000.f)) { return false; }
+				Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
+				if (Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || Me()->GetAbilityCooldownRemaining(Slot) > 0.f) { return false; }
+				GSeen = GSeenSelf = 0;
+				GHurt = GHealed = GMoved = false;
+				GBefore = GLast = Health(Me());
+				GFrom = Me()->GetActorLocation();
+				Me()->ActivateAbilitySlot(Slot);
+				GMark = 1; GClock = GTime;
+				return false;
+			}
+			const float Since = GTime - GClock;
+			GSeen |= StatusesOf(Foe);
+			GSeenSelf |= StatusesOf(Me());
+			GHurt |= Health(Foe) < 5000.f - 0.9f * MMOSpells::GetAmount(*Me(), *Spell);
+			// The step upwards: others nearby may hit in the same second.
+			const float Mine = Health(Me());
+			GHealed |= Spell->Heal > 0.f && Mine > GLast + 0.5f * MMOSpells::GetAmount(*Me(), *Spell);
+			GLast = Mine;
+			GMoved |= FVector::Dist2D(GFrom, Me()->GetActorLocation()) > 40.0;
+			const float Release = Spell->CastTime;
+			if (GMark == 1 && Release > 0.5f && Since > Release * 0.6f) { Shot(Label + FString::Printf(TEXT("%d_a"), Slot)); GMark = 2; }
+			if (GMark <= 2 && Since > Release + 0.3f) { Shot(Label + FString::Printf(TEXT("%d_b"), Slot)); GMark = 3; }
+			if (GMark == 3 && Since > Release + FMath::Max(0.55f, Spell->HitDelay + 0.35f)) { Shot(Label + FString::Printf(TEXT("%d_c"), Slot)); GMark = 4; }
+			if (GMark < 4 || Since < Release + (GShots ? 1.9f : 1.3f)) { return false; }
+			const bool bFriendly = Spell->IsFriendly();
+			const uint32 OnFoe = bFriendly ? 0u : Wanted(Spell->Statuses), OnMe = Wanted(Spell->SelfStatuses) | (bFriendly ? Wanted(Spell->Statuses) : 0u);
+			const uint32 Missing = (OnFoe & ~GSeen) | (OnMe & ~GSeenSelf);
+			const bool bDamage = Spell->Damage <= 0.f || bFriendly || GHurt, bHeal = Spell->Heal <= 0.f || !bFriendly || GHealed;
+			GNote = FString::Printf(TEXT("%s: Schaden %d, Heilung %d, bewegt %d, Gegner:%s, selbst:%s%s"), *Spell->DisplayName.ToString(), GHurt, GHealed, GMoved, *Names(GSeen), *Names(GSeenSelf),
+				Missing ? *(TEXT(", FEHLT:") + Names(Missing)) : TEXT(""));
+			const bool bVisual = Spell->Visual != nullptr;
+			return (!Missing && bDamage && bHeal && bVisual) || (GTime = 1000.f, false);
+		});
+	}
+
+	/** The missiles that circle the mage: called up for mana, fired for nothing. */
+	static void AddOrbs()
+	{
+		static float Mana = 0.f;
+		static int32 Before = 0;
+		// Others nearby hit as well, and the dead do not cast.
+		auto AddAlive = [](const TCHAR* Name, float Limit, TFunction<bool()> Run)
+		{
+			Add(Name, Limit, [Run]()
+			{
+				if (Me()->IsMMODead()) { GNote = TEXT("Spieler ist tot"); return false; }
+				Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth());
+				return Run();
+			});
+		};
+		constexpr int32 Slot = 5;
+		auto Ready = []() { return Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting() && Me()->GetAbilityCooldownRemaining(Slot) <= 0.f; };
+		auto MyMana = []() { return Me()->Attributes->GetMana(); };
+		auto Conjure = [Ready, MyMana](const TCHAR* Picture)
+		{
+			if (GMark == 0)
+			{
+				if (!Ready() || !Prepare(1500.f)) { return false; }
+				Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
+				Mana = MyMana();
+				Me()->ActivateAbilitySlot(Slot);
+				GMark = 1; GClock = GTime;
+				return false;
+			}
+			if (GMark == 1 && GTime - GClock > 0.2f) { GBefore = Mana - MyMana(); GMark = 2; }
+			if (GMark == 2 && GTime - GClock > 1.4f)
+			{
+				if (Picture) { Shot(Picture); }
+				GMark = 3;
+			}
+			return GMark == 3;
+		};
+		AddAlive(TEXT("Kugeln kreisen und kosten Mana"), 14.f, [Conjure]()
+		{
+			if (!Conjure(TEXT("orbs_circle")) || GTime - GClock < 1.7f) { return false; }
+			const float Cost = Me()->GetSpellInfo(Slot)->ManaCost;
+			GNote = FString::Printf(TEXT("%d kreisen, %d gezeichnet, Mana -%.0f von %.0f, Gegner -%.0f"), Me()->GetOrbs()->GetCount(), Me()->GetOrbs()->GetNumShown(), GBefore, Cost, 5000.f - Health(GFoes[0].Get()));
+			return Me()->GetOrbs()->GetCount() == 5 && Me()->GetOrbs()->GetNumShown() == 5 && FMath::Abs(GBefore - Cost) < 3.f;
+		});
+		AddAlive(TEXT("erneut: alle auf das Ziel, ohne Mana"), 12.f, [Ready, MyMana]()
+		{
+			AUnitBase* Foe = GFoes[0].Get();
+			if (GMark == 0)
+			{
+				if (Me()->GetCurrentTarget() != Foe) { Me()->Server_SetTarget(Foe); return false; }
+				if (!Ready() || !Prepare(1500.f)) { return false; }
+				Me()->Attributes->SetMana(3.f); // less than it costs
+				Me()->ActivateAbilitySlot(Slot);
+				GMark = 1; GClock = GTime;
+				return false;
+			}
+			if (GMark == 1 && GTime - GClock > 0.45f) { Shot(TEXT("orbs_fire")); GMark = 2; }
+			if (GTime - GClock < 2.2f) { return false; }
+			const float One = MMOSpells::GetAmount(*Me(), *Me()->GetSpellInfo(Slot)), Lost = 5000.f - Health(Foe);
+			GNote = FString::Printf(TEXT("-%.0f Leben bei 5 mal %.0f, noch %d"), Lost, One, Me()->GetOrbs()->GetCount());
+			return Me()->GetOrbs()->GetCount() == 0 && Lost > One * 4.f;
+		});
+		AddAlive(TEXT("leer und ohne Mana: nichts"), 10.f, [Ready]()
+		{
+			if (GMark == 0) { if (!Ready()) { return false; } Me()->Attributes->SetMana(3.f); Me()->ActivateAbilitySlot(Slot); GMark = 1; GClock = GTime; return false; }
+			return GTime - GClock > 0.6f && Me()->GetOrbs()->GetCount() == 0;
+		});
+		AddAlive(TEXT("ohne Ziel geradeaus"), 20.f, [Conjure, Ready]()
+		{
+			AUnitBase* Foe = GFoes[0].Get();
+			if (GMark < 3) { Conjure(nullptr); return false; }
+			if (GMark == 3)
+			{
+				if (Me()->GetCurrentTarget()) { Me()->Server_SetTarget(nullptr); return false; }
+				if (!Ready()) { return false; }
+				for (const TWeakObjectPtr<AUnitBase>& One : GFoes) { One->Attributes->SetAttributeHealth(5000.f); }
+				Me()->SetActorRotation(FRotator(0.f, (Foe->GetActorLocation() - Me()->GetActorLocation()).Rotation().Yaw, 0.f));
+				Me()->ActivateAbilitySlot(Slot);
+				GMark = 4; GClock = GTime;
+				GFrom = Foe->GetActorLocation() - Me()->GetActorLocation();
+				return false;
+			}
+			if (GMark == 4 && GTime - GClock > 0.35f) { GMark = 5; Shot(TEXT("orbs_straight")); GBefore = FMath::FindDeltaAngleDegrees(GFrom.Rotation().Yaw, double(Me()->GetActorRotation().Yaw)); }
+			if (GTime - GClock < 2.2f) { return false; }
+			const float One = MMOSpells::GetAmount(*Me(), *Me()->GetSpellInfo(Slot)), Other = 5000.f - Health(GFoes[1].Get()), Lost = 5000.f - Health(Foe) + Other; // whoever is first in the way
+			GNote = FString::Printf(TEXT("-%.0f Leben (Nachbar -%.0f) bei 5 mal %.0f, noch %d, Gegner %.0f cm weg, %.0f Grad daneben, %.0f hoeher"), Lost, Other, One, Me()->GetOrbs()->GetCount(), GFrom.Size2D(), GBefore, GFrom.Z);
+			return Me()->GetOrbs()->GetCount() == 0 && Lost > One * 2.f;
+		});
+		AddAlive(TEXT("andere Waffe: Kugeln weg"), 20.f, [Conjure]()
+		{
+			if (GMark < 3) { Conjure(nullptr); return false; }
+			UMMOInventoryComponent* Bag = Me()->GetInventory();
+			if (GMark == 3) { Before = Me()->GetOrbs()->GetCount(); GNote = FString::Printf(TEXT("vorher %d"), Before); Bag->EquipItem(Bag->GetItemDef("sword_iron")); GMark = 4; GClock = GTime; return false; }
+			if (GMark == 4 && GTime - GClock > 0.6f) { GMark = Me()->GetOrbs()->GetCount() == 0 && Before == 5 ? 5 : 6; Bag->EquipItem(Bag->GetItemDef("staff_oak")); GClock = GTime; }
+			return GMark == 5 && GTime - GClock > 1.f;
+		});
+	}
+
+	static void AddRules()
+	{
+		auto Put = [](EMMOStatus Type, float Seconds, float Magnitude) { FMMOStatusApply S; S.Type = Type; S.Seconds = Seconds; S.Magnitude = Magnitude; return UMMOStatusComponent::Apply(GFoes[0].Get(), S, Me()); };
+		Add(TEXT("Schlaf endet durch Schaden"), 8.f, [Put]()
+		{
+			if (GMark == 0) { if (Prepare(2000.f)) { GMark = 1; Put(EMMOStatus::Sleep, 10.f, 0.f); GClock = GTime; } return false; }
+			const UMMOStatusComponent* S = UMMOStatusComponent::Find(GFoes[0].Get());
+			if (GMark == 1 && GTime - GClock > 0.6f) { if (!S->Has(EMMOStatus::Sleep)) { GNote = TEXT("schlief nicht"); return false; } Shot(TEXT("schlaf")); GMark = 2; GClock = GTime; }
+			if (GMark == 2 && GTime - GClock > 0.6f) { UMMOGameplayAbility::ApplyEffectDamage(GFoes[0].Get(), -20.f, Me()); GMark = 3; GClock = GTime; }
+			return GMark == 3 && GTime - GClock > 0.4f && !S->Has(EMMOStatus::Sleep);
+		});
+		for (const EMMOStatus Type : { EMMOStatus::Stun, EMMOStatus::Root })
+		{
+			Add(Type == EMMOStatus::Stun ? TEXT("betaeubt bleibt stehen") : TEXT("gewurzelt bleibt stehen"), 12.f, [Put, Type]()
+			{
+				AUnitBase* Foe = GFoes[0].Get();
+				if (GMark == 0) { if (Prepare(1100.f)) { GMark = 1; Put(Type, 3.f, 0.f); GClock = GTime; } return false; }
+				if (GMark == 1 && GTime - GClock > 0.4f) { GFrom = Foe->GetActorLocation(); GMark = 2; Me()->DashTo(Me()->GetActorLocation() - Me()->GetActorForwardVector() * 400.0); Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth()); }
+				if (GMark == 2 && GTime - GClock > 1.2f) { GMark = 3; Shot(Type == EMMOStatus::Stun ? TEXT("betaeubt") : TEXT("gewurzelt")); }
+				if (GMark == 3 && GTime - GClock > 2.7f) { GBefore = FVector::Dist2D(GFrom, Foe->GetActorLocation()); GBefore2 = Health(Me()); GMark = 4; }
+				if (GMark < 4) { return false; }
+				const float Later = FVector::Dist2D(GFrom, Foe->GetActorLocation());
+				GNote = FString::Printf(TEXT("%.0f cm waehrenddessen, %.0f cm danach; Spieler %.0f cm weg, Zustand %d, darf gehen %d, angreifen %d, Ziel %s, mein Leben %.0f -> %.0f, Sicht %.0f"), GBefore, Later,
+					Me()->GetDistanceTo(Foe), int32(Foe->GetUnitState()), Foe->CanMove, Foe->CanAttack, *GetNameSafe(Foe->UnitToChase), GBefore2, Health(Me()), Foe->MassActorBindingComponent ? Foe->MassActorBindingComponent->SightRadius : 0.f);
+				// It fights on afterwards: comes closer, or hits from where it stands.
+				return GBefore < 25.f && GTime - GClock > 3.5f && (Later > 60.f || Foe->GetUnitState() == UnitData::Attack || Foe->GetUnitState() == UnitData::Pause);
+			});
+		}
+		Add(TEXT("Blutung wirkt ueber die Zeit"), 8.f, [Put]()
+		{
+			if (GMark == 0) { if (Prepare(2000.f)) { GMark = 1; Put(EMMOStatus::Bleed, 4.f, 25.f); GClock = GTime; } return false; }
+			GNote = FString::Printf(TEXT("-%.0f Leben"), 5000.f - Health(GFoes[0].Get()));
+			return GTime - GClock > 4.5f && Health(GFoes[0].Get()) < 4930.f && Health(GFoes[0].Get()) > 4850.f;
+		});
+		Add(TEXT("Punkte veraendern Zauber"), 3.f, []()
+		{
+			UMMOClassComponent* C = Me()->GetClasses();
+			const int32 Class = C->GetCurrentIndex();
+			auto Numbers = [&]() { FString S; for (int32 i = 0; i < 5; ++i) { for (const FText& T : MMOSpells::Describe(*Me(), *C->GetSpell(Class, i))) { S += T.ToString() + TEXT("|"); } S += FString::SanitizeFloat(C->GetSpell(Class, i)->Cooldown); } return S; };
+			C->ResetClass(Class);
+			const FString Plain = Numbers();
+			int32 Changed = 0, Tried = 0;
+			for (int32 Branch = 0; Branch < 3; ++Branch)
+			{
+				C->ResetClass(Class);
+				for (int32 Round = 0; Round < 12; ++Round) { for (int32 T = 0; T < 5; ++T) { C->Invest(Class, Branch * 5 + T); } }
+				++Tried;
+				Changed += Numbers() != Plain && C->GetMainBranch(Class) >= 0;
+			}
+			C->ResetClass(Class);
+			GNote = FString::Printf(TEXT("%d von %d Zweigen"), Changed, Tried);
+			return Changed == Tried;
+		});
+	}
+
+	static void Build(const TArray<FString>& Args)
+	{
+		static const TPair<const TCHAR*, FName> Weapons[] = { { TEXT("Mage"), "staff_oak" }, { TEXT("Sword"), "sword_iron" }, { TEXT("Bow"), "bow_hunter" }, { TEXT("Shield"), "shield_iron" }, { TEXT("Dagger"), "dagger_iron" }, { TEXT("Healer"), "scepter_oak" },
+			{ TEXT("Gun"), "rifle_steam" } };
+		Add(TEXT("Gegner stehen bereit"), 40.f, []()
+		{
+			if (GTime < 6.f || !Me()->Attributes || !Me()->GetClasses()) { return false; }
+			if (GMark == 0)
+			{
+				GMark = 1;
+				GHome = Me()->GetActorLocation();
+				Me()->GetClasses()->StartPoints = 60;
+				Me()->GetProgression()->Level = 10; // for the weapons
+				// The others would only disturb.
+				for (TActorIterator<AUnitBase> It(GWorldPtr.Get()); It; ++It) { if (!It->IsA<AMMOPlayerCharacter>() && It->Attributes) { It->Attributes->SetAttributeHealth(0.f); } }
+				UClass* Mob = LoadClass<AUnitBase>(nullptr, TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_Bandit.BP_MMOMob_Bandit_C"));
+				for (int32 i = 0; i < 2; ++i) { GFoes[i] = AMMOMobSpawner::SpawnMob(GWorldPtr.Get(), Mob, GHome + Me()->GetActorForwardVector() * 700.0 + Me()->GetActorRightVector() * (i * 260.0 - 60.0), 2); }
+			}
+			GNote = FString::Printf(TEXT("%.0f / %.0f"), Health(GFoes[0].Get()), Health(GFoes[1].Get()));
+			return GMark == 1 && GTime > 8.f && Health(GFoes[0].Get()) > 0.f && Health(GFoes[1].Get()) > 0.f;
+		});
+		for (const auto& Weapon : Weapons)
+		{
+			const FString Name(Weapon.Key);
+			const bool bNamed = Args.ContainsByPredicate([&](const FString& A) { return A.Equals(Name, ESearchCase::IgnoreCase); });
+			const bool bAny = Args.ContainsByPredicate([](const FString& A) { return !A.Equals(TEXT("shots")); });
+			if (bAny && !bNamed) { continue; }
+			Add(Name + TEXT(" durch Waffe"), 8.f, [Item = Weapon.Value, Name]()
+			{
+				Me()->GetProgression()->Level = 10; // a saved game may have been loaded meanwhile
+				UMMOInventoryComponent* Bag = Me()->GetInventory();
+				if (Bag->GetEquippedId(EMMOEquipSlot::Weapon) != Item)
+				{
+					if (FMath::Fmod(GTime, 0.5f) > 0.05f) { return false; }
+					const int32 Index = Bag->GetBagItemIds().IndexOfByKey(Item);
+					if (Index != INDEX_NONE) { Bag->Server_EquipFromBag(Index); } else { Bag->AddToBagById(Item); }
+					return false;
+				}
+				const UMMOClassData* Class = Me()->GetClasses()->GetCurrentClass();
+				GNote = FString::Printf(TEXT("%s, Zauber %d + %d"), Class ? *Class->DisplayName.ToString() : TEXT("keine Klasse"), Me()->GetAbilityCount(0), Me()->GetAbilityCount(1));
+				return Class && Me()->GetAbilityCount(0) == (Name == TEXT("Mage") ? 6 : 5) && Me()->GetAbilityCount(1) == 5;
+			});
+			for (int32 Slot = 0; Slot < 5; ++Slot) { AddSpell(Slot, Name); }
+			if (Name == TEXT("Mage")) { AddOrbs(); }
+			for (int32 Branch = 0; Branch < 3; ++Branch)
+			{
+				Add(FString::Printf(TEXT("%s Zweig %d"), *Name, Branch), 3.f, [Branch]()
+				{
+					UMMOClassComponent* C = Me()->GetClasses();
+					const int32 Class = C->GetCurrentIndex();
+					C->ResetClass(Class);
+					int32 Talent = 0;
+					for (int32 i = 0; i < Branch; ++i) { Talent += C->GetCurrentClass()->Branches[i].Talents.Num(); }
+					C->Invest(Class, Talent);
+					GNote = C->GetCurrentClass()->Branches[Branch].DisplayName.ToString();
+					return C->GetMainBranch(Class) == Branch;
+				});
+				for (int32 Slot = Branch == 0 ? 8 : 10; Slot < 13; ++Slot) { AddSpell(Slot, FString::Printf(TEXT("%s_Z%d_"), *Name, Branch)); }
+			}
+		}
+		if (!Args.ContainsByPredicate([](const FString& A) { return !A.Equals(TEXT("shots")) && !A.Equals(TEXT("rules"), ESearchCase::IgnoreCase); })) { AddRules(); }
+	}
+
+	static bool Tick(float)
+	{
+		if (!GWorldPtr.IsValid()) { MMOTestRun::Check(false, TEXT("Welt"), TEXT("verschwunden")); MMOTestRun::End(); return false; }
+		if (!Me()) { return true; }
+		GTime += GWorldPtr->GetDeltaSeconds();
+		const FStep& Step = GSteps[GStep];
+		const bool bOk = Step.Run();
+		if (!bOk && GTime < Step.Limit) { return true; }
+		MMOTestRun::Check(bOk, Step.Name, GNote);
+		GTime = 0.f; GMark = 0; GNote.Reset();
+		if (++GStep < GSteps.Num()) { return true; }
+		MMOTestRun::End();
+		return false;
+	}
+
+	static FAutoConsoleCommandWithWorldAndArgs GClasses(TEXT("MMO.Test.Classes"), TEXT("Uses every ability and buff of every class. Arguments: names of classes (Mage, Sword, Bow, Gun, Shield, Dagger, Healer), rules, shots"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
+		{
+			MMOTestRun::Begin();
+			GSteps.Reset(); GStep = 0; GTime = 0.f; GMark = 0;
+			GShots = Args.Contains(TEXT("shots"));
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Args, Waited = 0.f](float Dt) mutable
+			{
+				if (!GSteps.IsEmpty()) { return Tick(Dt); }
+				Waited += Dt;
+				for (const FWorldContext& Context : GEngine->GetWorldContexts())
+				{
+					UWorld* World = Context.World();
+					if (World && World->IsGameWorld() && World->GetFirstPlayerController() && Cast<AMMOPlayerCharacter>(World->GetFirstPlayerController()->GetPawn())) { GWorldPtr = World; break; }
+				}
+				if (GWorldPtr.IsValid() && Me()) { Build(Args); return true; }
+				if (Waited < 90.f) { return true; }
+				MMOTestRun::Check(false, TEXT("Start"), TEXT("kein Spieler"));
+				MMOTestRun::End();
+				return false;
+			}));
+		}));
+}
+
+#endif

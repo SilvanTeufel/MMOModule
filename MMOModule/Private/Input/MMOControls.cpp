@@ -31,6 +31,7 @@ const FMMOCommandInfo& FMMOControls::Info(EMMOCommand Command)
 		{ TEXT("Ability3"), TEXT("Fähigkeit 3"), EKeys::Three },
 		{ TEXT("Ability4"), TEXT("Fähigkeit 4"), EKeys::Four },
 		{ TEXT("Ability5"), TEXT("Fähigkeit 5"), EKeys::Five },
+		{ TEXT("Ability6"), TEXT("Fähigkeit 6"), EKeys::Six },
 		{ TEXT("Inventory"), TEXT("Inventar"), EKeys::I },
 		{ TEXT("QuestLog"), TEXT("Questlog"), EKeys::J },
 		{ TEXT("Talents"), TEXT("Talente"), EKeys::K },
@@ -43,6 +44,8 @@ const FMMOCommandInfo& FMMOControls::Info(EMMOCommand Command)
 		{ TEXT("PartyLeave"), TEXT("Gruppe verlassen"), EKeys::U },
 		{ TEXT("Trade"), TEXT("Handel anfragen"), EKeys::H },
 		{ TEXT("Duel"), TEXT("Duell fordern"), EKeys::G },
+		{ TEXT("SwitchBar"), TEXT("Fähigkeitsleiste wechseln"), EKeys::X },
+		{ TEXT("Map"), TEXT("Karte"), EKeys::M },
 	};
 	static_assert(UE_ARRAY_COUNT(Table) == int32(EMMOCommand::Count));
 	return Table[int32(Command)];

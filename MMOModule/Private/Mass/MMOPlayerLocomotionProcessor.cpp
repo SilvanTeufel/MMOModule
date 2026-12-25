@@ -104,6 +104,55 @@ namespace MMOWalls
 		}
 		return At;
 	}
+
+	/**
+	 * What the pawn stands on besides the ground: the top of a crate, a barrel, a wall. Looks from one step above the feet
+	 * down to Reach below them. Narrower than the body, so that nobody hangs on an edge.
+	 */
+	bool FindTop(const UWorld& World, const FVector& At, float Reach, const FMMOLocomotionParamsFragment& Params, float& OutZ)
+	{
+		constexpr float Foot = 20.f;
+		const float Step = UMMOModuleSettings::Get()->StepHeight;
+		const FVector Feet = At - FVector(0.0, 0.0, Params.HalfHeight);
+		TArray<FHitResult> Hits;
+		World.SweepMultiByObjectType(Hits, Feet + FVector(0.0, 0.0, Step + Foot), Feet - FVector(0.0, 0.0, Reach - Foot), FQuat::Identity,
+			FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(Foot));
+		bool bFound = false;
+		for (const FHitResult& Hit : Hits)
+		{
+			if (Hit.bStartPenetrating || Hit.ImpactNormal.Z < 0.7 || !Blocks(Hit.GetComponent())) { continue; }
+			OutZ = bFound ? FMath::Max(OutZ, float(Hit.ImpactPoint.Z)) : float(Hit.ImpactPoint.Z);
+			bFound = true;
+		}
+		return bFound;
+	}
+}
+
+FVector UMMOPlayerLocomotionProcessor::Slide(const UWorld& World, const FVector& From, const FVector& Delta, float Radius, float HalfHeight, bool bToGround)
+{
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(&World);
+	const FVector Reach(60.0, 60.0, 250.0);
+	FNavLocation Ground;
+	if (!Nav || !Nav->ProjectPointToNavigation(From, Ground, Reach)) { return From; }
+	FMMOLocomotionParamsFragment Params;
+	Params.Radius = FMath::Max(10.f, Radius);
+	Params.HalfHeight = FMath::Max(Params.Radius, HalfHeight);
+	FMMOLocomotionFragment Loco;
+	const double Above = bToGround ? HalfHeight : From.Z - Ground.Location.Z;
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(Delta.Size2D() / 30.0), 1, 100);
+	const FVector Step = FVector(Delta.X, Delta.Y, 0.0) / Steps;
+	FVector At = From;
+	double Floor = Ground.Location.Z;
+	for (int32 i = 0; i < Steps; ++i)
+	{
+		FVector Next = MMOWalls::Move(World, At, Step, Params, Loco);
+		// Neither off a cliff nor up one.
+		if (!Nav->ProjectPointToNavigation(Next, Ground, Reach) || FMath::Abs(Ground.Location.Z - Floor) > 60.0) { break; }
+		Floor = Ground.Location.Z;
+		Next.Z = Floor + Above;
+		At = Next;
+	}
+	return At;
 }
 
 namespace MMOLocomotionCVars
@@ -292,8 +341,23 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 		return;
 	}
 
-	const float FloorZ = GroundZ + Params.HalfHeight;
-	if (Loco.bGrounded && Input.HasButton(EMMOInputButton::Jump))
+	float FloorZ = GroundZ + Params.HalfHeight;
+	const float StepHeight = UMMOModuleSettings::Get()->StepHeight;
+	// Crates, barrels, low walls: only where something solid is near, and only for whoever moves or stands above the ground.
+	const bool bMoves = !NewLocation.Equals(InOutLocation, 0.001), bAbove = NewLocation.Z > FloorZ + 1.f;
+	if (World && Loco.ClearRadius == 0.f && UMMOModuleSettings::Get()->bWallsBlock && (bMoves || bAbove) && Loco.VelocityZ <= 0.f)
+	{
+		const float Reach = Loco.bGrounded ? StepHeight : 2.f - (Loco.VelocityZ + Params.GravityZ * StepSeconds) * StepSeconds;
+		float Top = 0.f;
+		if (MMOWalls::FindTop(*World, NewLocation, Reach, Params, Top)) { FloorZ = FMath::Max(FloorZ, Top + Params.HalfHeight); }
+	}
+	if (Loco.bGrounded && Loco.bGroundKnown && NewLocation.Z - FloorZ > StepHeight)
+	{
+		Loco.bGrounded = false; // over the edge
+		Loco.VelocityZ = 0.f;
+		Loco.Mode = EMMOLocomotionMode::Falling;
+	}
+	if (Loco.bGrounded && Input.HasButton(EMMOInputButton::Jump) && Params.JumpZVelocity > 0.f)
 	{
 		Loco.VelocityZ = Params.JumpZVelocity;
 		Loco.bGrounded = false;
@@ -307,6 +371,8 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 
 		if (NewLocation.Z <= FloorZ)
 		{
+			// Pulls itself up over the edge. The picture follows a little slower.
+			if (FloorZ - NewLocation.Z > 8.f) { Loco.Lag.Z -= FMath::Min(FloorZ - NewLocation.Z, StepHeight); }
 			NewLocation.Z = FloorZ;
 			Loco.VelocityZ = 0.f;
 			Loco.bGrounded = true;
@@ -316,7 +382,8 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 	else
 	{
 		// Walking: follow the navmesh height. Snapped, not interpolated — an interpolation
-		// would carry hidden state across steps and break replay.
+		// would carry hidden state across steps and break replay. Only the picture smooths a kerb.
+		if (const float Rise = FloorZ - NewLocation.Z; FMath::Abs(Rise) > 8.f && FMath::Abs(Rise) <= StepHeight) { Loco.Lag.Z -= Rise; }
 		NewLocation.Z = FloorZ;
 	}
 
@@ -425,6 +492,12 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				continue;
 			}
 
+			if (Character && Character->IsRooted())
+			{
+				EffectiveInput.InputVector = FVector2f::ZeroVector; // the body does not turn into a step that is not taken
+				if (Character->IsIncapacitated()) { EffectiveInput.ViewYaw = Loco.CurrentYaw; }
+			}
+
 			// Three roles:
 			//   - Owning client (predict): run the accumulator, generate a command per frame,
 			//     record it for reconciliation. bPredicting && !bAuthority.
@@ -507,7 +580,7 @@ void UMMOPlayerLocomotionProcessor::Execute(FMassEntityManager& EntityManager, F
 				{
 					// Somebody else moved us. A small correction is worked off, everything else is a teleport.
 					const FVector Jump = Loco.StepTo - Location;
-					Loco.Lag = Jump.SizeSquared() < FMath::Square(150.0) ? (Loco.Lag + Jump).GetClampedToMaxSize(150.0) : FVector::ZeroVector;
+					Loco.Lag = Jump.SizeSquared() < FMath::Square(GlideDistance) ? (Loco.Lag + Jump).GetClampedToMaxSize(GlideDistance) : FVector::ZeroVector;
 					Loco.StepFrom = Loco.StepTo = Location;
 				}
 

@@ -11,7 +11,7 @@ prediction + server reconciliation.
 - **Author:** Silvan Teufel — <https://teufel-engineering.com/>
 - **Docs / Wiki:** <https://wiki.teufel-engineering.com/>
 - **Engine:** UE 5.8.0 · **Platform:** Win64 · Beta
-- **License:** Proprietary, All Rights Reserved — see [`LICENSE`](./LICENSE).
+- **License:** Source-available, free for non-commercial use, paid for commercial use — see [`LICENSE.txt`](./LICENSE.txt).
 
 > This repository contains the **`Source/`** tree of the MMOModule plugin (C++).
 > The `.uplugin`, `Config/` and `Content/` assets live in the parent plugin
@@ -33,6 +33,7 @@ and content read-only. You must have these enabled:
 | XRBase              | VR module (`MMOModuleVR`).                                   |
 | ReplicationGraph    | Scalable network relevancy.                                 |
 | AnimToTexture       | Vertex animation for distant players.                       |
+| Niagara, OpenXR, EnhancedInput | Effects, headsets, input.                       |
 
 Unreal Engine **5.8.0**, Win64. A **source-built engine** is needed to compile a
 dedicated **Server** target (the launcher/binary engine cannot).
@@ -70,7 +71,10 @@ All systems are implemented as replicated `UActorComponent`s on
   quest text (local or Gemini Flash), quest persistence.
 - **Party** — groups, shared quest progress, group loot (Free-for-All /
   Round-Robin distribution).
-- **Talents** — attribute/weapon talent trees, presets/specs, damage scaling.
+- **Classes / Talents** — six classes chosen by the weapon (sword, shield, dagger, ranged, mage, healer), each with a
+  class bar, a buff/debuff bar and three subclasses; general talents on top (`UMMOClassData`).
+- **Status** — buffs, debuffs and crowd control with effects, shown on the target frame (`Status/`).
+- **Contracts** — a quest board that builds ranked quests (F–S) from the spawners of the map and the level of their mobs.
 - **Guild** — persistent, ranked (Member/Officer/Leader) guilds: create,
   invite, promote, roster, disband; persisted across sessions.
 - **Trade** — secure player-to-player **escrow** trading (items + gold, dual
@@ -78,6 +82,10 @@ All systems are implemented as replicated `UActorComponent`s on
 - **Combat / Duel** — PvP duels between players (shared-team hostility opt-in).
 - **Achievements** — kill/quest/duel achievements, unlockable titles.
 - **Dungeon** — `AMMODungeon` wave encounter: waves → boss → party reward.
+- **Instances** — private dungeons per party and a rated arena (1v1, 2v2, 3v3, Elo matchmaking) in their own layer
+  of the same server process (`UMMOInstanceSubsystem`); group finder at the inn.
+- **Train** — a clock-driven train with stations that players ride (`AMMOTrain`).
+- **Map** — world map and minimap with places, areas and quest targets.
 - **Spawning** — `AMMOMobSpawner` zones with respawning mobs (RTS runtime-spawn
   recipe) that return home beyond `LeashRadius` and are removed while no player is within `MobSleepRadius`. Needs a navmesh saved with the map.
 - **Mounts** — `AMMOMount`: rideable, drivable (seats for passengers) and flying mounts, predicted on the
@@ -87,7 +95,7 @@ All systems are implemented as replicated `UActorComponent`s on
 - **World** — `AMMOItemPickup` (interact with F).
 - **Persistence** — `UMMOPersistenceComponent` + `USaveGame`: level, XP, gear,
   bag, quests, talents, guild, achievements/titles restored on login
-  (delta-fold / strip+reequip so restore is idempotent).
+  (delta-fold / strip+reequip so restore is idempotent). Up to eight characters per account, checksums, timed backups.
 - **Net / Mass** — Mass-driven player movement with client prediction & server
   reconciliation; `ReplicationGraph`-friendly. Bodies have no collision: the movement step itself tests
   against static shapes that block pawns, identically on client and server (`bWallsBlock`).
@@ -131,7 +139,7 @@ pack as two floats).
 
 ```
 Source/
-├── LICENSE                  Proprietary license (All Rights Reserved)
+├── LICENSE.txt              Source-available license (free non-commercial / paid commercial)
 ├── README.md                This file
 ├── MMOModule/               Core runtime module
 │   ├── MMOModule.Build.cs
@@ -150,6 +158,10 @@ Source/
 
 ## License
 
-Proprietary. Copyright © 2026 Silvan Teufel / Teufel-Engineering.com.
-All Rights Reserved. See [`LICENSE`](./LICENSE). Bundled/interoperating plugins
-(RTSUnitTemplate, WeaponModule) and Unreal Engine are licensed separately.
+Source-available, the same model as RTSUnitTemplate and WeaponModule. Copyright © 2026 Silvan Teufel / Teufel-Engineering.com.
+
+* **Free for non-commercial use:** personal, educational and other projects that earn nothing.
+* **Paid for commercial use:** a project that earns money in any way needs a commercial license.
+* **No resale** of the source code or the assets as a plugin, template, asset pack or tool, modified or not.
+
+The complete terms are in [`LICENSE.txt`](./LICENSE.txt). RTSUnitTemplate, WeaponModule and Unreal Engine are licensed separately.

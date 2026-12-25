@@ -18,7 +18,7 @@ namespace
 {
 	/** With hundreds of players around, what is far away or too much is left out. */
 	constexpr double ViewDistance = 9000.0;
-	constexpr int32 MaxLive = 160;
+	constexpr int32 MaxLive = 260;
 
 	FVector FeetOf(const AActor& Actor)
 	{
@@ -54,19 +54,57 @@ bool UMMOEffectSubsystem::IsNear(const FVector& Location) const
 	return FVector::DistSquared(View, Location) < FMath::Square(ViewDistance);
 }
 
-void UMMOEffectSubsystem::PlayCast(const UMMOAbilityVisual* Visual, AActor* Caster, float Seconds)
+void UMMOEffectSubsystem::PlayCast(const UMMOAbilityVisual* Visual, AActor* Caster, float Seconds, FName Key)
 {
 	if (Visual && Caster && IsNear(Caster->GetActorLocation()))
 	{
-		Add(*Visual, EMMOEffectPhase::Cast, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), Seconds, 0.f);
+		Add(*Visual, EMMOEffectPhase::Cast, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), Seconds, 0.f, nullptr, Key);
 	}
 }
 
-void UMMOEffectSubsystem::StopCast(const AActor* Caster)
+void UMMOEffectSubsystem::Warm(TConstArrayView<const UMMOAbilityVisual*> Visuals, AActor* Viewer)
+{
+	for (const UMMOAbilityVisual* Visual : Visuals)
+	{
+		if (!Visual || !Viewer) { continue; }
+		for (const FMMOEffectLayer& Layer : Visual->Layers)
+		{
+			for (const bool bDecal : { false, true })
+			{
+				const UObject* Mesh = bDecal ? nullptr : Layer.Mesh.Get();
+				const UObject* Material = bDecal ? Layer.Decal.Get() : Layer.Material.Get();
+				if (!Material || (!bDecal && !Mesh) || Warmed.Contains({ Mesh, Material })) { continue; }
+				Warmed.Add({ Mesh, Material });
+				FLive& Item = Live.AddDefaulted_GetRef();
+				Item.Layer.Phase = EMMOEffectPhase::Cast;
+				(bDecal ? Item.Layer.Decal : Item.Layer.Material) = bDecal ? Layer.Decal : Layer.Material;
+				if (!bDecal) { Item.Layer.Mesh = Layer.Mesh; }
+				Item.Layer.StartScale = Item.Layer.EndScale = FVector(0.01);
+				Item.Anchor = Viewer;
+				Item.Fixed = Viewer->GetActorLocation();
+				Item.Start = GetWorld()->GetTimeSeconds() + 0.02 * Warmed.Num(); // not all in one frame
+				Item.Seconds = 2.f;
+				Item.Radius = 1.f;
+				Item.Key = TEXT("Warm");
+			}
+		}
+	}
+}
+
+void UMMOEffectSubsystem::ProlongCast(const AActor* Caster, FName Key, float Seconds)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (FLive& Item : Live)
+	{
+		if (Item.Layer.Phase == EMMOEffectPhase::Cast && Item.Key == Key && Item.Anchor == Caster) { Item.Seconds = FMath::Max(0.02f, float(Now - Item.Start) + Seconds); }
+	}
+}
+
+void UMMOEffectSubsystem::StopCast(const AActor* Caster, FName Key)
 {
 	for (int32 i = Live.Num() - 1; i >= 0; --i)
 	{
-		if (Live[i].Layer.Phase == EMMOEffectPhase::Cast && Live[i].Anchor == Caster)
+		if (Live[i].Layer.Phase == EMMOEffectPhase::Cast && Live[i].Key == Key && Live[i].Anchor == Caster)
 		{
 			Hide(Live[i]);
 			Live.RemoveAtSwap(i);
@@ -74,10 +112,11 @@ void UMMOEffectSubsystem::StopCast(const AActor* Caster)
 	}
 }
 
-void UMMOEffectSubsystem::PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius)
+void UMMOEffectSubsystem::PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius,
+	bool bWithRelease, bool bWithArea)
 {
 	if (!Visual || !Caster || !(IsNear(Caster->GetActorLocation()) || IsNear(Location))) { return; }
-	Add(*Visual, EMMOEffectPhase::Release, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), 0.f, Radius);
+	if (bWithRelease) { Add(*Visual, EMMOEffectPhase::Release, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), 0.f, Radius); }
 
 	TSharedPtr<FFlight> Flight = MakeShared<FFlight>();
 	Flight->Visual = Visual;
@@ -87,11 +126,34 @@ void UMMOEffectSubsystem::PlayRelease(const UMMOAbilityVisual* Visual, AActor* C
 	Flight->Start = GetWorld()->GetTimeSeconds() + Delay;
 	Flight->Seconds = FlightSeconds;
 	Flight->Radius = Radius;
+	Flight->bArea = bWithArea;
+	Flights.Add(Flight);
+}
+
+void UMMOEffectSubsystem::PlayOnce(const UMMOAbilityVisual* Visual, AActor* Caster, const FLinearColor& Tint)
+{
+	if (!Visual || !Caster || !IsNear(Caster->GetActorLocation())) { return; }
+	Add(*Visual, EMMOEffectPhase::Release, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), 0.f, 0.f, nullptr, NAME_None, Tint);
+}
+
+void UMMOEffectSubsystem::PlayShot(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& From, const FVector& To, float Seconds, const FLinearColor& Tint)
+{
+	if (!Visual || !Caster || !(IsNear(From) || IsNear(To))) { return; }
+	TSharedPtr<FFlight> Flight = MakeShared<FFlight>();
+	Flight->Visual = Visual;
+	Flight->Caster = Caster;
+	Flight->Target = Target;
+	Flight->From = From;
+	Flight->bFromGiven = true;
+	Flight->To = To;
+	Flight->Start = GetWorld()->GetTimeSeconds();
+	Flight->Seconds = Seconds;
+	Flight->Tint = Tint;
 	Flights.Add(Flight);
 }
 
 void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase Phase, AActor* Anchor, const FVector& Location, const FRotator& Facing,
-	float Seconds, float Radius, const TSharedPtr<FFlight>& Flight)
+	float Seconds, float Radius, const TSharedPtr<FFlight>& Flight, FName Key, const FLinearColor& Tint)
 {
 	for (const FMMOEffectLayer& Layer : Visual.Layers)
 	{
@@ -99,6 +161,7 @@ void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase P
 		++Started[int32(Phase)];
 		FLive& Item = Live.AddDefaulted_GetRef();
 		Item.Layer = Layer;
+		if (Tint.A > 0.f) { Item.Layer.Color = Tint * Layer.Color.GetMax(); }
 		Item.Anchor = Anchor;
 		Item.Flight = Flight;
 		Item.Fixed = Location;
@@ -106,6 +169,12 @@ void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase P
 		Item.Start = GetWorld()->GetTimeSeconds() + Layer.Delay;
 		Item.Seconds = FMath::Max(0.02f, Seconds > 0.f ? Seconds - Layer.Delay : Layer.Duration);
 		Item.Radius = Layer.bAbilityRadius && Radius > 0.f ? Radius : Layer.DecalRadius;
+		Item.Key = Key;
+		if (Layer.bAbilityRadius && Radius > 0.f && Layer.Mesh)
+		{
+			Item.Layer.StartScale *= Radius / 50.f;
+			Item.Layer.EndScale *= Radius / 50.f;
+		}
 	}
 }
 
@@ -229,6 +298,11 @@ void UMMOEffectSubsystem::Place(FLive& Item, float Age)
 {
 	const FMMOEffectLayer& Layer = Item.Layer;
 	const float Alive = Age * Item.Seconds;
+	if (Layer.Phase == EMMOEffectPhase::Cast && Item.Seconds > 4.f)
+	{
+		// What stays for long comes and goes within a second, and does not change in between.
+		Age = FMath::Min(0.5f * FMath::Min(1.f, Alive), 1.f) + 0.5f * (1.f - FMath::Clamp(Item.Seconds - Alive, 0.f, 1.f));
+	}
 	if (Layer.bFollow || Alive <= 0.f)
 	{
 		if (Item.Flight)
@@ -287,11 +361,14 @@ void UMMOEffectSubsystem::Tick(float DeltaTime)
 			Flight->bLeft = true;
 			const AActor* Caster = Flight->Caster.Get();
 			const ACharacter* Body = Cast<ACharacter>(Caster);
-			Flight->From = Body && Body->GetMesh() && Body->GetMesh()->DoesSocketExist(Flight->Visual->MuzzleSocket)
-				? Body->GetMesh()->GetSocketLocation(Flight->Visual->MuzzleSocket) : Caster ? Caster->GetActorLocation() : Flight->To;
+			if (!Flight->bFromGiven)
+			{
+				Flight->From = Body && Body->GetMesh() && Body->GetMesh()->DoesSocketExist(Flight->Visual->MuzzleSocket)
+					? Body->GetMesh()->GetSocketLocation(Flight->Visual->MuzzleSocket) : Caster ? Caster->GetActorLocation() : Flight->To;
+			}
 			Flight->At = Flight->From;
 			Flight->Facing = (Flight->To - Flight->From).Rotation();
-			if (Flight->Seconds > 0.f) { Add(*Flight->Visual, EMMOEffectPhase::Flight, nullptr, Flight->From, Flight->Facing, Flight->Seconds, 0.f, Flight); }
+			if (Flight->Seconds > 0.f) { Add(*Flight->Visual, EMMOEffectPhase::Flight, nullptr, Flight->From, Flight->Facing, Flight->Seconds, 0.f, Flight, NAME_None, Flight->Tint); }
 		}
 		const float Alpha = Flight->Seconds > 0.f ? float(Now - Flight->Start) / Flight->Seconds : 1.f;
 		if (Alpha < 1.f)
@@ -303,9 +380,9 @@ void UMMOEffectSubsystem::Tick(float DeltaTime)
 			continue;
 		}
 		const FRotator Facing(0.f, (Flight->To - Flight->From).Rotation().Yaw, 0.f);
-		Add(*Flight->Visual, EMMOEffectPhase::Impact, Target, Flight->To, Facing, 0.f, Flight->Radius);
+		Add(*Flight->Visual, EMMOEffectPhase::Impact, Target, Flight->To, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint);
 		const FVector Ground = Target ? FeetOf(*Target) : Flight->To;
-		Add(*Flight->Visual, EMMOEffectPhase::Area, nullptr, Ground, Facing, 0.f, Flight->Radius);
+		if (Flight->bArea) { Add(*Flight->Visual, EMMOEffectPhase::Area, nullptr, Ground, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint); }
 		Flights.RemoveAtSwap(i);
 	}
 

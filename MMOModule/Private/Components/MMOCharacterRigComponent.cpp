@@ -9,7 +9,20 @@
 
 UMMOCharacterRigComponent::UMMOCharacterRigComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false;
+	PrimaryComponentTick.bCanEverTick = true; // only while the distance changes by itself
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+void UMMOCharacterRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	ExtraDistance = FMath::FInterpTo(ExtraDistance, WantedExtraDistance, DeltaTime, 3.5f);
+	if (FMath::IsNearlyEqual(ExtraDistance, WantedExtraDistance, 1.f))
+	{
+		ExtraDistance = WantedExtraDistance;
+		SetComponentTickEnabled(false);
+	}
+	AddCameraDistance(0.f);
 }
 
 void UMMOCharacterRigComponent::BeginPlay()
@@ -141,6 +154,6 @@ void UMMOCharacterRigComponent::AddCameraDistance(float Delta)
 
 void UMMOCharacterRigComponent::SetExtraDistance(float Distance)
 {
-	ExtraDistance = Distance;
-	AddCameraDistance(0.f);
+	WantedExtraDistance = Distance;
+	SetComponentTickEnabled(true);
 }

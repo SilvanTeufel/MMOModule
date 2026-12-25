@@ -30,6 +30,7 @@ public:
 	UMMOCharacterRigComponent();
 
 	virtual void BeginPlay() override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	/** Ignores VR — that mode belongs to the VR rig. Returns false if it did not apply. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|View")
@@ -66,7 +67,7 @@ public:
 	void SetExtraDistance(float Distance);
 
 private:
-	float ExtraDistance = 0.f;
+	float ExtraDistance = 0.f, WantedExtraDistance = 0.f;
 
 	void ApplyThirdPerson();
 	void ApplyFirstPerson();

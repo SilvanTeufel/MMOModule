@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
+#include "Status/MMOStatusTypes.h"
 #include "MMOItemTypes.generated.h"
 
 class UStaticMesh;
@@ -37,8 +38,28 @@ enum class EMMOWeaponStyle : uint8
 	Sword,
 	Staff,
 	Bow,
-	/** The weapon of the WeaponModule component, while no weapon item is worn. */
-	Gun
+	/** A rifle or pistol, as an item or from the WeaponModule component. */
+	Gun,
+	/** Sword and shield. */
+	Shield,
+	/** One in each hand. */
+	Dagger,
+	Scepter
+};
+
+/** What putting an item on sounds like. */
+UENUM(BlueprintType)
+enum class EMMOEquipSound : uint8
+{
+	/** Chosen by slot and weapon. */
+	Auto,
+	Cloth, Leather, Plate, Blade, Staff, Bow, Shield, Gun, Belt,
+	/** Brass, gears and steam. */
+	Steam,
+	/** Servos and energy. */
+	Tech,
+	/** Taking something off. */
+	Remove
 };
 
 /** True for slots whose item shows a mesh on the character. */
@@ -149,6 +170,37 @@ struct MMOMODULE_API FMMOItemPart
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Part") FTransform Offset;
 };
 
+/** How something is used up. */
+UENUM(BlueprintType)
+enum class EMMOConsumableKind : uint8
+{
+	/** It is not. */
+	None,
+	/** Takes a while, sitting. */
+	Food,
+	Drink,
+	/** Works at once. */
+	Elixir
+};
+
+/** What eating or drinking an item does. */
+USTRUCT(BlueprintType)
+struct MMOMODULE_API FMMOConsumable
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable") EMMOConsumableKind Kind = EMMOConsumableKind::None;
+	/** Parts of the maximum, given back bit by bit during the meal; at once by an elixir. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "0", ClampMax = "1")) float Health = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "0", ClampMax = "1")) float Mana = 0.f;
+	/** Length of the meal. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "1", Units = "s")) float Seconds = 12.f;
+	/** For whoever finishes it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable") TArray<FMMOStatusApply> Buffs;
+
+	bool IsValid() const { return Kind != EMMOConsumableKind::None; }
+};
+
 /**
  * One item definition (a DataTable row). Kept deliberately small: a slot, an optional visual, a couple
  * of stat bonuses, and — for belts — extra bag slots.
@@ -204,6 +256,29 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
 	TObjectPtr<UTexture2D> Icon;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
+	EMMOEquipSound EquipSound = EMMOEquipSound::Auto;
+
+	/** The sound with Auto resolved. */
+	EMMOEquipSound GetEquipSound() const
+	{
+		if (EquipSound != EMMOEquipSound::Auto) { return EquipSound; }
+		switch (Slot)
+		{
+		case EMMOEquipSlot::Weapon:
+			switch (WeaponStyle)
+			{
+			case EMMOWeaponStyle::Staff: case EMMOWeaponStyle::Scepter: return EMMOEquipSound::Staff;
+			case EMMOWeaponStyle::Bow: return EMMOEquipSound::Bow;
+			case EMMOWeaponStyle::Gun: return EMMOEquipSound::Gun;
+			case EMMOWeaponStyle::Shield: return EMMOEquipSound::Shield;
+			default: return EMMOEquipSound::Blade;
+			}
+		case EMMOEquipSlot::Belt: return EMMOEquipSound::Belt;
+		default: return Look.Metallic > 0.5f ? EMMOEquipSound::Plate : Look.Roughness < 0.75f ? EMMOEquipSound::Leather : EMMOEquipSound::Cloth;
+		}
+	}
+
 	// --- Weapon ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Weapon", meta = (EditCondition = "Slot == EMMOEquipSlot::Weapon"))
 	EMMOWeaponStyle WeaponStyle = EMMOWeaponStyle::Sword;
@@ -231,6 +306,10 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
 	FVector AttachScale = FVector::OneVector;
+
+	/** Food, drinks and elixirs: they go to UMMOSupplyComponent and not into the bag. Parts[0] is held in the hand meanwhile. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Consumable")
+	FMMOConsumable Consumable;
 
 	// --- Stats ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Stats")

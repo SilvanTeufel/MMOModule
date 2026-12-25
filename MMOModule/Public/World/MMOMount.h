@@ -92,9 +92,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Mount")
 	float BodyRadius = 60.f;
 
-	/** How long getting on takes to look at. The ride itself starts at once. */
+	/** How long climbing up takes, once beside the mount. The ride begins after it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Mount")
 	float MountUpSeconds = 0.7f;
+
+	/** False if it moves by itself and seat 0 is a seat like any other. */
+	virtual bool HasDriver() const { return true; }
+
+	/** Where this player would sit now, or INDEX_NONE. */
+	virtual int32 FindSeatFor(const AMMOPlayerCharacter& Player) const { return FindFreeSeat(); }
+
+	/** On the ground, for getting on. */
+	virtual double GetDistanceTo(const FVector& Location) const { return FVector::Dist2D(GetActorLocation(), Location); }
 
 	/** The first free seat (driver first), or INDEX_NONE. */
 	UFUNCTION(BlueprintPure, Category = "Mount")
@@ -112,10 +121,12 @@ public:
 	void RemoveRider(AMMOPlayerCharacter* Player);
 
 	/** World position and yaw of a seat (at the feet). */
-	void GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw) const;
+	virtual void GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw) const;
 
 	/** On the ground beside a seat, where its rider gets on and off. */
-	FVector GetStepOffPoint(int32 Seat) const;
+	virtual FVector GetStepOffPoint(int32 Seat) const;
+	/** A saddle in the middle, like on a horse. A bench of a carriage has its own side. */
+	bool CanBoardFromBothSides(int32 Seat) const { return HasDriver() && Seats.IsValidIndex(Seat) && FMath::Abs(Seats[Seat].Location.Y) <= 1.0; }
 
 protected:
 	/** Called on every machine except a dedicated server, for hoof beats, engine sounds and the like. */
@@ -136,6 +147,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount|Movement")
 	float BobHeight = 6.f;
 
+	/** The parts of a tick that every kind of mount needs. */
+	void RemoveLostRiders();
+	void SyncRiders();
+	void SeatRiders();
+
 private:
 	UPROPERTY(Replicated)
 	TArray<TObjectPtr<AMMOPlayerCharacter>> Riders;
@@ -153,6 +169,10 @@ private:
 	FTransform Home;
 	double EmptySince = 0.0;
 	double LastPark = 0.0;
+	/** The remaining way from where the mount stood to its driver, worked off softly. */
+	double SettleUntil = 0.0;
+	FVector Settle = FVector::ZeroVector;
+	bool bSettled = false;
 	float BobPhase = 0.f;
 
 	enum class EPart : uint8 { SwingA, SwingB, Wheel, FlapL, FlapR };
@@ -168,7 +188,6 @@ private:
 
 	void MoveParts(float DeltaSeconds, float Pace);
 
-	void SyncRiders();
 	void Park(const FVector& Location, float Yaw);
 	FVector FindGround(const FVector& Location) const;
 };

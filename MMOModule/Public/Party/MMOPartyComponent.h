@@ -47,6 +47,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MMO|Party")
 	bool AcceptInvite();
 
+	static constexpr int32 MaxMembers = 5;
+	/** Server: into the party of this player, who leads a new one if there was none. False if it is full. */
+	bool Join(AMMOPlayerCharacter& Leader);
+
 	UFUNCTION(BlueprintCallable, Category = "MMO|Party")
 	void DeclineInvite();
 

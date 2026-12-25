@@ -29,6 +29,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Fall;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Sit;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Death;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Stunned;
+	/** Lies down once and stays there. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Sleep;
+	/** Cross-legged on the ground, the right hand goes to the mouth. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Eat;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Melee;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Shoot;
@@ -85,6 +90,8 @@ private:
 	float BaseTime = 0.f;
 	bool bBaseLoops = true;
 	int32 BaseChanges = 0;
+	/** How long the change to the current base takes. */
+	float FadeSeconds = 0.16f;
 	float ActionTime = 0.f;
 	float CastSeconds = 0.f;
 	float ActionWeight = 0.f;
@@ -94,4 +101,8 @@ private:
 	FName UpperBody;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Looping;
 	bool bWholeBody = false;
+
+	/** VR: where the hands are, relative to the mesh, and how far the arms have already gone there. */
+	FTransform Hands[2];
+	float HandWeight = 0.f;
 };

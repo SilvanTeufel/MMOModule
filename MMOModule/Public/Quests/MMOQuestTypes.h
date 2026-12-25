@@ -48,6 +48,9 @@ struct MMOMODULE_API FMMOQuestObjective
 	/** Kill: the enemy noun for the text/generator (does not gate the kill credit). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest") FText EnemyLabel;
 
+	/** Kill: only mobs with this actor tag count. None = every hostile. Contracts name their mobs this way. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest") FName KillTag;
+
 	/** Collect: the DT_MMOItems id to gather (and consume on hand-in). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest") FName CollectItemId;
 
@@ -69,6 +72,11 @@ struct MMOMODULE_API FMMOQuestDef : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest", meta = (MultiLine = true)) FText Description;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest") FMMOQuestObjective Objective;
+
+	/** Level of what one meets there; the rank follows from it. 0 = not ranked. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest", meta = (ClampMin = "0")) int32 Level = 0;
+	/** Can be taken again once it is turned in. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest") bool bRepeatable = false;
 
 	// --- Rewards ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Reward") int32 RewardGold = 100;

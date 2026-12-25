@@ -9,6 +9,7 @@
 #include "Net/MMONetTypes.h"
 #include "Mass/MMOMovementFragments.h"
 #include "Animation/MMOAnimInstance.h"
+#include "Classes/MMOClassTypes.h"
 #include "MMOPlayerCharacter.generated.h"
 
 class USpringArmComponent;
@@ -29,6 +30,32 @@ class UMMOTradeComponent;
 /** What Multicast_Ability reports. */
 UENUM()
 enum class EMMOAbilityEvent : uint8 { Cast, Release, Stop };
+
+/** What a spell looks like with the talents of its caster. */
+USTRUCT()
+struct FMMOSpellLook
+{
+	GENERATED_BODY()
+	UPROPERTY() float Radius = 0.f;
+	UPROPERTY() float Range = 0.f;
+	UPROPERTY() uint8 Angle = 0; // in steps of two degrees
+	UPROPERTY() uint8 Shots = 1;
+	UPROPERTY() uint8 Pulses = 1;
+};
+
+/** One slot of the action bar as the interface draws it. */
+struct FMMOSlotInfo
+{
+	FText Name;
+	class UTexture2D* Icon = nullptr;
+	uint8 Symbol = 0;
+	FLinearColor Color = FLinearColor::White;
+	float ManaCost = 0.f, Cooldown = 0.f, CastTime = 0.f;
+	/** How many are left, for things that are used up. -1 = not one of them. */
+	int32 Count = -1;
+	/** Missiles that circle the player and are fired by the next use. */
+	int32 Charges = 0;
+};
 
 /**
  * A player.
@@ -133,15 +160,66 @@ public:
 	/** Player-to-player trading. */
 	UMMOTradeComponent* GetTrade() const { return Trade; }
 
+	/** Stuns, roots, damage over time, shields. */
+	class UMMOStatusComponent* GetStatus() const { return Status; }
+
+	/** Class, talents and spells, depending on the weapon. */
+	class UMMOClassComponent* GetClasses() const { return Classes; }
+	class UMMOOrbComponent* GetOrbs() const { return Orbs; }
+
+	/** Arena ratings and queue. */
+	class UMMOArenaComponent* GetArena() const { return Arena; }
+	/** Notices on the board of the inn. */
+	class UMMOGroupFinderComponent* GetGroupFinder() const { return GroupFinder; }
+	/** Potions, food and elixirs. */
+	class UMMOSupplyComponent* GetSupplies() const { return Supplies; }
+	/** The server's clock, on every machine. */
+	float GetSyncedTimeSeconds() const;
+	/** Server time of the last blow given or taken. Only the server knows it. */
+	float GetLastFightTime() const { return LastFightTime; }
+	void MarkFight() { LastFightTime = GetSyncedTimeSeconds(); }
+	/** While both hands are needed for something else. */
+	void SetWeaponPutAway(bool bAway);
+
+	/** The dungeon or arena this player is in, or null in the open world. Known to everybody. */
+	class AMMOInstance* GetInstance() const { return Instance; }
+	int32 GetInstanceTeam() const { return InstanceTeam; }
+	/** Server: where the way out leads. */
+	const FTransform& GetReturnTransform() const { return ReturnTransform; }
+	/** Server, by AMMOInstance. */
+	void SetInstance(class AMMOInstance* NewInstance, int32 Team, const FTransform& Return);
+	/** Server: whatever they ride, they get off. */
+	void DismountToAct();
+	/** Server: ends a death at once, at this place. */
+	void ReviveAt(const FTransform& Where);
+
+	/** Every machine: the list of statuses has changed. */
+	void OnStatusChanged();
+
+	/** Cannot walk: rooted, stunned, asleep, or just climbing onto a mount. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Status") bool IsRooted() const;
+	/** Stunned or asleep. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Status") bool IsIncapacitated() const;
+
+	/** Server: move there at once. Within a few metres everybody sees it as a dash. */
+	void DashTo(const FVector& Location);
+
 	// ---- Mounts and interaction --------------------------------------------------------------
 
 	/** What this player rides, or null. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Mount")
 	class AMMOMount* GetMount() const { return Mount; }
 
+	/** Walks up to the mount and climbs. Until that is over the mount stays where it is and nobody can move. */
+	bool IsClimbing() const;
+	/** For the animation: 0 to 1 while climbing (1 = sits), below 0 while still walking up to the mount. */
+	float GetClimbProgress() const;
+	/** How far the picture trails behind the movement after a teleport or a correction. */
+	FVector GetShownLag() const;
+
 	/** Rides along without steering. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Mount")
-	bool IsPassenger() const { return Mount && MountSeat > 0; }
+	bool IsPassenger() const;
 
 	/** Every machine: called by the mount when this player gets on or off. */
 	void SetMountLocal(class AMMOMount* NewMount, int32 Seat);
@@ -173,6 +251,13 @@ public:
 
 	/** Server: everybody near sees the ability go off; its missile needs FlightSeconds to Target or Location. */
 	void ShowAbility(TSubclassOf<class UMMOGameplayAbility> Ability, AActor* Target, const FVector& Location, float FlightSeconds);
+
+	/** Server: everybody near sees a spell of a class go off. */
+	void ShowSpell(int32 Class, int32 Index, const TArray<AActor*>& Targets, const FVector& Location, const struct FMMOSpell& Spell);
+
+	/** Lost ones do not matter. Radius, angle and pulses are sent along because others do not know this player's talents. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void Multicast_Spell(uint8 Class, uint8 Index, EMMOAbilityEvent Event, const TArray<AActor*>& Targets, FVector_NetQuantize Location, float Seconds, FMMOSpellLook Look);
 
 	/** What the hands hold right now. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
@@ -225,9 +310,17 @@ public:
 	// ---- Action-bar queries (for the HUD) ----------------------------------------------------
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
-	int32 GetAbilityCount() const { return MMOAbilityBar.Num(); }
-	/** Defaults of the ability on this slot, or null. */
+	int32 GetAbilityCount(int32 Bar = 0) const;
+
+	/** Attacks, buffs, and what is used up. */
+	static constexpr int32 NumBars = 3;
+
+	/** Defaults of the ability on this slot, or null. Null as well while a class fills the bar. */
 	const class UMMOGameplayAbility* GetAbilityInfo(int32 Slot) const;
+	/** The spell on this slot with all talents, or null without a class. */
+	const FMMOSpell* GetSpellInfo(int32 Slot) const;
+	/** Everything the interface needs to draw a slot, wherever its ability comes from. */
+	bool GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const;
 
 	/** Display name of the ability in a slot (empty if the slot is invalid). */
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
@@ -355,6 +448,21 @@ private:
 	UPROPERTY(Replicated)
 	float CastEndTime = 0.f;
 
+	/** Class whose spell is being cast, or -1 for the ability bar. */
+	UPROPERTY(Replicated)
+	int32 ActiveCastClass = -1;
+
+	/** Server: the enemy selected when the cast began. */
+	TWeakObjectPtr<AActor> CastTarget;
+
+	/** Where the cooldown of a slot is kept: the bar first, then five for every class. */
+	int32 CooldownIndex(int32 Class, int32 Slot) const;
+	/** Server: cooldowns, mana and the global cooldown. */
+	bool IsReady(int32 Index, float ManaCost, bool bGCD);
+	void PayFor(int32 Index, float ManaCost, float Cooldown, bool bGCD);
+	/** The next automatic attack must not cut the movement of an ability short. */
+	void HoldBackAutoAttack();
+
 	/** Fire the finished cast's effect (server). */
 	void CompleteCast();
 
@@ -362,7 +470,6 @@ private:
 	void InterruptCast();
 
 	/** Synced time base shared by server (write) and clients (read) — GameState server time. */
-	float GetSyncedTimeSeconds() const;
 
 	/** Range within which the auto-attack fires at the tab target. */
 	UPROPERTY(EditAnywhere, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
@@ -414,6 +521,7 @@ private:
 
 	/** Show/hide the skeletal body for the death presentation (both server and clients). */
 	void SetBodyHiddenForDeath(bool bHide);
+	void DropDeadTag(bool bExpected);
 
 public:
 
@@ -470,13 +578,24 @@ private:
 	bool bMoveParamsDirty = false;
 	bool bCrowdBody = false;
 	FTransform StandingMesh;
+	bool bStandingKnown = false;
 	double MountedSince = 0.0;
+
+	/** Getting on and off: where the body and the pawn were when it began, and how long the way to the mount takes. */
+	FTransform BodyFrom;
+	FVector PawnFrom = FVector::ZeroVector;
+	float ApproachSeconds = 0.f;
+	/** Gets on from the side opposite to the one for stepping off. */
+	bool bBoardsMirrored = false;
+	FVector GetBoardingPoint() const;
+	bool bClimbs = false, bClimbShown = false;
+	double SteppedOffAt = -1.0;
+	void UpdateClimb();
 
 	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
 	void RefreshMoveParams();
 
 	/** Server: attacks are made on foot. */
-	void DismountToAct();
 
 	/** Held button bits (edge-driven via SetInputButton) and the per-frame input sequence. */
 	uint8 PendingButtons = 0;
@@ -540,10 +659,23 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "MMO")
 	EMMOViewMode GetReplicatedViewMode() const { return ReplicatedViewMode; }
+	/** Head and hands relative to the actor. Only meaningful in VR. */
+	const FMMOVRPoseState& GetVRPose() const { return VRPose; }
+	/** Owner: called by the VR rig every frame. Sent on 15 times a second. */
+	void SetVRPose(const FMMOVRPoseState& Pose);
 
 protected:
 	UFUNCTION()
 	void OnRep_VRPose();
+
+	/** The dungeon or arena this player is in, and where they came from. */
+	UPROPERTY(Replicated) TObjectPtr<class AMMOInstance> Instance;
+	UPROPERTY(Replicated) uint8 InstanceTeam = 0;
+	FTransform ReturnTransform;
+
+	UFUNCTION(Server, Unreliable) void Server_SetVRPose(const FMMOVRPoseState& Pose);
+	double VRPoseSentAt = 0.0;
+	UPROPERTY(Transient) TObjectPtr<UActorComponent> VRRig;
 
 	/**
 	 * Head and hands of a VR player. Replicated to everyone so flat players see real arms.
@@ -559,7 +691,7 @@ protected:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "MMO|View")
 	EMMOViewMode ReplicatedViewMode = EMMOViewMode::ThirdPerson;
 
-	UFUNCTION(Server, Unreliable)
+	UFUNCTION(Server, Reliable)
 	void Server_SetViewMode(EMMOViewMode NewMode);
 
 	/** Server-authoritative weapon fire. AimLocation is the world point the shot is directed at. */
@@ -617,6 +749,32 @@ private:
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USceneComponent> ProjectileSpawnPoint;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMMOStatusComponent> Status;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMMOClassComponent> Classes;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<class UMMOArenaComponent> Arena;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOGroupFinderComponent> GroupFinder;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOSupplyComponent> Supplies;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOOrbComponent> Orbs;
+
+	void GatherPublicComponents();
+	static constexpr int32 NumQuietComponents = 9;
+	double ShownUntil[NumQuietComponents] = {};
+	uint64 PublicFrame = MAX_uint64;
+	TArray<UActorComponent*, TInlineAllocator<24>> PublicComponents; // used in the frame that gathers it
+	float LastFightTime = -100.f;
+
+	/** Whoever wears no weapon holds the one of the WeaponModule. Off: bare hands, which cast spells. */
+	UPROPERTY(EditAnywhere, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))
+	bool bUnarmedHoldsModuleWeapon = false;
+
+	/** Server. */
+	void ActivateSpell(int32 Class, int32 Slot);
 
 	/** XP/level progression component (kill credit + level-up stat gains). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Progression", meta = (AllowPrivateAccess = "true"))

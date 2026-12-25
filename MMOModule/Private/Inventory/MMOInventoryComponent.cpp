@@ -2,6 +2,7 @@
 
 #include "Inventory/MMOInventoryComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Inventory/MMOSupplyComponent.h"
 #include "Store/MMOVendor.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Components/WeaponComponent.h"
@@ -11,6 +12,10 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/DataTable.h"
+#include "Items/MMOEquipSounds.h"
+#include "Kismet/GameplayStatics.h"
+#include "Settings/MMOModuleSettings.h"
+#include "Sound/SoundBase.h"
 #include "Net/UnrealNetwork.h"
 #include "MMOLog.h"
 
@@ -123,6 +128,7 @@ bool UMMOInventoryComponent::EquipItem(const FMMOItemDef& Item)
 	{
 		return false;
 	}
+	if (Item.Consumable.IsValid()) { return false; }
 	EnsureEquippedSized();
 	const int32 Idx = (int32)Item.Slot;
 	if (!EquippedIds.IsValidIndex(Idx))
@@ -200,6 +206,11 @@ bool UMMOInventoryComponent::AddToBagById(FName ItemId)
 	if (!GetOwner() || !GetOwner()->HasAuthority() || ItemId.IsNone())
 	{
 		return false;
+	}
+	if (LookupItem(ItemId).Consumable.IsValid())
+	{
+		const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+		return Player && Player->GetSupplies()->Add(ItemId);
 	}
 	if (GetBagCount() >= GetBagCapacity())
 	{
@@ -325,8 +336,9 @@ bool UMMOInventoryComponent::BuyItem(FName ItemId)
 		return false;
 	}
 
-	if (GetBagCount() >= GetBagCapacity())
+	if (Item.Consumable.IsValid() ? !Player->GetSupplies()->HasRoomFor(ItemId) : GetBagCount() >= GetBagCapacity())
 	{
+		Player->Client_Notice(Item.Consumable.IsValid() ? NSLOCTEXT("MMO", "SuppliesFull", "Auf der Vorratsleiste ist kein Platz mehr") : NSLOCTEXT("MMO", "BagFull", "Die Tasche ist voll"));
 		UE_LOG(LogMMO, Log, TEXT("Buy '%s' refused: bag full."), *ItemId.ToString());
 		return false;
 	}
@@ -529,6 +541,7 @@ void UMMOInventoryComponent::RebuildVisuals()
 	if (!bVisualsBuilt) { StepLooks(LookFadeSeconds * 2.f); } // seen for the first time: already dressed
 	if (USkeletalMeshComponent* Body = GetCharacterMesh(); Body && DressedIds != EquippedIds)
 	{
+		if (bVisualsBuilt) { PlayChangeSound(*Body); }
 		// Equipment changes rarely, so everything is taken off and put on again.
 		for (USceneComponent* Old : VisualComps) { if (Old) { Old->DestroyComponent(); } }
 		VisualComps.Reset();
@@ -557,6 +570,24 @@ void UMMOInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		}
 	}
 	if (bLooksDone && PartsFade >= 1.f) { SetComponentTickEnabled(false); }
+}
+
+void UMMOInventoryComponent::PlayChangeSound(const USceneComponent& Where)
+{
+	// A whole set at once (loading, a preset) is one sound, not eight.
+	EMMOEquipSound Kind = EMMOEquipSound::Remove;
+	for (int32 i = 0; i < EquippedIds.Num(); ++i)
+	{
+		if (!EquippedIds[i].IsNone() && (!DressedIds.IsValidIndex(i) || DressedIds[i] != EquippedIds[i])) { Kind = LookupItem(EquippedIds[i]).GetEquipSound(); }
+	}
+	LastSound = Kind;
+	const UMMOEquipSounds* Set = UMMOModuleSettings::Get()->EquipSounds.LoadSynchronous();
+	if (!Set) { Set = LoadObject<UMMOEquipSounds>(nullptr, TEXT("/MMOModule/MMOModule/Audio/DA_MMO_EquipSounds_Free.DA_MMO_EquipSounds_Free")); } // an edition without the recorded ones
+	const TObjectPtr<USoundBase>* Sound = Set ? Set->Sounds.Find(Kind) : nullptr;
+	if (Sound && *Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, *Sound, Where.GetComponentLocation() + FVector(0.0, 0.0, 100.0), 1.f, FMath::FRandRange(0.95f, 1.05f), 0.f, Set->Attenuation);
+	}
 }
 
 bool UMMOInventoryComponent::StepLooks(float DeltaTime)
@@ -603,11 +634,21 @@ void UMMOInventoryComponent::GetLookData(float (&Out)[NumLookFloats]) const
 	}
 }
 
+void UMMOInventoryComponent::SetWeaponHidden(bool bHidden)
+{
+	for (USceneComponent* Part : VisualComps)
+	{
+		if (Part && Part->ComponentHasTag(TEXT("Weapon"))) { Part->SetHiddenInGame(bHidden); }
+	}
+}
+
 void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const
 {
 	AActor* Wearer = Body.GetOwner();
+	bool bWeapon = false;
 	auto Attach = [&](UPrimitiveComponent* Made, FName Bone, const FTransform& Offset)
 	{
+		if (bWeapon) { Made->ComponentTags.Add(TEXT("Weapon")); }
 		Made->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Made->SetCanEverAffectNavigation(false);
 		Made->SetReceivesDecals(false);
@@ -620,6 +661,7 @@ void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectP
 	{
 		const FMMOItemDef Item = LookupItem(Id);
 		if (!Item.IsValid()) { continue; }
+		bWeapon = Item.Slot == EMMOEquipSlot::Weapon;
 
 		const FTransform Offset(Item.AttachOffsetRotation, Item.AttachOffsetLocation, Item.AttachScale);
 		if (Item.VisualMode == EMMOEquipVisualMode::SkeletalMesh && Item.SkeletalMeshVisual)

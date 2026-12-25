@@ -1,19 +1,91 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Persistence/MMOSaveGamePersistence.h"
-#include "Persistence/MMOSaveGame.h"
-#include "Persistence/MMOCharacterState.h"
+#include "Async/Async.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "MMOLog.h"
+#include "Misc/Crc.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Persistence/MMOCharacterState.h"
+#include "Persistence/MMORoster.h"
+#include "Persistence/MMOSaveGame.h"
+#include "Settings/MMOModuleSettings.h"
+#include "Tasks/Pipe.h"
 
 namespace
 {
-	int32 CountEquipped(const TArray<FName>& Ids)
+	/** Everything that touches the files goes through here, in order. */
+	UE::Tasks::FPipe& Files()
 	{
-		int32 N = 0;
-		for (const FName& Id : Ids) { if (!Id.IsNone()) ++N; }
-		return N;
+		static UE::Tasks::FPipe Pipe(TEXT("MMOSaveFiles"));
+		return Pipe;
 	}
+
+	constexpr uint32 Magic = 0x4D4D4F53; // before the bytes of the SaveGame: magic, checksum
+
+	void Seal(TArray<uint8>& Bytes)
+	{
+		const uint32 Head[2] = { Magic, FCrc::MemCrc32(Bytes.GetData(), Bytes.Num()) };
+		Bytes.Insert(reinterpret_cast<const uint8*>(Head), sizeof(Head), 0);
+	}
+
+	/** Takes the head off. Files from before there was one are accepted if bOld. */
+	bool Unseal(TArray<uint8>& Bytes, bool bOld)
+	{
+		uint32 Head[2] = {};
+		if (Bytes.Num() <= int32(sizeof(Head))) { return false; }
+		FMemory::Memcpy(Head, Bytes.GetData(), sizeof(Head));
+		if (Head[0] != Magic) { return bOld; }
+		if (Head[1] != FCrc::MemCrc32(Bytes.GetData() + sizeof(Head), Bytes.Num() - int32(sizeof(Head)))) { return false; }
+		Bytes.RemoveAt(0, sizeof(Head));
+		return true;
+	}
+
+	bool ReadFile(const FString& File, TArray<uint8>& Out, bool bOld)
+	{
+		return FFileHelper::LoadFileToArray(Out, *File, FILEREAD_Silent) && Unseal(Out, bOld);
+	}
+
+	FString Folder(const FString& Setting)
+	{
+		return FPaths::IsRelative(Setting) ? FPaths::Combine(FPaths::ProjectSavedDir(), Setting) : Setting;
+	}
+	FString BackupFolder(const FString& Slot) { return FPaths::Combine(Folder(UMMOModuleSettings::Get()->BackupDirectory), Slot); }
+
+	/** On the file thread. Copies what is there now before it is replaced. */
+	void BackUp(const FString& Slot, const FString& File, float Minutes, int32 Max)
+	{
+		IFileManager& Disk = IFileManager::Get();
+		TArray<uint8> Known;
+		if (Max <= 0 || !ReadFile(File, Known, true)) { return; } // a broken one is worth nothing
+		const TArray<FString> Old = UMMOSaveGamePersistence::FindBackups(Slot);
+		const FDateTime Now = FDateTime::UtcNow();
+		if (Old.Num() && Minutes > 0.f && Now - Disk.GetTimeStamp(*Old[0]) < FTimespan::FromMinutes(Minutes)) { return; }
+		const FString To = FPaths::Combine(BackupFolder(Slot), Now.ToString(TEXT("%Y%m%d-%H%M%S-%s")) + TEXT(".sav"));
+		if (Disk.Copy(*To, *File) != COPY_OK) { UE_LOG(LogMMO, Error, TEXT("Persistence: no backup of '%s' could be written."), *Slot); return; }
+		Disk.SetTimeStamp(*To, Now);
+		for (int32 i = Max - 1; i < Old.Num(); ++i) { Disk.Delete(*Old[i]); }
+	}
+
+	void OnConsoleBackups(const TArray<FString>& Args)
+	{
+		if (Args.Num() < 1) { UE_LOG(LogMMO, Display, TEXT("MMO.Save.Backups <slot>")); return; }
+		const TArray<FString> Found = UMMOSaveGamePersistence::FindBackups(Args[0]);
+		for (int32 i = 0; i < Found.Num(); ++i) { UE_LOG(LogMMO, Display, TEXT("%d: %s"), i, *FPaths::GetBaseFilename(Found[i])); }
+		if (Found.IsEmpty()) { UE_LOG(LogMMO, Display, TEXT("No backups of '%s'."), *Args[0]); }
+	}
+	void OnConsoleRestore(const TArray<FString>& Args)
+	{
+		const TArray<FString> Found = Args.Num() == 2 ? UMMOSaveGamePersistence::FindBackups(Args[0]) : TArray<FString>();
+		const int32 Index = Args.Num() == 2 ? FCString::Atoi(*Args[1]) : INDEX_NONE;
+		const bool bDone = Found.IsValidIndex(Index) && UMMOSaveGamePersistence::RestoreBackup(Args[0], Found[Index]);
+		UE_LOG(LogMMO, Display, TEXT("%s"), bDone ? TEXT("Restored.") : TEXT("Nothing restored. MMO.Save.Restore <slot> <number from MMO.Save.Backups>"));
+	}
+	FAutoConsoleCommand BackupsCommand(TEXT("MMO.Save.Backups"), TEXT("Lists the backups of a character slot, newest first."), FConsoleCommandWithArgsDelegate::CreateStatic(&OnConsoleBackups));
+	FAutoConsoleCommand RestoreCommand(TEXT("MMO.Save.Restore"), TEXT("Puts a backup back in place. The character must be offline."), FConsoleCommandWithArgsDelegate::CreateStatic(&OnConsoleRestore));
 }
 
 FString UMMOSaveGamePersistence::SlotNameFor(const FString& AccountId, const FGuid& CharacterId)
@@ -23,66 +95,145 @@ FString UMMOSaveGamePersistence::SlotNameFor(const FString& AccountId, const FGu
 	// silently create a fresh save on every launch — i.e. no persistence at all).
 	const FString Acc = AccountId.IsEmpty() ? TEXT("LocalPlayer") : AccountId;
 	const FString Id  = CharacterId.IsValid() ? CharacterId.ToString(EGuidFormats::Digits) : TEXT("default");
-	FString Slot = FString::Printf(TEXT("MMO_%s_%s"), *Acc, *Id);
-	// Slot names become file names; keep them filesystem-safe.
-	Slot.ReplaceInline(TEXT(" "), TEXT("_"));
-	return Slot;
+	return FPaths::MakeValidFileName(FString::Printf(TEXT("MMO_%s_%s"), *Acc, *Id).Replace(TEXT(" "), TEXT("_")), TEXT('_'));
+}
+
+FString UMMOSaveGamePersistence::FileOf(const FString& Slot)
+{
+	return FPaths::Combine(Folder(UMMOModuleSettings::Get()->SaveDirectory), Slot + TEXT(".sav"));
+}
+
+TArray<FString> UMMOSaveGamePersistence::FindBackups(const FString& Slot)
+{
+	TArray<FString> Found;
+	const FString In = BackupFolder(FPaths::MakeValidFileName(Slot, TEXT('_')));
+	IFileManager::Get().FindFiles(Found, *FPaths::Combine(In, TEXT("*.sav")), true, false);
+	Found.Sort([](const FString& A, const FString& B) { return A > B; }); // the name is the time
+	for (FString& File : Found) { File = FPaths::Combine(In, File); }
+	return Found;
+}
+
+bool UMMOSaveGamePersistence::RestoreBackup(const FString& Slot, const FString& File)
+{
+	const FString To = FileOf(FPaths::MakeValidFileName(Slot, TEXT('_')));
+	TArray<uint8> Bytes;
+	Flush();
+	if (!ReadFile(File, Bytes, true)) { return false; }
+	Seal(Bytes);
+	BackUp(Slot, To, 0.f, MAX_int32);
+	return FFileHelper::SaveArrayToFile(Bytes, *To);
+}
+
+void UMMOSaveGamePersistence::Flush()
+{
+	Files().WaitUntilEmpty();
+}
+
+/** Reads the file itself, then the backups from new to old. Take gets them on the game thread until it accepts one, and null if there is none. */
+static void ReadSlot(const FString& Slot, TFunction<bool(USaveGame*)> Take)
+{
+	Files().Launch(UE_SOURCE_LOCATION, [Slot, File = UMMOSaveGamePersistence::FileOf(Slot), Take = MoveTemp(Take)]() mutable
+	{
+		TArray<TArray<uint8>> Found;
+		TArray<uint8> Bytes;
+		const bool bExists = IFileManager::Get().FileExists(*File);
+		const bool bGood = ReadFile(File, Bytes, true);
+		if (bGood) { Found.Add(MoveTemp(Bytes)); }
+		TArray<FString> Old = UMMOSaveGamePersistence::FindBackups(Slot);
+		for (int32 i = 0; i < FMath::Min(5, Old.Num()); ++i)
+		{
+			if (ReadFile(Old[i], Bytes, true)) { Found.Add(MoveTemp(Bytes)); }
+		}
+		AsyncTask(ENamedThreads::GameThread, [Slot, Found = MoveTemp(Found), bExists, bGood, Take = MoveTemp(Take)]()
+		{
+			for (int32 i = 0; i < Found.Num(); ++i)
+			{
+				if (!Take(UGameplayStatics::LoadGameFromMemory(Found[i]))) { continue; }
+				if (i > 0 || !bGood) { UE_LOG(LogMMO, Error, TEXT("Persistence: the file of '%s' is missing or damaged, a backup is used."), *Slot); }
+				return;
+			}
+			if (bExists) { UE_LOG(LogMMO, Error, TEXT("Persistence: '%s' is damaged and there is no intact backup."), *Slot); }
+			Take(nullptr);
+		});
+	});
+}
+
+static void WriteSlot(const FString& Slot, USaveGame* Save, FOnMMOSaved OnSaved)
+{
+	TArray<uint8> Bytes;
+	if (!UGameplayStatics::SaveGameToMemory(Save, Bytes))
+	{
+		UE_LOG(LogMMO, Error, TEXT("Persistence: slot '%s' could not be packed."), *Slot);
+		OnSaved.ExecuteIfBound(false);
+		return;
+	}
+	const UMMOModuleSettings* Settings = UMMOModuleSettings::Get();
+	Files().Launch(UE_SOURCE_LOCATION, [Slot, File = UMMOSaveGamePersistence::FileOf(Slot), Bytes = MoveTemp(Bytes), Minutes = Settings->BackupIntervalMinutes, Max = Settings->MaxBackups, OnSaved]() mutable
+	{
+		Seal(Bytes);
+		BackUp(Slot, File, Minutes, Max);
+		const FString Fresh = File + TEXT(".new");
+		const bool bOk = FFileHelper::SaveArrayToFile(Bytes, *Fresh) && IFileManager::Get().Move(*File, *Fresh, true, true);
+		if (bOk) { UE_LOG(LogMMO, Log, TEXT("Persistence: saved slot '%s'."), *Slot); }
+		else { UE_LOG(LogMMO, Error, TEXT("Persistence: FAILED to save slot '%s'. The state before it is still there."), *Slot); }
+		if (OnSaved.IsBound()) { AsyncTask(ENamedThreads::GameThread, [OnSaved, bOk]() { OnSaved.ExecuteIfBound(bOk); }); }
+	});
 }
 
 void UMMOSaveGamePersistence::LoadCharacter(const FMMOCharacterKey& Key, FOnMMOCharacterLoaded OnLoaded)
 {
 	const FString Slot = SlotNameFor(Key.AccountId, Key.CharacterId);
-
-	if (!UGameplayStatics::DoesSaveGameExist(Slot, 0))
+	ReadSlot(Slot, [Slot, OnLoaded](USaveGame* Read)
 	{
-		UE_LOG(LogMMO, Log, TEXT("Persistence: no save for slot '%s' (new character)."), *Slot);
-		OnLoaded.ExecuteIfBound(false, FMMOCharacterState());
-		return;
-	}
-
-	UMMOSaveGame* Save = Cast<UMMOSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
-	if (!Save)
-	{
-		UE_LOG(LogMMO, Warning, TEXT("Persistence: slot '%s' exists but did not load as UMMOSaveGame."), *Slot);
-		OnLoaded.ExecuteIfBound(false, FMMOCharacterState());
-		return;
-	}
-
-	UE_LOG(LogMMO, Log, TEXT("Persistence: loaded slot '%s' (v%d, level %d, %d equipped, %d bag)."),
-		*Slot, Save->State.SaveVersion, Save->State.Attributes.Level,
-		CountEquipped(Save->State.EquippedItemIds), Save->State.BagItemIds.Num());
-	OnLoaded.ExecuteIfBound(true, Save->State);
+		const UMMOSaveGame* Save = Cast<UMMOSaveGame>(Read);
+		if (Save)
+		{
+			UE_LOG(LogMMO, Log, TEXT("Persistence: loaded slot '%s' (v%d, level %d, %d bag, from %s)."), *Slot, Save->State.SaveVersion, Save->State.Attributes.Level,
+				Save->State.BagItemIds.Num(), *Save->State.SavedAt.ToString());
+		}
+		else if (!Read) { UE_LOG(LogMMO, Log, TEXT("Persistence: no save for slot '%s' (new character)."), *Slot); }
+		if (Save || !Read) { OnLoaded.ExecuteIfBound(Save != nullptr, Save ? Save->State : FMMOCharacterState()); }
+		return Save != nullptr;
+	});
 }
 
 void UMMOSaveGamePersistence::SaveCharacter(const FMMOCharacterState& State, FOnMMOSaved OnSaved)
 {
-	const FString Slot = SlotNameFor(State.AccountId, State.CharacterId);
-
-	UMMOSaveGame* Save = Cast<UMMOSaveGame>(UGameplayStatics::CreateSaveGameObject(UMMOSaveGame::StaticClass()));
-	if (!Save)
-	{
-		OnSaved.ExecuteIfBound(false);
-		return;
-	}
+	UMMOSaveGame* Save = NewObject<UMMOSaveGame>();
 	Save->State = State;
-
-	const bool bOk = UGameplayStatics::SaveGameToSlot(Save, Slot, 0);
-	UE_LOG(LogMMO, Log, TEXT("Persistence: %s slot '%s' (level %d, %d equipped, %d bag)."),
-		bOk ? TEXT("saved") : TEXT("FAILED to save"), *Slot, State.Attributes.Level,
-		CountEquipped(State.EquippedItemIds), State.BagItemIds.Num());
-	OnSaved.ExecuteIfBound(bOk);
+	WriteSlot(SlotNameFor(State.AccountId, State.CharacterId), Save, OnSaved);
 }
+
+static FString RosterSlot(const FMMOCharacterKey& Account) { return UMMOSaveGamePersistence::SlotNameFor(Account.AccountId, Account.CharacterId) + TEXT("_Roster"); }
+
+void UMMOSaveGamePersistence::LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded)
+{
+	ReadSlot(RosterSlot(Account), [OnLoaded](USaveGame* Read)
+	{
+		const UMMORosterSave* Save = Cast<UMMORosterSave>(Read);
+		if (Save || !Read) { OnLoaded.ExecuteIfBound(Save ? Save->Roster : FMMORoster()); }
+		return Save != nullptr;
+	});
+}
+
+void UMMOSaveGamePersistence::SaveRoster(const FMMOCharacterKey& Account, const FMMORoster& Roster)
+{
+	UMMORosterSave* Save = NewObject<UMMORosterSave>();
+	Save->Roster = Roster;
+	WriteSlot(RosterSlot(Account), Save, FOnMMOSaved());
+}
+
+void IMMOPersistenceProvider::LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded) { OnLoaded.ExecuteIfBound(FMMORoster()); }
 
 void UMMOSaveGamePersistence::RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady)
 {
-	// Cross-zone handoff has no meaning for local files — a single process serves every zone in dev.
-	UE_LOG(LogMMO, Warning, TEXT("Persistence(SaveGame): RequestHandoff is unsupported (single-zone dev provider)."));
+	UE_LOG(LogMMO, Warning, TEXT("Persistence(SaveGame): RequestHandoff needs a provider that several servers share."));
 	OnReady.ExecuteIfBound(false, FMMOHandoffTicket());
 }
 
 void UMMOSaveGamePersistence::RedeemTicket(const FGuid& Ticket, FOnMMOTicketRedeemed OnRedeemed)
 {
-	UE_LOG(LogMMO, Warning, TEXT("Persistence(SaveGame): RedeemTicket is unsupported (single-zone dev provider)."));
+	UE_LOG(LogMMO, Warning, TEXT("Persistence(SaveGame): RedeemTicket needs a provider that several servers share."));
 	OnRedeemed.ExecuteIfBound(false, FMMOCharacterKey(), FMMOCharacterState());
 }
 

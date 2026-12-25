@@ -39,6 +39,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	int32 MobTeamId = 2;
 
+	/** Health, damage and what they teach follow from it, and so does the rank of the contract. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "1", ClampMax = "60"))
+	int32 MobLevel = 1;
+
+	/** Hard ones: a contract asks for one or two of them and pays more. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Contract") bool bElite = false;
+
+	/** Spawners with the same area belong together: the quest board offers one contract per area and kind of mob. None = no contract. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Contract") FName AreaId;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Contract") FText AreaName;
+	/** Several of them, as the board writes it. Empty = the name of the class. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Contract") FText MobName;
+
 	/** How many mobs to keep alive at once. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	int32 MaxAlive = 3;
@@ -50,6 +63,17 @@ public:
 	/** Mobs spawn within this XY radius of the spawner. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	float SpawnRadius = 400.f;
+
+	/** Mobs keep at least this distance from each other when they appear, as far as the radius allows. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float MinSpacing = 350.f;
+
+	/**
+	 * From how far away a mob notices a player. Smaller than the spacing, and single ones can be pulled out of a camp.
+	 * 0 = whatever its Blueprint says.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float AggroRadius = 900.f;
 
 	/** Height above the spawner to spawn at (collision adjust drops them to the ground). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
@@ -69,7 +93,7 @@ public:
 	 * the game mode is not an ARTSGameModeBase.
 	 */
 	static AUnitBase* SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
-		TEnumAsByte<UnitData::EState> State = UnitData::Patrol, float LeashRadius = 0.f, const FVector& Home = FVector::ZeroVector);
+		TEnumAsByte<UnitData::EState> State = UnitData::Patrol, float LeashRadius = 0.f, const FVector& Home = FVector::ZeroVector, float AggroRadius = 0.f, int32 Level = 1);
 
 	/** Mobs are out. False while no player is near, see UMMOModuleSettings::MobSleepRadius. */
 	bool IsAwake() const { return bAwake; }
@@ -88,6 +112,8 @@ private:
 
 	/** Spawn one mob via the RTS recipe. Returns the unit, or null on failure. */
 	AUnitBase* SpawnOne();
+	/** On the navmesh and away from the others. */
+	FVector FindSpot() const;
 
 	UPROPERTY(Transient)
 	TArray<TWeakObjectPtr<AUnitBase>> Spawned;

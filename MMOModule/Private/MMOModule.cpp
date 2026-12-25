@@ -2,6 +2,8 @@
 
 #include "MMOModule.h"
 #include "MMOLog.h"
+#include "Misc/CoreDelegates.h"
+#include "Persistence/MMOSaveGamePersistence.h"
 #include "Mass/MMOMovementFragments.h"
 #include "Replication/MMOReplicationGraph.h"
 #include "Characters/MMOPlayerCharacter.h"
@@ -58,6 +60,7 @@ void FMMOModule::StartupModule()
 		UMassActorBindingComponent::OnMassArchetypeBuilding.AddStatic(&FMMOModule::OnMassArchetypeBuilding);
 
 	UMMOReplicationGraph::RegisterFactory();
+	FCoreDelegates::OnEnginePreExit.AddStatic(&UMMOSaveGamePersistence::Flush); // the last saves are written on another thread
 
 	UE_LOG(LogMMO, Log, TEXT("MMOModule started."));
 }

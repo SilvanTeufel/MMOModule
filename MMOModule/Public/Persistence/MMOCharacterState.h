@@ -3,8 +3,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Status/MMOStatusTypes.h"
 #include "Quests/MMOQuestTypes.h"
 #include "Talents/MMOTalentTypes.h"
+#include "Inventory/MMOSupplyComponent.h"
 #include "MMOCharacterState.generated.h"
 
 /** Health/mana/XP. Restored as raw state, never by replaying the events that produced it. */
@@ -35,13 +37,19 @@ struct MMOMODULE_API FMMOCharacterState
 {
 	GENERATED_BODY()
 
+	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. */
+	static constexpr int32 CurrentVersion = 2;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 SaveVersion = 1;
+	/** UTC. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") FDateTime SavedAt;
 
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FString AccountId;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FGuid CharacterId;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FString CharacterName;
 
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName ZoneId;
+	/** Transform only means something on this map. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName MapName;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FTransform Transform = FTransform::Identity;
 
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FMMOAttributeState Attributes;
@@ -64,6 +72,21 @@ struct MMOMODULE_API FMMOCharacterState
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<uint8> TalentRanks;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOTalentSpec> TalentSpecs;
 
+	/** Points in the classes, "Mage.Embers" -> rank. See UMMOClassComponent::Save. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") TMap<FName, int32> ClassTalents;
+
+	/** Buffs for the day, with the time they had left. It stands still while the player is away. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOSavedStatus> Buffs;
+
+	/** Rating, wins, losses for 1v1, then 2v2, then 3v3. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<int32> Arena;
+
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 Gold = 0;
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 HealPotions = 0;
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 ManaPotions = 0;
+	/** Food, drinks and elixirs. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOSupply> Supplies;
+
 	/** Achievements: unlocked flags + counters + active title index (255 = none). */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<uint8> AchievementsUnlocked;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 AchTotalKills = 0;
@@ -82,7 +105,7 @@ struct MMOMODULE_API FMMOCharacterState
 	 */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") float VRStandingHeight = 0.f;
 
-	// WeaponModule (gold, weapons, ammo, talents) / RTST AttributeTree / quests land here later.
+	// Weapons, ammunition and talents of the WeaponModule and the RTST AttributeTree are not saved.
 	// They are deliberately absent rather than stubbed: an empty field that looks implemented is
 	// worse than one that obviously is not.
 };

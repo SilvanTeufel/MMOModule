@@ -3,12 +3,15 @@
 #include "Spawning/MMOMobSpawner.h"
 #include "Spawning/MMOLeashComponent.h"
 #include "Characters/Unit/UnitBase.h"
+#include "GAS/AttributeSetBase.h"
+#include "Quests/MMOContracts.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "System/MMOServerUnit.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/BillboardComponent.h"
 #include "Settings/MMOModuleSettings.h"
+#include "Mass/MassActorBindingComponent.h"
 #include "Visual/MMOCrowdBodyComponent.h"
 #include "Algo/Count.h"
 #include "MMOLog.h"
@@ -122,7 +125,7 @@ void AMMOMobSpawner::Refill()
 }
 
 AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
-	TEnumAsByte<UnitData::EState> State, float LeashRadius, const FVector& Home)
+	TEnumAsByte<UnitData::EState> State, float LeashRadius, const FVector& Home, float AggroRadius, int32 Level)
 {
 	ARTSGameModeBase* GameMode = World ? Cast<ARTSGameModeBase>(World->GetAuthGameMode()) : nullptr;
 	if (!Class || !GameMode)
@@ -149,9 +152,22 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	const UMMOCrowdBodyComponent* Baked = AActor::GetActorClassDefaultComponent<UMMOCrowdBodyComponent>(Class);
 	if (MMOCrowd::IsWithoutSkeletons() || (MMOCrowd::AreMobsBaked() && Baked && Baked->Look)) { Unit->bUseSkeletalMovement = false; } // replicated, the clients follow
 
+	if (AggroRadius > 0.f && Unit->MassActorBindingComponent) // the entity takes it from there
+	{
+		Unit->MassActorBindingComponent->SightRadius = AggroRadius;
+		Unit->MassActorBindingComponent->LoseSightRadius = FMath::Max(AggroRadius * 1.5f, 1500.f);
+	}
 	UGameplayStatics::FinishSpawningActor(Unit, Xf);
 
 	Unit->InitializeAttributes();
+	if (Level > 1 && Unit->Attributes)
+	{
+		const float Health = Unit->Attributes->GetMaxHealth() * (1.f + 0.14f * (Level - 1));
+		Unit->Attributes->SetAttributeMaxHealth(Health);
+		Unit->Attributes->SetAttributeHealth(Health);
+		Unit->Attributes->SetAttributeAttackDamage(Unit->Attributes->GetAttackDamage() * (1.f + 0.1f * (Level - 1)));
+	}
+	Unit->SetLevelData(0, FMath::Max(1, Level), 0, 0, 0, 0);
 	GameMode->AddUnitIndexAndAssignToAllUnitsArray(Unit); // assigns replicated UnitIndex + registers
 	Unit->ScheduleDelayedNavigationUpdate();
 	MMOServerUnit::Reduce(*Unit);
@@ -165,17 +181,44 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	return Unit;
 }
 
-AUnitBase* AMMOMobSpawner::SpawnOne()
+FVector AMMOMobSpawner::FindSpot() const
 {
 	const FVector Base = GetActorLocation();
-	const FVector Loc(
-		Base.X + FMath::FRandRange(-SpawnRadius, SpawnRadius),
-		Base.Y + FMath::FRandRange(-SpawnRadius, SpawnRadius),
-		Base.Z + SpawnZOffset);
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	FVector Best = Base;
+	double Farthest = -1.0;
+	// Several spread along the edge, and as far as there is room further apart than they can see: then a player
+	// can pull one of them without the others.
+	const double Wanted = FMath::Max(MinSpacing, AggroRadius * 1.3f);
+	for (int32 Try = 0; Try < 32; ++Try)
+	{
+		FVector2D Off = FMath::RandPointInCircle(SpawnRadius);
+		if (MaxAlive > 1) { Off = Off.GetSafeNormal() * SpawnRadius * FMath::FRandRange(0.8, 1.0); }
+		FVector Spot = Base + FVector(Off, 0.0);
+		FNavLocation OnMesh;
+		if (Nav)
+		{
+			if (!Nav->ProjectPointToNavigation(Spot, OnMesh, FVector(80.f, 80.f, 1000.f))) { continue; }
+			Spot = OnMesh.Location;
+		}
+		double Nearest = TNumericLimits<double>::Max();
+		for (const TWeakObjectPtr<AUnitBase>& Mob : Spawned)
+		{
+			if (Mob.IsValid()) { Nearest = FMath::Min(Nearest, FVector::Dist2D(Mob->GetActorLocation(), Spot)); }
+		}
+		if (Nearest > Farthest) { Farthest = Nearest; Best = Spot; }
+		if (Nearest >= Wanted) { break; }
+	}
+	return Best;
+}
 
-	AUnitBase* Unit = SpawnMob(GetWorld(), MobClass, Loc, MobTeamId, InitialState, LeashRadius, Base);
+AUnitBase* AMMOMobSpawner::SpawnOne()
+{
+	const FVector Home = FindSpot(); // everybody has their own, and returns to it
+	AUnitBase* Unit = SpawnMob(GetWorld(), MobClass, Home + FVector(0.0, 0.0, SpawnZOffset), MobTeamId, InitialState, LeashRadius, Home, AggroRadius, MobLevel);
 	if (Unit)
 	{
+		if (const FName Contract = UMMOContractSubsystem::IdOf(*this); !Contract.IsNone()) { Unit->Tags.Add(Contract); }
 		Spawned.Add(Unit);
 		UE_LOG(LogMMO, Log, TEXT("%s spawned mob %s (team %d, idx %d). Alive=%d/%d"),
 			*GetName(), *Unit->GetName(), MobTeamId, Unit->UnitIndex, Spawned.Num(), MaxAlive);
