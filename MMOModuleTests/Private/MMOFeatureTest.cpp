@@ -16,6 +16,7 @@
 #include "EngineUtils.h"
 #include "GAS/AttributeSetBase.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerStart.h"
 #include "HAL/IConsoleManager.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Mass/MassActorBindingComponent.h"
@@ -98,6 +99,20 @@ namespace MMOFeatureTest
 		return true;
 	}
 
+	/** Walls stop the pawn, so a straight way needs a step aside now and then. Degrees to add to the direction. */
+	static float Avoid(float Now)
+	{
+		static FVector Last = FVector::ZeroVector;
+		static float Checked = 0.f, Until = 0.f, Side = 1.f;
+		if (Now < Checked) { Checked = Until = 0.f; }
+		if (Now - Checked > 0.4f)
+		{
+			if (Now - Checked < 0.6f && Until < Now && FVector::Dist2D(Last, Me()->GetActorLocation()) < 40.0) { Side = -Side; Until = Now + 1.2f; }
+			Checked = Now; Last = Me()->GetActorLocation();
+		}
+		return Now < Until ? Side * 80.f : 0.f;
+	}
+
 	/** Steers towards a point. True on arrival, and then it stands still. */
 	static bool GoTo(const FVector& Goal, float Near, bool bSprint = true)
 	{
@@ -108,7 +123,7 @@ namespace MMOFeatureTest
 			Me()->SetInputButton(EMMOInputButton::Sprint, false);
 			return true;
 		}
-		PC()->SetControlRotation(FRotator(-12.f, To.Rotation().Yaw, 0.f));
+		PC()->SetControlRotation(FRotator(-12.f, To.Rotation().Yaw + Avoid(GClock), 0.f));
 		Me()->SetInputButton(EMMOInputButton::Sprint, bSprint);
 		Walk(1.f);
 		return false;
@@ -159,6 +174,8 @@ namespace MMOFeatureTest
 			UMMOInventoryComponent* Inv = Me()->GetInventory();
 			const EMMOEquipSlot Slot = Inv->GetItemDef(Id).Slot;
 			const int32 Index = Inv->GetBagItemIds().IndexOfByKey(Id);
+			// Still worn from an earlier saved game: off with it first.
+			if (GMark <= 0.f && Inv->GetEquippedId(Slot) == Id) { if (PressDue()) { Inv->Server_UnequipSlot(Slot); } return false; }
 			if (GMark <= 0.f && Index != INDEX_NONE) { GMark = Me()->Attributes->GetMaxHealth(); Inv->Server_EquipFromBag(Index); }
 			GNote = FString::Printf(TEXT("max. Leben %.0f -> %.0f"), GMark, Me()->Attributes->GetMaxHealth());
 			return Inv->GetEquippedId(Slot) == Id && Me()->Attributes->GetMaxHealth() > GMark;
@@ -243,12 +260,19 @@ namespace MMOFeatureTest
 			return Me()->GetCurrentTarget() == GFoe.Get();
 		});
 		AddShot(TEXT("ziel"), 0.2f);
-		Add(TEXT("Zauberzeit, Angriff steigt ab"), 5.f, []()
+		Add(TEXT("vom Pferd aus keine Faehigkeit"), 5.f, []()
+		{
+			if (GMark == 0.f) { GMark = 1.f; Me()->ActivateAbilitySlot(4); }
+			GNote = FString::Printf(TEXT("zaubert=%d, beritten=%d"), Me()->IsCasting() ? 1 : 0, Me()->GetMount() ? 1 : 0);
+			return GTime > 1.f && !Me()->IsCasting() && Me()->GetMount();
+		});
+		AddDismount();
+		Add(TEXT("Zauberzeit"), 5.f, []()
 		{
 			if (GMark == 0.f) { GMark = 1.f; Me()->ActivateAbilitySlot(4); }
 			if (GMark == 1.f && Me()->GetCastProgress() > 0.5f) { GMark = 2.f; Shot(TEXT("zauber")); }
-			GNote = FString::Printf(TEXT("%s, beritten=%d"), *Me()->GetCastAbilityName().ToString(), Me()->GetMount() ? 1 : 0);
-			return GMark == 2.f && !Me()->GetMount();
+			GNote = Me()->GetCastAbilityName().ToString();
+			return GMark == 2.f;
 		});
 		Add(TEXT("Geschoss trifft Ziel"), 12.f, []()
 		{
@@ -456,6 +480,30 @@ namespace MMOFeatureTest
 		});
 	}
 
+	/** Needs MMO.Test.Kill on the server: afterwards client and server have to agree on the place again. */
+	static void BuildDeathSteps()
+	{
+		Add(TEXT("Spieler bereit"), 40.f, []() { return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
+		Add(TEXT("sterben"), 40.f, []()
+		{
+			if (Me()->IsMMODead()) { Walk(0.f); GMarkLocation = Me()->GetActorLocation(); return true; }
+			PC()->SetControlRotation(FRotator(-12.f, 180.f, 0.f));
+			Walk(1.f);
+			return false;
+		});
+		Add(TEXT("am Startpunkt wiederbelebt"), 10.f, []()
+		{
+			const FVector At = Me()->GetActorLocation();
+			float Gap = 1e6f;
+			for (TActorIterator<APlayerStart> It(GWorldPtr.Get()); It; ++It) { Gap = FMath::Min(Gap, float(FVector::Dist2D(It->GetActorLocation(), At))); }
+			if (Me()->IsMMODead()) { GMark = GTime; }
+			GNote = FString::Printf(TEXT("%.0f cm vom Startpunkt, %.0f cm vom Sterbeort"), Gap, FVector::Dist2D(GMarkLocation, At));
+			return !Me()->IsMMODead() && GTime > GMark + 1.f && Gap < 50.f && FVector::Dist2D(GMarkLocation, At) > 500.0;
+		});
+		AddMountUp(TEXT("Pferd")); // the server only allows this if it sees the player here as well
+		AddDismount();
+	}
+
 	/** Second client: gets into the buggy once somebody drives it, and rides along. */
 	static void BuildPassengerSteps()
 	{
@@ -584,7 +632,7 @@ namespace MMOFeatureTest
 		GStep = 0;
 		GTime = GClock = GWorstJump = GMark = 0.f;
 		GLast = FVector::ZeroVector;
-		if (bCrowd) { GShots = true; BuildCrowdSteps(); } else if (bPassenger) { BuildPassengerSteps(); } else if (Args.Contains(TEXT("dungeon"))) { BuildDungeonSteps(); } else { BuildSteps(); }
+		if (bCrowd) { GShots = true; BuildCrowdSteps(); } else if (bPassenger) { BuildPassengerSteps(); } else if (Args.Contains(TEXT("dungeon"))) { BuildDungeonSteps(); } else if (Args.Contains(TEXT("death"))) { BuildDeathSteps(); } else { BuildSteps(); }
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float Dt)
 		{
 			// A client starts in an empty world and travels; follow it.
@@ -622,6 +670,23 @@ namespace MMOFeatureTest
 		}));
 
 	/** Farthest any spawner mob strays from home, once every five seconds. */
+	static FAutoConsoleCommandWithWorldAndArgs GKill(TEXT("MMO.Test.Kill"), TEXT("Server: kills every player once, the given seconds after it moved for the first time."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const float Delay = Args.Num() ? FCString::Atof(*Args[0]) : 5.f;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Delay, WeakWorld = TWeakObjectPtr<UWorld>(World), Since = TMap<TWeakObjectPtr<AMMOPlayerCharacter>, double>()](float) mutable
+		{
+			if (!WeakWorld.IsValid()) { return false; }
+			const double Now = WeakWorld->GetTimeSeconds();
+			for (TActorIterator<AMMOPlayerCharacter> It(WeakWorld.Get()); It; ++It)
+			{
+				double* Start = Since.Find(*It);
+				if (!Start) { if (It->Attributes && It->GetVelocity().Size2D() > 100.0) { Since.Add(*It, Now); } }
+				else if (*Start > 0.0 && Now - *Start > Delay) { *Start = -1.0; It->Attributes->SetAttributeHealth(0.f); }
+			}
+			return true;
+		}));
+	}));
 	static FAutoConsoleCommandWithWorld GStray(TEXT("MMO.Test.Stray"), TEXT("Server: logs how far mobs are from home."),
 		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 		{
@@ -698,7 +763,7 @@ namespace MMOFeatureTest
 		}));
 
 	static FAutoConsoleCommandWithWorldAndArgs GFeatures(TEXT("MMO.Test.Features"),
-		TEXT("Plays through the showcase zone and logs MMO_TEST PASS/FAIL. Arguments: 'shots' takes screenshots, 'passenger' waits for a second client in the buggy, 'dungeon' plays the dungeon instead."),
+		TEXT("Plays through the showcase zone and logs MMO_TEST PASS/FAIL. Arguments: 'shots' takes screenshots, 'passenger' waits for a second client in the buggy, 'dungeon' plays the dungeon instead, 'death' waits to be killed by MMO.Test.Kill on the server."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World) { Start(Args, World, false); }));
 	static FAutoConsoleCommandWithWorldAndArgs GCrowd(TEXT("MMO.Test.Crowd"),
 		TEXT("After MMO.Load.Start in a standalone game: dresses the crowd, then shows and times it as instances and as skeletal meshes."),

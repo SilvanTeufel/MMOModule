@@ -197,6 +197,24 @@ namespace MMOControlsTest
 			return R.PC()->bShowMouseCursor && FMath::Abs(Off) < 3;
 		});
 
+		R.Add(TEXT("rechte Taste blendet den Zeiger aus und lenkt"), 0.2f, [](FRun& R) { R.Key(EKeys::RightMouseButton, true); }, [](FRun& R) { return !R.PC()->bShowMouseCursor && R.PC()->IsSteering(); });
+		R.Add(TEXT("Ziehen mit rechts dreht Figur und Kamera zusammen"), 0.5f, [](FRun& R) { R.Mouse(250, 0); }, [](FRun& R)
+		{
+			R.Note = FString::Printf(TEXT("Kamera %.1f Grad, Figur %.1f"), R.ViewTurned(), R.BodyTurned());
+			return R.ViewTurned() > 5 && FMath::Abs(R.ViewTurned() - R.BodyTurned()) < 3;
+		});
+		R.AddMove(TEXT("beim Lenken gehen A und D zur Seite"), EMMOCommand::TurnLeft, 0.8f, [](FRun& R, const FVector& M) { return M.Y < -150 && FMath::Abs(R.ViewTurned()) < 3; });
+		R.Add(TEXT("beide Tasten: laufen"), 0.9f, [](FRun& R) { R.Key(EKeys::LeftMouseButton, true); }, [](FRun& R)
+		{
+			const FVector M = R.Moved();
+			R.Note = FString::Printf(TEXT("vor %.0f, rechts %.0f cm"), M.X, M.Y);
+			return M.X > 200 && FMath::Abs(M.Y) < 40;
+		});
+		R.Add(TEXT("losgelassen steht die Figur, der Zeiger ist wieder da"), 0.8f, [](FRun& R) { R.Key(EKeys::LeftMouseButton, false); R.Key(EKeys::RightMouseButton, false); }, [](FRun& R)
+		{
+			return R.PC()->bShowMouseCursor && !R.PC()->IsSteering() && R.Me()->GetVelocity().Size() < 5.f;
+		});
+
 		const TPair<EMMOCommand, bool (AMMOHUD::*)() const> Windows[] = { { EMMOCommand::Inventory, &AMMOHUD::IsInventoryOpen }, { EMMOCommand::QuestLog, &AMMOHUD::IsQuestLogOpen },
 			{ EMMOCommand::Talents, &AMMOHUD::IsTalentsOpen }, { EMMOCommand::Achievements, &AMMOHUD::IsAchievementsOpen }, { EMMOCommand::Guild, &AMMOHUD::IsGuildOpen } };
 		for (const auto& W : Windows)
