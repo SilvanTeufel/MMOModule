@@ -11,7 +11,6 @@
 /** Words shared by the files of the interface. */
 namespace MMOHUDText
 {
-	inline FString KeyOf(EMMOCommand Command) { return FMMOControls::Get().KeyText(Command); }
 
 	/** What a player should read: the player's name, or the name set in the unit's Blueprint. */
 	inline FString UnitLabel(const AUnitBase* Unit)

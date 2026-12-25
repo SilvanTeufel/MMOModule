@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Input/MMOControls.h"
 #include "GameFramework/HUD.h"
 #include "MMOHUD.generated.h"
 
@@ -56,6 +57,42 @@ public:
 
 	bool IsAchievementsOpen() const { return bAchievementsOpen; }
 
+	/**
+	 * For VR, where there is no screen to draw on: draws everything that is not bound to a place in the world into a
+	 * texture. The pointer is in pixels of that texture. While this is used, the screen itself stays empty.
+	 */
+	void DrawTo(class UTextureRenderTarget2D& Texture, const FLinearColor& Background, const FVector2D& PointerAt);
+	void SetOffscreen(bool bNew) { bOffscreen = bNew; }
+	bool IsOffscreen() const { return bOffscreen; }
+	/** Clicks what the pointer is on. False if there is nothing. */
+	bool ClickPointer();
+	/** What to print instead of the keys of a keyboard. */
+	TMap<EMMOCommand, FString> KeyLabels;
+	virtual void PostRender() override;
+
+	/** The arena window. Only opens at an arena portal. */
+	void ToggleArena();
+
+	/** The notices of the inn. Only at a board. */
+	void ToggleGroups();
+	/** The quest board: contracts for the mobs of every area, by rank. */
+	void ToggleContracts();
+	bool IsContractsOpen() const { return bContractsOpen; }
+	bool IsGroupsOpen() const { return bGroupsOpen; }
+
+	/** The characters of the account: play another one, make a new one. */
+	void ToggleCharacters();
+	bool IsCharactersOpen() const { return bCharactersOpen; }
+	/** A name is being typed: every key goes to it. */
+	bool IsTyping() const { return bCharactersOpen && Typing != ETyping::Nothing; }
+	void OnTyped(const FKey& Key, bool bShift);
+
+	void ToggleMap();
+	bool IsMapOpen() const { return bMapOpen; }
+	/** Positive: closer. */
+	void ZoomMap(float Steps);
+	bool IsArenaOpen() const { return bArenaOpen; }
+
 	/** Toggle the guild panel. */
 	void ToggleGuild();
 
@@ -66,7 +103,7 @@ public:
 	void ToggleMenu();
 	bool IsMenuOpen() const { return Menu != EMenu::None; }
 	bool IsControlsOpen() const { return Menu == EMenu::Controls; }
-	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen; }
+	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen || bArenaOpen || bMapOpen || bGroupsOpen || bContractsOpen || bCharactersOpen; }
 
 	/** The pointer is over a window or a button, so a click is not meant for the world. */
 	bool IsPointerOnUI() const { return bOverPanel || !HoveredBox.IsNone(); }
@@ -162,12 +199,37 @@ private:
 	void DrawStore(AMMOPlayerCharacter* Player);
 	void DrawQuestLog(AMMOPlayerCharacter* Player);
 	void DrawTalents(AMMOPlayerCharacter* Player);
+	void DrawArena(AMMOPlayerCharacter* Player);
+	/** Progress of a dungeon, teams and clock of an arena, waiting time in the queue. */
+	void DrawInstance(AMMOPlayerCharacter* Player);
+	/** Talents every class has. */
+	void DrawGeneralTalents(AMMOPlayerCharacter* Player, float X, float Y, float W);
+	/** The three subclasses of a class, side by side. */
+	void DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, float Y, float W, float H);
+	/** What is the matter with a unit, as a row of symbols. Returns its height. */
+	/** Wanted: -1 all, 0 only helpful ones, 1 only harmful ones. Returns the height used. */
+	float DrawStatuses(const AUnitBase* Unit, float X, float Y, float Size, float Align = 0.f, bool bTime = true, int32 Wanted = -1, int32 PerRow = 12);
+	/** Statuses under the pointer explain themselves. */
+	struct FStatusTip { FName Name; TWeakObjectPtr<const AUnitBase> Unit; int32 Index = 0; };
+	TArray<FStatusTip> StatusTips;
+	UPROPERTY(Transient) TObjectPtr<class UMMOBestiary> Bestiary;
+	/** Open page of the talent window: a class, or the number of classes for the general ones. -1 = the current class. */
+	int32 TalentPage = -1;
 	void DrawAchievements(AMMOPlayerCharacter* Player);
 	void DrawGuild(AMMOPlayerCharacter* Player);
 	void DrawTrade(AMMOPlayerCharacter* Player);
 	void DrawMenu();
 	void DrawControls();
 	void DrawTooltip(AMMOPlayerCharacter* Player);
+	void OwnBuffs(AMMOPlayerCharacter* Player);
+	void DrawMinimap(AMMOPlayerCharacter* Player);
+	void DrawMap(AMMOPlayerCharacter* Player);
+	void DrawGroups(AMMOPlayerCharacter* Player);
+	void DrawContracts(AMMOPlayerCharacter* Player);
+	void DrawCharacters(AMMOPlayerCharacter* Player);
+	void OnCharactersClick(AMMOPlayerCharacter* Player, const FString& Name);
+	void DrawMapView(AMMOPlayerCharacter* Player, const struct FMMOMapView& View, bool bNames);
+	void DrawArrow(const FVector2D& At, float Yaw, float Size, const FLinearColor& Color);
 	/** The bag as a grid of square slots, as large as the space allows. */
 	void BagGrid(const class UMMOInventoryComponent& Bag, const TCHAR* Prefix, float X, float Y, float W, float H);
 
@@ -183,7 +245,29 @@ private:
 	bool bQuestLogOpen = false;
 	bool bTalentsOpen = false;
 	bool bAchievementsOpen = false;
+	bool bOffscreen = false, bDrawingOffscreen = false;
+	FString KeyOf(EMMOCommand Command) const;
 	bool bGuildOpen = false;
+	bool bArenaOpen = false;
+	bool bMapOpen = false;
+	bool bGroupsOpen = false;
+	bool bContractsOpen = false;
+	bool bCharactersOpen = false;
+	enum class ETyping : uint8 { Nothing, NewName, Rename };
+	ETyping Typing = ETyping::Nothing;
+	FString Typed;
+	/** Deleting asks once more. */
+	FGuid DeleteAsk;
+	int32 ContractPage = 0;
+	static constexpr int32 ContractsPerPage = 7;
+	/** Which goal is picked in the search for a group. */
+	int32 GroupGoal = 0;
+	double GroupsRead = 0.0;
+	float MapZoom = 1.f;
+	FVector2D MapCenter = FVector2D::ZeroVector;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> MapMaterial;
+	/** Round for the minimap, square for the map. */
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> MapLooks[2];
 
 	/** Hitbox the cursor is currently over (for the tooltip), or NAME_None. */
 	FName HoveredBox = NAME_None;

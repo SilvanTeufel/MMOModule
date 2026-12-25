@@ -57,7 +57,7 @@ namespace
 	{
 		static const TSet<FName> Names = {
 			TEXT("FireEffects"), TEXT("MultiCastMeeleImpactEvent"), TEXT("FireEffectsAtLocation"), TEXT("MultiCastStartAttackEvent"), TEXT("MultiCastEndAttackEvent"),
-			TEXT("Multicast_Ability"), TEXT("SpawnDamageIndicator"), TEXT("MulticastShowRangeRing"), TEXT("MulticastGroundShockwave") };
+			TEXT("Multicast_Ability"), TEXT("Multicast_Conjure"), TEXT("Multicast_Shot"), TEXT("SpawnDamageIndicator"), TEXT("MulticastShowRangeRing"), TEXT("MulticastGroundShockwave") };
 		return Names.Contains(Function->GetFName());
 	}
 }
@@ -387,11 +387,14 @@ void UMMOReplicationGraph::SelectUnits(FMMOGraphConnection& Conn)
 		{
 			continue; // the own pawn is in the owner node; units without a NetID are still spawning
 		}
-		double Rank = FVector::DistSquared2D(Entry.Location, View);
+		// An instance is a layer: its members and everybody else never see each other, wherever they stand.
+		const AMMOPlayerCharacter* OtherPlayer = Cast<AMMOPlayerCharacter>(Entry.Unit);
+		const bool bOtherLayer = OtherPlayer && OtherPlayer->GetInstance() != Pawn->GetInstance();
+		double Rank = bOtherLayer ? TNumericLimits<double>::Max() : FVector::DistSquared2D(Entry.Location, View);
 		// Known units rank 15 % closer: no flicker at the edge or between equally distant ones.
 		if (Conn.VisibleIds.Contains(Entry.NetID)) { Rank /= FMath::Square(1.15); }
 
-		const AMMOPlayerCharacter* Other = PartyId.IsValid() ? Cast<AMMOPlayerCharacter>(Entry.Unit) : nullptr;
+		const AMMOPlayerCharacter* Other = PartyId.IsValid() ? OtherPlayer : nullptr;
 		if (Entry.Unit == Pawn->GetCurrentTarget() || (Other && Other->GetParty() && Other->GetParty()->GetPartyId() == PartyId))
 		{
 			Rank = -1.0;
@@ -423,6 +426,12 @@ void UMMOReplicationGraph::SelectUnits(FMMOGraphConnection& Conn)
 	Conn.FarNode->ResetBuckets(GetTurns(0.5f * Ease));
 	const int32 Rounds = GetTurns(FMath::Max(0.1f, Settings->UnitActorHz) * Ease);
 	Conn.UnitsNode->ResetBuckets(Rounds);
+	// The own state as well, the pawn itself is not among the candidates. Without it a client never learns its own name.
+	if (APlayerState* Mine = Pawn->GetPlayerState(); Mine && IsActorValidForReplicationGather(Mine))
+	{
+		for (int32 Round = 0; Round < Rounds; ++Round) { Conn.UnitsNode->AddActor(Mine, Round); }
+		Conn.Manager->ActorInfoMap.FindOrAdd(Mine).ReplicationPeriodFrame = GetReplicationPeriodFrameForFrequency(2.f);
+	}
 	const AActor* Target = Pawn->GetCurrentTarget();
 	for (const FCandidate& C : Candidates)
 	{

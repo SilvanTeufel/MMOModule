@@ -1,7 +1,11 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/MMOPlayerController.h"
+#include "Classes/MMOClassComponent.h"
+#include "Status/MMOStatusComponent.h"
+#include "Visual/MMOEffects.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Classes/MMOClassTypes.h"
 #include "Components/MMOCharacterRigComponent.h"
 #include "Combat/MMOTargetingComponent.h"
 #include "UI/MMOHUD.h"
@@ -11,6 +15,7 @@
 #include "Store/MMOVendor.h"
 #include "Trade/MMOTradeComponent.h"
 #include "Input/MMOControls.h"
+#include "Instances/MMOPortal.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Components/CapsuleComponent.h"
 #include "GAS/AttributeSetBase.h"
@@ -20,6 +25,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputKeyEventArgs.h"
+#include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "MMOLog.h"
@@ -126,6 +132,14 @@ void AMMOPlayerController::Tick(float DeltaSeconds)
 	if (IsLocalController() && MMOCharacter)
 	{
 		if (MappedRevision != FMMOControls::Get().GetRevision()) { BuildMapping(); }
+		if (!bEffectsWarm && GetWorld()->GetTimeSeconds() > 1.0) { bEffectsWarm = true; WarmEffects(); }
+		// The game was started in a headset, or it was put on.
+		const bool bHeadset = GEngine && GEngine->XRSystem.IsValid() && GEngine->StereoRenderingDevice.IsValid() && GEngine->StereoRenderingDevice->IsStereoEnabled();
+		if (bHeadset != bInHeadset)
+		{
+			bInHeadset = bHeadset;
+			MMOCharacter->SetViewMode(bHeadset ? EMMOViewMode::VR : EMMOViewMode::ThirdPerson);
+		}
 		UpdateView(DeltaSeconds);
 		FVector2f MoveInput = GetMoveKeys();
 		float ViewYaw = Heading;
@@ -152,6 +166,30 @@ void AMMOPlayerController::SetExternalMoveInput(FVector2f Move, float ViewYaw)
 	ExternalMove = Move;
 	ExternalViewYaw = ViewYaw;
 	bExternalMoveActive = true;
+}
+
+void AMMOPlayerController::WarmEffects()
+{
+	UMMOEffectSubsystem* Effects = GetWorld()->GetSubsystem<UMMOEffectSubsystem>();
+	if (!Effects) { return; }
+	TArray<const UMMOAbilityVisual*> All;
+	if (const UMMOClassComponent* Classes = MMOCharacter->GetClasses())
+	{
+		auto Collect = [&All](const TArray<FMMOSpell>& Spells) { for (const FMMOSpell& Spell : Spells) { All.Add(Spell.Visual); } };
+		for (int32 i = 0; i < Classes->NumClasses(); ++i)
+		{
+			const UMMOClassData* Class = Classes->GetClassData(i);
+			if (!Class) { continue; }
+			Collect(Class->Spells);
+			Collect(Class->Buffs);
+			for (const FMMOClassBranch& Branch : Class->Branches) { Collect(Branch.Buffs); }
+		}
+	}
+	if (const UMMOStatusComponent* Status = UMMOStatusComponent::Find(MMOCharacter); Status && Status->GetVisuals())
+	{
+		for (const auto& Pair : Status->GetVisuals()->Visuals) { All.Add(Pair.Value); }
+	}
+	Effects->Warm(All, MMOCharacter);
 }
 
 void AMMOPlayerController::OnPossess(APawn* InPawn)
@@ -260,6 +298,12 @@ bool AMMOPlayerController::InputKey(const FInputKeyEventArgs& Params)
 			return true;
 		}
 	}
+	else if (Hud && Hud->IsTyping() && (Params.Event == IE_Pressed || Params.Event == IE_Repeat) && Params.Key != EKeys::Escape && !Params.Key.IsMouseButton() && !Params.Key.IsAnalog()
+		&& Params.Key != EKeys::MouseScrollUp && Params.Key != EKeys::MouseScrollDown && Params.Key != EKeys::LeftShift && Params.Key != EKeys::RightShift)
+	{
+		Hud->OnTyped(Params.Key, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+		return true;
+	}
 	else if (Params.Event == IE_Pressed && Params.Key == EKeys::Escape && Hud)
 	{
 		Hud->OnEscape();
@@ -332,8 +376,33 @@ void AMMOPlayerController::OnLook(const FInputActionValue& Value)
 	CameraTravel += Axis.Size();
 }
 
+int32 AMMOPlayerController::GetAbilityBar() const
+{
+	return MMOCharacter && MMOCharacter->GetAbilityCount(AbilityBar) > 0 ? AbilityBar : 0; // without a class there are no buffs
+}
+
+void AMMOPlayerController::SwitchAbilityBar(int32 Step)
+{
+	constexpr int32 Num = AMMOPlayerCharacter::NumBars;
+	AbilityBar = GetAbilityBar();
+	for (int32 i = 0; i < Num && MMOCharacter; ++i)
+	{
+		AbilityBar = (AbilityBar + Step + Num) % Num;
+		if (MMOCharacter->GetAbilityCount(AbilityBar) > 0) { break; }
+	}
+}
+
 void AMMOPlayerController::OnZoom(const FInputActionValue& Value)
 {
+	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()); Hud && Hud->IsMapOpen()) { Hud->ZoomMap(Value.Get<float>()); return; }
+	if (!IsInputKeyDown(EKeys::LeftControl) && !IsInputKeyDown(EKeys::RightControl))
+	{
+		// One notch, one step: fast wheels send several at once.
+		const double Now = FPlatformTime::Seconds();
+		if (Now - WheelTime > 0.12) { SwitchAbilityBar(Value.Get<float>() > 0.f ? -1 : 1); }
+		WheelTime = Now;
+		return;
+	}
 	if (MMOCharacter && MMOCharacter->GetRig())
 	{
 		MMOCharacter->GetRig()->AddCameraDistance(-Value.Get<float>() * 50.f);
@@ -410,14 +479,19 @@ AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
 	FVector2D Cursor = CursorBefore;
 	if (!bTurningCamera && !bSteering) { GetMousePosition(Cursor.X, Cursor.Y); }
 	FVector From, Direction;
-	if (!MMOCharacter || !DeprojectScreenPositionToWorld(Cursor.X, Cursor.Y, From, Direction)) { return nullptr; }
+	return DeprojectScreenPositionToWorld(Cursor.X, Cursor.Y, From, Direction) ? FindUnitOnRay(From, Direction) : nullptr;
+}
 
+AUnitBase* AMMOPlayerController::FindUnitOnRay(const FVector& From, const FVector& Direction, double Tolerance, double PerDistance) const
+{
+	if (!MMOCharacter) { return nullptr; }
 	// By shape and not by a trace: distant bodies are instances without collision.
 	AUnitBase* Best = nullptr;
 	double BestDistance = 12000.0;
 	for (TActorIterator<AUnitBase> It(GetWorld()); It; ++It)
 	{
-		if (*It == MMOCharacter || It->TeamId == MMOCharacter->TeamId || !It->Attributes || It->Attributes->GetHealth() <= 0.f) { continue; }
+		// Other players as well: healers need them, and duel and arena opponents are of the same team.
+		if (*It == MMOCharacter || (It->TeamId == MMOCharacter->TeamId && !It->IsA<AMMOPlayerCharacter>()) || !It->Attributes || It->Attributes->GetHealth() <= 0.f) { continue; }
 		float Radius = 50.f, HalfHeight = 90.f;
 		It->GetSimpleCollisionCylinder(Radius, HalfHeight);
 		const FVector Center = It->GetActorLocation();
@@ -426,7 +500,7 @@ AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
 		FVector OnRay, OnBody;
 		FMath::SegmentDistToSegmentSafe(From, From + Direction * 15000.0, Center - FVector(0, 0, HalfHeight), Center + FVector(0, 0, HalfHeight), OnRay, OnBody);
 		// A far enemy is only a few pixels wide; be generous.
-		if (FVector::Dist(OnRay, OnBody) <= Radius + 20.0 + Along * 0.008) { Best = *It; BestDistance = Along; }
+		if (FVector::Dist(OnRay, OnBody) <= Radius + Tolerance + Along * PerDistance) { Best = *It; BestDistance = Along; }
 	}
 	return Best;
 }
@@ -473,13 +547,22 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 	case EMMOCommand::Interact:
 		if (AActor* Thing = Me->FindInteractable())
 		{
-			if (Thing->IsA<AMMOVendor>()) { if (Hud) { Hud->ToggleStore(); } }
-			else { Me->Server_Interact(Thing); }
+			if (const AMMOVendor* Vendor = Cast<AMMOVendor>(Thing)) { if (Hud && Vendor->bContractBoard) { Hud->ToggleContracts(); } else if (Hud) { Hud->ToggleStore(); } }
+			else if (const AMMOPortal* Portal = Cast<AMMOPortal>(Thing); Portal && Portal->Kind == EMMOPortalKind::Arena) { if (Hud) { Hud->ToggleArena(); } }
+			else if (Portal && Portal->Kind == EMMOPortalKind::GroupBoard) { if (Hud) { Hud->ToggleGroups(); } }
+			else if (Portal && Portal->Kind == EMMOPortalKind::Guild) { if (Hud) { Hud->ToggleGuild(); } }
+			else
+			{
+				if (Portal && Portal->EnterSound) { UGameplayStatics::PlaySound2D(this, Portal->EnterSound, 0.7f); }
+				Me->Server_Interact(Thing);
+			}
 		}
 		break;
-	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5:
-		Me->ActivateAbilitySlot(int32(Command) - int32(EMMOCommand::Ability1));
+	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5: case EMMOCommand::Ability6:
+		Me->ActivateAbilitySlot(int32(Command) - int32(EMMOCommand::Ability1) + GetAbilityBar() * UMMOClassData::MaxSpells);
 		break;
+	case EMMOCommand::SwitchBar:    SwitchAbilityBar(); break;
+	case EMMOCommand::Map:          if (Hud) { Hud->ToggleMap(); } break;
 	case EMMOCommand::Inventory:    if (Hud) { Hud->ToggleInventory(); } break;
 	case EMMOCommand::QuestLog:     if (Hud) { Hud->ToggleQuestLog(); } break;
 	case EMMOCommand::Talents:      if (Hud) { Hud->ToggleTalents(); } break;

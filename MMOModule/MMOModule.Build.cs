@@ -54,6 +54,7 @@ public class MMOModule : ModuleRules
 				"Slate",
 				"SlateCore",
 				"InputCore",
+				"AnimationCore",
 				"NavigationSystem"
 			}
 			);

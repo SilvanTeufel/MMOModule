@@ -35,7 +35,7 @@ public:
 
 	/** Row struct: FMMOZoneRow. In production the backend supplies the same rows. */
 	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (AllowedClasses = "/Script/Engine.DataTable"))
-	TSoftObjectPtr<UDataTable> ZoneDirectory;
+	TSoftObjectPtr<UDataTable> ZoneDirectory = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Data/DT_MMOZoneDirectory.DT_MMOZoneDirectory")));
 
 	/**
 	 * Which zone this process serves. Overridden by -MMOZone=<id> on the command line, which is
@@ -103,6 +103,26 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Persistence", meta = (MustImplement = "/Script/MMOModule.MMOPersistenceProvider"))
 	TSoftClassPtr<UObject> PersistenceProviderClass;
 
+	/** Where UMMOSaveGamePersistence writes, relative to the project's Saved folder, or absolute. */
+	UPROPERTY(config, EditAnywhere, Category = "Persistence")
+	FString SaveDirectory = TEXT("SaveGames");
+
+	/** Copies of earlier states. Put it on another drive, and a broken one does not take the characters with it. */
+	UPROPERTY(config, EditAnywhere, Category = "Persistence")
+	FString BackupDirectory = TEXT("SaveGames/Backups");
+
+	/** The state before a save is kept if the newest backup is older than this. 0 = every save. */
+	UPROPERTY(config, EditAnywhere, Category = "Persistence", meta = (ClampMin = "0", Units = "min"))
+	float BackupIntervalMinutes = 30.f;
+
+	/** For every character. The oldest go first. 0 = no backups. */
+	UPROPERTY(config, EditAnywhere, Category = "Persistence", meta = (ClampMin = "0", ClampMax = "1000"))
+	int32 MaxBackups = 20;
+
+	/** A character continues where it was saved, if that was on the same map. */
+	UPROPERTY(config, EditAnywhere, Category = "Persistence")
+	bool bRestoreLocation = true;
+
 	/** How long a handoff ticket stays redeemable. Short by design. */
 	UPROPERTY(config, EditAnywhere, Category = "Persistence", meta = (ClampMin = "5.0", ClampMax = "300.0"))
 	float HandoffTicketTTLSeconds = 30.f;
@@ -136,11 +156,17 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Quests", meta = (ClampMin = "1.0", ClampMax = "30.0"))
 	float QuestTextTimeoutSeconds = 8.f;
 
+	// ---- Sound ----------------------------------------------------------------------------
+
+	/** What putting on equipment sounds like. */
+	UPROPERTY(config, EditAnywhere, Category = "Sound", meta = (AllowedClasses = "/Script/MMOModule.MMOEquipSounds"))
+	TSoftObjectPtr<class UMMOEquipSounds> EquipSounds = TSoftObjectPtr<class UMMOEquipSounds>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Audio/DA_MMO_EquipSounds.DA_MMO_EquipSounds")));
+
 	// ---- VR -------------------------------------------------------------------------------
 
 	/** Row struct: FMMOVRHeadsetProfile. Needs a row named "Default" as fallback. */
 	UPROPERTY(config, EditAnywhere, Category = "VR", meta = (AllowedClasses = "/Script/Engine.DataTable"))
-	TSoftObjectPtr<UDataTable> VRHeadsetProfiles;
+	TSoftObjectPtr<UDataTable> VRHeadsetProfiles = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Data/DT_MMOVRHeadsetProfiles.DT_MMOVRHeadsetProfiles")));
 
 	// ---- Locomotion -----------------------------------------------------------------------
 
