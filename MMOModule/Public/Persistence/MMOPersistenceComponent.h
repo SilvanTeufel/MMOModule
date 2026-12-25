@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Core/MMOTypes.h"
+#include "Persistence/MMORoster.h"
 #include "MMOPersistenceComponent.generated.h"
 
 class AMMOPlayerCharacter;
@@ -54,6 +55,35 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MMO|Persistence")
 	void LoadNow();
 
+	/** Client -> server, once: the secret of UMMOLocalIdentity. Only its hash is kept. */
+	UFUNCTION(Server, Reliable)
+	void Server_Identify(const FString& Secret);
+
+	/** The characters of this account, known to the owning client. Empty while nothing is saved, or without the list. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Persistence") const FMMORoster& GetRoster() const { return Roster; }
+	/** The one that is being played. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Persistence") FGuid GetCharacterId() const { return PlayingId; }
+	/** Why the character cannot be changed right now, for the player to read. Empty = it can. */
+	FText WhyStay() const;
+
+	/** While a test plays: every character is new and nothing is written. Same as -MMONoSave. */
+	static void SetSwitchedOff(bool bOff);
+
+	/** Saves this character, and comes back into the world with the other one. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_PlayCharacter(const FGuid& Id);
+	/** Creates a character and plays it. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_NewCharacter(const FString& Name);
+	/** Off the list. The file stays on the server, an administrator can bring the character back. Not the one being played. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_DeleteCharacter(const FGuid& Id);
+	/** The one being played. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_RenameCharacter(const FString& Name);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** File name of this character, for administrators. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Persistence")
+	FString GetSlotName() const;
+
 	/** True once a load attempt has completed (whether or not a save existed). */
 	UFUNCTION(BlueprintPure, Category = "MMO|Persistence")
 	bool HasLoaded() const { return bLoaded; }
@@ -80,6 +110,32 @@ private:
 	void ApplyState(const FMMOCharacterState& State);
 
 	void HandleLoaded(bool bSuccess, const FMMOCharacterState& State);
+
+	void HandleRoster(const FMMORoster& Loaded);
+	/** Server: brings the line of this character up to date and writes the list if it matters. */
+	void UpdateRoster(bool bWrite);
+	void ShowName(const FString& Name);
+	/** Server: everything is written, this client begins anew with the chosen character. */
+	void Reenter(const FGuid& Id);
+	UFUNCTION(Client, Reliable) void Client_Reenter();
+	UFUNCTION(Client, Reliable) void Client_Refused(const FText& Why);
+
+	UPROPERTY(Replicated) FMMORoster Roster;
+	UPROPERTY(Replicated) FGuid PlayingId;
+	/** The account: its id is that of the first character. */
+	FGuid AccountGuid;
+	/** The character comes from a ticket or a backend, there is nothing to choose here. */
+	bool bGivenCharacter = false, bRosterKnown = false;
+
+	/** Client: sends the identity as soon as the pawn is ours. */
+	void Identify();
+	/** Server: the same character is online elsewhere. The newer login keeps it. */
+	void TakeOver();
+
+	FTimerHandle IdentifyTimer;
+	FGuid ClaimedId;
+	bool bLoading = false, bReplaced = false;
+	int32 Waits = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UObject> ProviderObject;

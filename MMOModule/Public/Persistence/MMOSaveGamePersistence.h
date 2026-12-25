@@ -8,16 +8,17 @@
 #include "MMOSaveGamePersistence.generated.h"
 
 /**
- * Development / single-player persistence: character state in USaveGame files on disk.
+ * Character states in files on the server, one per character, with backups.
  *
- * This is the "SaveGame for development" implementation IMMOPersistenceProvider was designed for.
- * LoadCharacter / SaveCharacter are the whole job here; the file I/O is synchronous but each call
- * still fires its callback (so callers are written the async way from day one and swapping in the
- * HTTP provider is a settings change, not a rewrite). One slot per character key.
+ * Writing happens on another thread, one after the other, so a save never costs a frame and a load always sees the
+ * save before it. A file is written next to the old one and then takes its place: a crash in the middle leaves the
+ * old state. Every file carries a checksum. If it does not match, the newest intact backup is loaded instead.
  *
- * The cross-zone half of the interface (RequestHandoff / RedeemTicket / ReportPopulation) is a
- * multi-zone backend concern with no meaning for local files — those honestly report failure /
- * no-op rather than pretending, so a caller can detect that this provider is single-zone only.
+ * Good for one server process per zone. Several processes that share characters, or a web shop, want a database: that
+ * is another IMMOPersistenceProvider. The cross-zone half of the interface (RequestHandoff, RedeemTicket,
+ * ReportPopulation) has no meaning for local files and honestly reports failure.
+ *
+ * On the server's console: MMO.Save.Backups <slot>, MMO.Save.Restore <slot> <number>.
  */
 UCLASS(BlueprintType)
 class MMOMODULE_API UMMOSaveGamePersistence : public UObject, public IMMOPersistenceProvider
@@ -28,10 +29,20 @@ public:
 	// IMMOPersistenceProvider
 	virtual void LoadCharacter(const FMMOCharacterKey& Key, FOnMMOCharacterLoaded OnLoaded) override;
 	virtual void SaveCharacter(const FMMOCharacterState& State, FOnMMOSaved OnSaved) override;
+	virtual void LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded) override;
+	virtual void SaveRoster(const FMMOCharacterKey& Account, const FMMORoster& Roster) override;
 	virtual void RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady) override;
 	virtual void RedeemTicket(const FGuid& Ticket, FOnMMOTicketRedeemed OnRedeemed) override;
 	virtual void ReportPopulation(FName ZoneId, int32 LayerIndex, int32 PlayerCount) override;
 
 	/** Deterministic slot name for a character key (stable across sessions so a save reloads). */
 	static FString SlotNameFor(const FString& AccountId, const FGuid& CharacterId);
+
+	static FString FileOf(const FString& Slot);
+	/** Newest first. */
+	static TArray<FString> FindBackups(const FString& Slot);
+	/** Puts a backup in the place of the current file, which becomes a backup itself. The character must not be online. */
+	static bool RestoreBackup(const FString& Slot, const FString& File);
+	/** Waits until everything is on disk. */
+	static void Flush();
 };

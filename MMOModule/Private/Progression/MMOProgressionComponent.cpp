@@ -160,13 +160,14 @@ void UMMOProgressionComponent::ShareQuestKillsWithParty(int32 Count, const AUnit
 		}
 		if (UMMOQuestComponent* MemberQuests = Member->GetQuests())
 		{
-			MemberQuests->AdvanceKillQuests(Count);
+			MemberQuests->AdvanceKillQuests(Count, Victim);
 		}
 	}
 }
 
 void UMMOProgressionComponent::MarkEngaged(AUnitBase* Unit)
 {
+	if (AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner())) { Player->MarkFight(); }
 	if (!Unit || Unit == GetOwner() || !GetOwner()->HasAuthority() || !Unit->Attributes || Unit->Attributes->GetHealth() <= 0.f)
 	{
 		return;
@@ -211,14 +212,18 @@ void UMMOProgressionComponent::CreditKill(const AUnitBase* Victim)
 	{
 		return;
 	}
-	GrantXP(XPPerKill);
-	ShareXPWithParty(XPPerKill, Victim);
+	// Stronger ones teach more; what is far below the own level hardly anything.
+	const int32 Above = Victim ? FMath::Max(1, Victim->GetCharacterLevel()) - 1 : 0;
+	const int32 XP = FMath::Max(1, FMath::RoundToInt(XPPerKill * (1.f + 0.15f * Above) * (Level - Above > 6 ? 0.25f : 1.f)));
+	GrantXP(XP);
+	ShareXPWithParty(XP, Victim);
+	if (UMMOQuestComponent* Quests = Player->GetQuests()) { Quests->AdvanceKillQuests(1, Victim); }
 	ShareQuestKillsWithParty(1, Victim);
-	OnKillsCredited.Broadcast(1); // own quests and achievements
+	OnKillsCredited.Broadcast(1); // achievements
 
 	if (UWeaponComponent* Wallet = GoldPerKill > 0 ? Player->GetWeaponComponent() : nullptr)
 	{
-		Wallet->AddGold(GoldPerKill);
+		Wallet->AddGold(FMath::RoundToInt(GoldPerKill * (1.f + 0.1f * Above)));
 	}
 
 	// One drop per kill and party, however many of its members fought the victim.

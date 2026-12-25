@@ -80,6 +80,8 @@ public:
 	 */
 	void Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const;
 
+	/** Not seen while both hands are busy with something else. */
+	void SetWeaponHidden(bool bHidden);
 	/** Put on once when the character starts without a saved game. The rest goes into the bag. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
 	TArray<FName> StartItems;
@@ -139,6 +141,9 @@ public:
 	/** Look up a full item definition by id (empty ItemId if unknown). */
 	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
 	FMMOItemDef GetItemDef(FName ItemId) const { return LookupItem(ItemId); }
+
+	/** For tests: what was last heard. */
+	EMMOEquipSound GetLastSound() const { return LastSound; }
 
 	/** Equipped item ids, one per slot (index = (int)slot; None = empty). For persistence. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
@@ -222,6 +227,8 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> VisualComps;
 	TArray<FName> DressedIds;
+	void PlayChangeSound(const USceneComponent& Where);
+	EMMOEquipSound LastSound = EMMOEquipSound::Auto;
 	/** New meshes appear bit by bit. */
 	float PartsFade = 1.f;
 
