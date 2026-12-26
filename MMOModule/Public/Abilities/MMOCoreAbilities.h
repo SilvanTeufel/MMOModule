@@ -17,7 +17,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Ability") float Damage = 45.f;
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Ability") float MaxRange = 2500.f;
 
-	virtual bool CanUse(const AMMOPlayerCharacter& Caster, const AActor* Target, FText& OutWhy) const override { return CheckEnemy(Caster, Target, MaxRange, OutWhy); }
 	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 };
@@ -43,7 +42,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Ability") float Damage = 40.f;
 	UPROPERTY(EditDefaultsOnly, Category = "MMO|Ability") float MeleeReach = 300.f;
 
-	virtual bool CanUse(const AMMOPlayerCharacter& Caster, const AActor* Target, FText& OutWhy) const override { return CheckEnemy(Caster, Target, MeleeReach, OutWhy); }
 	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
 };

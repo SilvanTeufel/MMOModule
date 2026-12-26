@@ -79,7 +79,20 @@ public:
 	static void GatherHostilesInRadius(const UObject* WorldContext, const AActor* Caster,
 		const FVector& Center, float Radius, TArray<AActor*>& OutTargets);
 
-	/** True if Target is non-null, alive, and within MaxRange of Caster (0 range = unlimited). */
+	/** From Point to the edge of the body of Unit: who stands with one leg in the fire burns. */
+	static double DistanceToBody(const FVector& Point, const AActor& Unit, double HalfHeight = 0.0);
+
+	/**
+	 * The first living enemy in this direction within Range, with a clear way to it. Generous like the hand of a good
+	 * archer: a little beside is still a hit, and who looks down at the ground still hits who stands ahead. OutEnd is
+	 * where a missile ends: at the enemy, at the first wall or the ground, or in the air at the end of its range.
+	 */
+	static AActor* FindInDirection(const AMMOPlayerCharacter& Caster, const FVector& Direction, float Range, FVector& OutEnd);
+
+	/** The selected enemy if it is within Range. Otherwise whoever is that way, and without one where the camera looks. */
+	static AActor* ResolveTarget(const AMMOPlayerCharacter& Caster, AActor* Selected, float Range, FVector& OutEnd);
+
+	/** True if the body of Target reaches into MaxRange of Caster (0 range = unlimited). */
 	static bool IsInRange(const AActor* Caster, const AActor* Target, float MaxRange);
 
 	/** True if Target is an enemy of Caster (different, non-allied team) and has Health > 0. */
@@ -95,9 +108,6 @@ public:
 	static void ApplyDamageAfter(AActor* Target, float Damage, AActor* Instigator, float Seconds);
 
 protected:
-	/** Selected, hostile, close enough. */
-	static bool CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy);
-
 	/** Server: tell everybody around what to show, and return after how many seconds it hits. */
 	float Launch(AMMOPlayerCharacter& Caster, AActor* Target, const FVector& Location) const;
 

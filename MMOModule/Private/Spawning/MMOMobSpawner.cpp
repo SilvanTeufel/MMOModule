@@ -124,6 +124,29 @@ void AMMOMobSpawner::Refill()
 	}
 }
 
+namespace
+{
+	void ApplyMobValues(AUnitBase& Unit, int32 Level)
+	{
+		UAttributeSetBase* A = Unit.Attributes;
+		if (!A) { return; }
+		const UMMOModuleSettings& Settings = *UMMOModuleSettings::Get();
+		const FMMOMobValues* Values = nullptr;
+		for (const UClass* Type = Unit.GetClass(); Type && !Values; Type = Type->GetSuperClass()) { Values = Settings.MobValues.Find(FSoftClassPath(Type)); }
+		const FMMOMobValues Own{ A->GetMaxHealth(), A->GetAttackDamage(), A->GetShield() }; // of the class
+		const FMMOMobValues& Base = Values ? *Values : Own;
+		const int32 Above = FMath::Max(0, Level - 1);
+		const float Health = Base.Health * Settings.MobHealthFactor * (1.f + Settings.MobHealthPerLevel * Above);
+		A->SetAttributeMaxHealth(Health);
+		A->SetAttributeHealth(Health);
+		A->SetAttributeAttackDamage(Base.Damage * Settings.MobDamageFactor * (1.f + Settings.MobDamagePerLevel * Above));
+		if (!Values) { return; }
+		A->SetAttributeMaxShield(Base.Shield);
+		A->SetAttributeShield(Base.Shield);
+		if (Base.Shield <= 0.f) { A->SetAttributeShieldRegeneration(0.f); }
+	}
+}
+
 AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
 	TEnumAsByte<UnitData::EState> State, float LeashRadius, const FVector& Home, float AggroRadius, int32 Level)
 {
@@ -160,13 +183,9 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	UGameplayStatics::FinishSpawningActor(Unit, Xf);
 
 	Unit->InitializeAttributes();
-	if (Level > 1 && Unit->Attributes)
-	{
-		const float Health = Unit->Attributes->GetMaxHealth() * (1.f + 0.14f * (Level - 1));
-		Unit->Attributes->SetAttributeMaxHealth(Health);
-		Unit->Attributes->SetAttributeHealth(Health);
-		Unit->Attributes->SetAttributeAttackDamage(Unit->Attributes->GetAttackDamage() * (1.f + 0.1f * (Level - 1)));
-	}
+	ApplyMobValues(*Unit, Level);
+	// The host sets the attributes to those of the class once more when the entity comes into being, a moment from now.
+	Unit->RunAfterAttributeInit([Weak = TWeakObjectPtr<AUnitBase>(Unit), Level]() { if (AUnitBase* Mob = Weak.Get()) { ApplyMobValues(*Mob, Level); } });
 	Unit->SetLevelData(0, FMath::Max(1, Level), 0, 0, 0, 0);
 	GameMode->AddUnitIndexAndAssignToAllUnitsArray(Unit); // assigns replicated UnitIndex + registers
 	// Not AUnitBase::ScheduleDelayedNavigationUpdate: its timer does not notice when the unit is gone by then.

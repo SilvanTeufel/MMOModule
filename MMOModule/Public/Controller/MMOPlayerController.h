@@ -75,6 +75,9 @@ public:
 	/** What the key does, also for the buttons of the menu. */
 	void RunCommand(EMMOCommand Command);
 
+	/** An attack turns the character to the selected enemy, or to where the camera looks, and then goes off. */
+	void UseAbility(int32 Slot);
+
 	/** The next key pressed is bound to this command. Escape cancels. */
 	void WaitForKey(EMMOCommand Command);
 	/** The command waiting for a key, or Count. */

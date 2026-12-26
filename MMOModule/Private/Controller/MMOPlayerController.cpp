@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/MMOPlayerController.h"
+#include "Abilities/MMOGameplayAbility.h"
 #include "StereoRendering.h"
 #include "Classes/MMOClassComponent.h"
 #include "Status/MMOStatusComponent.h"
@@ -560,7 +561,7 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 		}
 		break;
 	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5: case EMMOCommand::Ability6: case EMMOCommand::Ability7: case EMMOCommand::Ability8:
-		Me->ActivateAbilitySlot(int32(Command) - int32(EMMOCommand::Ability1) + GetAbilityBar() * UMMOClassData::MaxSpells);
+		UseAbility(int32(Command) - int32(EMMOCommand::Ability1) + GetAbilityBar() * UMMOClassData::MaxSpells);
 		break;
 	case EMMOCommand::SwitchBar:    SwitchAbilityBar(); break;
 	case EMMOCommand::Map:          if (Hud) { Hud->ToggleMap(); } break;
@@ -578,6 +579,30 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 	case EMMOCommand::Duel:         if (Me->GetDuel()) { Me->GetDuel()->Server_ChallengeNearest(); } break;
 	default: break; // movement is read every frame
 	}
+}
+
+void AMMOPlayerController::UseAbility(int32 Slot)
+{
+	if (!MMOCharacter) { return; }
+	const FMMOSpell* Spell = MMOCharacter->GetSpellInfo(Slot);
+	const bool bAttack = Spell ? !Spell->IsFriendly() && Spell->Shape != EMMOSpellShape::Self && Spell->Shape != EMMOSpellShape::AroundCaster
+		: Slot < UMMOClassData::MaxSpells && MMOCharacter->GetAbilityInfo(Slot) != nullptr;
+	const FVector2f Keys = GetMoveKeys();
+	if (bAttack && !bInHeadset && !MMOCharacter->IsMMODead() && !MMOCharacter->IsIncapacitated())
+	{
+		// Nobody strikes over the shoulder. The camera stays where it is for the moment and follows.
+		const AActor* Target = MMOCharacter->GetCurrentTarget();
+		const bool bFoe = UMMOGameplayAbility::IsHostile(MMOCharacter, Target);
+		const float Seen = Heading + Orbit;
+		const float Wanted = bFoe ? float((Target->GetActorLocation() - MMOCharacter->GetActorLocation()).Rotation().Yaw) : Seen;
+		// Who is walking keeps the way: the keys are relative to the body.
+		if (!bSteering && Keys.IsNearlyZero() && FMath::Abs(FRotator::NormalizeAxis(Wanted - Heading)) > (bFoe ? 35.f : 2.f))
+		{
+			Heading = FRotator::NormalizeAxis(Wanted);
+			Orbit = FRotator::NormalizeAxis(Seen - Heading);
+		}
+	}
+	MMOCharacter->ActivateAbilitySlot(Slot);
 }
 
 void AMMOPlayerController::AcceptInvitation()

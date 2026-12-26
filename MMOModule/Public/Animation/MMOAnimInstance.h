@@ -61,6 +61,9 @@ public:
 	/** The way down from an animal. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimMontage> MountDown;
 
+	/** Blows with a turn of the whole body. The legs take part even while walking, until the turn is over. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TArray<TObjectPtr<UAnimMontage>> Spins;
+
 	/** Ground speed in cm/s at which the feet do not slide. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float WalkSpeed = 237.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float RunSpeed = 522.f;
@@ -90,6 +93,11 @@ public:
 	EMMOAction GetAction() const { return Action; }
 	const UAnimSequence* GetBase() const { return Base; }
 	bool IsFlinching() const { return Flinch != nullptr; }
+	/** For tests: how far the feet are turned against the body, whether one of them is in the air, how far the head is turned. */
+	FVector2f GetFeetYaw() const { return FVector2f(Feet[0].Yaw, Feet[1].Yaw); }
+	bool IsFootDown(int32 Side) const { return Side != Stepping; }
+	int32 GetStepsOnSpot() const { return NumSteps; }
+	FRotator GetHeadLook() const { return FRotator(LookPitch, LookYaw, 0.f); }
 	/** Keeps the ready stance for a while. */
 	void MarkFight() { FightSeconds = 0.f; }
 
@@ -128,6 +136,29 @@ private:
 	bool bWholeBody = false;
 	/** Sits on an animal and moves with its gait. */
 	bool bRides = false;
+
+	/**
+	 * Turning on the spot: a foot stays on the ground where it is while the body turns above it, until it is time for a step.
+	 * That fits every speed of turning and every stance, and no clip has to be made for it.
+	 */
+	struct FFoot
+	{
+		float Yaw = 0.f; // of the foot around the body, against where the pose has it. Degrees to the right.
+		float From = 0.f;
+		float Lift = 0.f;
+	};
+	FFoot Feet[2];
+	int32 Stepping = INDEX_NONE;
+	float StepAlpha = 0.f, StepGoal = 0.f, TurnSpeed = 0.f, LastYaw = 0.f, StillSeconds = 0.f;
+	int32 NumSteps = 0;
+	bool bHasYaw = false;
+	void UpdateFeet(float Yaw, bool bStands, float DeltaSeconds);
+
+	/** Head and chest towards what the player looks at. */
+	float LookYaw = 0.f, LookPitch = 0.f, LookChest = 0.f;
+	/** How much the legs belong to the montage, whatever the body is doing. */
+	float SpinWeight = 0.f;
+	bool bSpin = false;
 
 	/** VR: where the hands are, relative to the mesh, and how far the arms have already gone there. */
 	FTransform Hands[2];

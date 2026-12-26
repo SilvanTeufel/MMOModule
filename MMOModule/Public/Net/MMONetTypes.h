@@ -5,6 +5,26 @@
 #include "CoreMinimal.h"
 #include "MMONetTypes.generated.h"
 
+/** Where somebody looks, relative to the body. Three degrees are close enough for a head. */
+USTRUCT()
+struct FMMOLook
+{
+	GENERATED_BODY()
+
+	UPROPERTY() int8 Yaw = 0;
+	UPROPERTY() int8 Pitch = 0;
+
+	static FMMOLook Pack(const FRotator& R)
+	{
+		FMMOLook L;
+		L.Yaw = int8(FMath::Clamp(FMath::RoundToInt32(FRotator::NormalizeAxis(R.Yaw) / 3.0), -60, 60));
+		L.Pitch = int8(FMath::Clamp(FMath::RoundToInt32(FRotator::NormalizeAxis(R.Pitch) / 3.0), -30, 30));
+		return L;
+	}
+	FRotator Unpack() const { return FRotator(Pitch * 3.0, Yaw * 3.0, 0.0); }
+	bool operator==(const FMMOLook& O) const { return Yaw == O.Yaw && Pitch == O.Pitch; }
+};
+
 /**
  * One input step, client -> server.
  *

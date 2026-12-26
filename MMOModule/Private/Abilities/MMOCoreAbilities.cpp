@@ -33,11 +33,11 @@ void UMMOProjectileAbility::ActivateAbility(const FGameplayAbilitySpecHandle Han
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
-	AActor* Target = GetTargetActor(ActorInfo);
-	FText Unused;
-	if (Caster && CanUse(*Caster, Target, Unused))
+	if (Caster)
 	{
-		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, Target->GetActorLocation()));
+		FVector End;
+		AActor* Target = ResolveTarget(*Caster, GetTargetActor(ActorInfo), MaxRange, End);
+		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, End));
 	}
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }
@@ -79,11 +79,11 @@ void UMMOMeleeAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, 
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 	AMMOPlayerCharacter* Caster = GetMMOCaster(ActorInfo);
-	AActor* Target = GetTargetActor(ActorInfo);
-	FText Unused;
-	if (Caster && CanUse(*Caster, Target, Unused))
+	if (Caster)
 	{
-		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, Target->GetActorLocation()));
+		FVector End;
+		AActor* Target = ResolveTarget(*Caster, GetTargetActor(ActorInfo), MeleeReach, End);
+		ApplyDamageAfter(Target, Damage, Caster, Launch(*Caster, Target, End));
 	}
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }

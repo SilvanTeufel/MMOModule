@@ -20,6 +20,19 @@ enum class EMMOQuestTextMode : uint8
 	LocalLLM
 };
 
+/** What a mob of level 1 has. */
+USTRUCT(BlueprintType)
+struct FMMOMobValues
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "1")) float Health = 150.f;
+	/** Per blow or shot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "0")) float Damage = 10.f;
+	/** Any shield, however small, swallows a whole blow, and nothing on the screen shows it. So usually none. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "0")) float Shield = 0.f;
+};
+
 /**
  * Project settings for the MMO layer. Project Settings -> Plugins -> MMO Module.
  */
@@ -29,6 +42,20 @@ class MMOMODULE_API UMMOModuleSettings : public UDeveloperSettings
 	GENERATED_BODY()
 
 public:
+	UMMOModuleSettings()
+	{
+		auto Mob = [this](const TCHAR* Name, float Health, float Damage)
+		{
+			FMMOMobValues Values;
+			Values.Health = Health;
+			Values.Damage = Damage;
+			MobValues.Add(FSoftClassPath(FString::Printf(TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_%s.BP_MMOMob_%s_C"), Name, Name)), Values);
+		};
+		Mob(TEXT("Wolf"), 150.f, 9.f);
+		Mob(TEXT("Bandit"), 120.f, 14.f);
+		Mob(TEXT("Waldschrecken"), 300.f, 9.f);
+	}
+
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 
 	// ---- Zone -----------------------------------------------------------------------------
@@ -54,6 +81,22 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (ClampMin = "0", Units = "cm"))
 	float MobSleepRadius = 10000.f;
+
+	/** Health and damage of the mobs at level 1. A class that is not listed keeps what its own effects say. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs")
+	TMap<FSoftClassPath, FMMOMobValues> MobValues;
+
+	/** Difficulty for all mobs together, listed or not. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0.05", ClampMax = "20"))
+	float MobHealthFactor = 1.f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", ClampMax = "20"))
+	float MobDamageFactor = 1.f;
+
+	/** What every level above the first adds, as a part of the value at level 1. A player gains about an eighth of health per level. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", ClampMax = "2"))
+	float MobHealthPerLevel = 0.09f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", ClampMax = "2"))
+	float MobDamagePerLevel = 0.06f;
 
 	// ---- Replication ----------------------------------------------------------------------
 

@@ -307,6 +307,14 @@ public:
 	/** Client entry: request activation of ability-bar slot (0-based). Hops to the server. */
 	void ActivateAbilitySlot(int32 Slot);
 
+	/** The camera usually looks down this much from behind the shoulder. That counts as straight ahead. */
+	static constexpr float NeutralViewPitch = -14.f;
+	/** Where the camera looks, with NeutralViewPitch taken out. On the owner and on the server exact, elsewhere roughly. */
+	FRotator GetAim() const;
+	FVector GetAimDirection() const { return GetAim().Vector(); }
+	/** The same, relative to the body: yaw to the right, pitch upwards. For the head. */
+	FRotator GetLook() const;
+
 	// ---- Action-bar queries (for the HUD) ----------------------------------------------------
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
@@ -715,7 +723,17 @@ protected:
 
 	/** Server-authoritative ability-bar activation. */
 	UFUNCTION(Server, Reliable)
-	void Server_ActivateAbilitySlot(int32 Slot);
+	void Server_ActivateAbilitySlot(int32 Slot, uint16 AimYaw, uint16 AimPitch);
+
+	UFUNCTION(Server, Unreliable) void Server_SetLook(FMMOLook NewLook);
+	/** For everybody but the owner, who has a camera. */
+	UPROPERTY(Replicated) FMMOLook ViewLook;
+	FMMOLook LookSent;
+	double LookSentAt = 0.0;
+	/** Server: where the camera looked when the key was pressed, and how long that is still the truth. */
+	FRotator PressedAim = FRotator::ZeroRotator;
+	double PressedUntil = 0.0;
+	void UpdateLook();
 
 	UFUNCTION()
 	void OnRep_CurrentTarget();
