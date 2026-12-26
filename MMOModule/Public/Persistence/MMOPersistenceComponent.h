@@ -108,6 +108,7 @@ private:
 
 	/** Apply a loaded state to the live character (server). */
 	void ApplyState(const FMMOCharacterState& State);
+	void GiveStartPotions();
 
 	void HandleLoaded(bool bSuccess, const FMMOCharacterState& State);
 

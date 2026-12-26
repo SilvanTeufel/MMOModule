@@ -57,11 +57,11 @@ void AMMOHUD::Tile(UMaterialInterface* Material, float X, float Y, float W, floa
 	Canvas->DrawItem(Item);
 }
 
-void AMMOHUD::Picture(UTexture* Texture, float X, float Y, float W, float H)
+void AMMOHUD::Picture(UTexture* Texture, float X, float Y, float W, float H, const FLinearColor& Color)
 {
 	if (Texture && Texture->GetResource() && Canvas)
 	{
-		FCanvasTileItem Item(FVector2D(X, Y) * UnitScale, Texture->GetResource(), FVector2D(W, H) * UnitScale, FLinearColor::White);
+		FCanvasTileItem Item(FVector2D(X, Y) * UnitScale, Texture->GetResource(), FVector2D(W, H) * UnitScale, Color);
 		Item.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(Item);
 	}
@@ -99,6 +99,14 @@ void AMMOHUD::Box(const FString& Name, float X, float Y, float W, float H, int32
 void AMMOHUD::Icon(EMMOIcon Symbol, float X, float Y, float Size, const FLinearColor& Color, bool bGrey)
 {
 	if (IconMaterial) { Tile(IconMaterial, X, Y, Size, Size, Color, int32(Symbol), bGrey ? 1 : 0); }
+}
+
+void AMMOHUD::AbilityIcon(UTexture2D* Texture, uint8 Symbol, float X, float Y, float Size, const FLinearColor& Color, bool bGrey)
+{
+	// A picture fills the slot, a symbol needs air around it.
+	const float More = Size * 0.09f;
+	if (Texture && Texture->GetResource()) { Picture(Texture, X - More, Y - More, Size + 2.f * More, Size + 2.f * More, bGrey ? FLinearColor(0.3f, 0.3f, 0.36f) : FLinearColor::White); }
+	else { Icon(EMMOIcon(Symbol), X, Y, Size, Color, bGrey); }
 }
 
 EMMOIcon MMOWeaponIcon(EMMOWeaponStyle Style)

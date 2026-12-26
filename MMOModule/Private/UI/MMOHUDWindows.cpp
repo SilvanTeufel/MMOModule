@@ -30,6 +30,7 @@
 #include "Trade/MMOTradeComponent.h"
 #include "UI/MMOHUDText.h"
 #include "UI/MMOLanguage.h"
+#include "UI/MMOLook.h"
 #include "UI/MMOIcons.h"
 #include "UI/MMOPreviewStage.h"
 
@@ -437,7 +438,7 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 	{
 		const FMMOSpell& Spell = Data->Spells[i];
 		Tile(SlotMaterial, X + i * SpellW, Y, 40.f, 40.f, Data->Color * 0.7f, 2);
-		Icon(EMMOIcon(Spell.Symbol), X + i * SpellW + 5.f, Y + 5.f, 30.f, Spell.Color);
+		AbilityIcon(Spell.Icon, Spell.Symbol, X + i * SpellW + 5.f, Y + 5.f, 30.f, Spell.Color);
 		Text(Fit(Spell.DisplayName.ToString(), 9.5f, SpellW - 52.f, true), X + i * SpellW + 46.f, Y + 12.f, 9.5f, FLinearColor(0.9f, 0.88f, 0.82f), 0.f, true);
 	}
 
@@ -858,7 +859,7 @@ void AMMOHUD::DrawMenu()
 		{ EMMOCommand::Trade, EMMOIcon::Trade }, { EMMOCommand::Duel, EMMOIcon::Duel }, { EMMOCommand::ViewMode, EMMOIcon::Eye } };
 	const float BW = 250.f, BH = 40.f, Gap = 8.f;
 	const int32 Rows = (UE_ARRAY_COUNT(Entries) + 1) / 2;
-	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 5) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
+	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 6) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
 	Window(Say(NSLOCTEXT("MMOHUD", "Menu", "Menu")), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_toggle"));
 	float RowY = Y + 60.f;
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Entries); ++i)
@@ -877,6 +878,7 @@ void AMMOHUD::DrawMenu()
 	Button(Say(NSLOCTEXT("MMOHUD", "Characters", "Characters")), X + 18.f, RowY, Wide, BH, TEXT("chars_toggle"), Green); RowY += BH + Gap;
 	Button(Say(NSLOCTEXT("MMOHUD", "Controls", "Controls")), X + 18.f, RowY, Wide, BH, TEXT("menu_controls")); RowY += BH + Gap;
 	Button(Say(NSLOCTEXT("MMOHUD", "LanguageN", "Language: {0}"), FMMOLanguage::GetLabel()), X + 18.f, RowY, Wide, BH, TEXT("menu_language")); RowY += BH + Gap;
+	Button(Say(NSLOCTEXT("MMOHUD", "LookN", "Look: {0}"), UMMOLookComponent::GetLabel().ToString()), X + 18.f, RowY, Wide, BH, TEXT("menu_look")); RowY += BH + Gap;
 	Button(Say(NSLOCTEXT("MMOHUD", "Continue", "Continue")), X + 18.f, RowY, Wide, BH, TEXT("menu_toggle")); RowY += BH + Gap;
 	Button(Say(NSLOCTEXT("MMOHUD", "QuitGame", "Quit game")), X + 18.f, RowY, Wide, BH, TEXT("menu_quit"), Red);
 }

@@ -82,6 +82,12 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (ClampMin = "0", Units = "cm"))
 	float MobSleepRadius = 10000.f;
 
+	/** What everybody has with them at first. Characters from before this existed get it once as well. */
+	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
+	int32 StartHealPotions = 5;
+	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
+	int32 StartManaPotions = 5;
+
 	/** Health and damage of the mobs at level 1. A class that is not listed keeps what its own effects say. */
 	UPROPERTY(config, EditAnywhere, Category = "Mobs")
 	TMap<FSoftClassPath, FMMOMobValues> MobValues;
@@ -136,6 +142,10 @@ public:
 	/** And never more than this many skeletal ones, however close they stand. */
 	UPROPERTY(config, EditAnywhere, Category = "Rendering", meta = (ClampMin = "0", ClampMax = "200"))
 	int32 MaxSkeletalPlayers = 25;
+
+	/** Post process that draws the world like an anime. Everybody can turn it off in the menu. */
+	UPROPERTY(config, EditAnywhere, Category = "Rendering")
+	TSoftObjectPtr<class UMaterialInterface> AnimeMaterial = TSoftObjectPtr<class UMaterialInterface>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Effects/M_MMO_Anime.M_MMO_Anime")));
 
 	// ---- Persistence ----------------------------------------------------------------------
 

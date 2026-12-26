@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Visual/MMOEffects.h"
+#include "Abilities/MMOGameplayAbility.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "IXRTrackingSystem.h"
@@ -125,12 +126,14 @@ void UMMOEffectSubsystem::StopCast(const AActor* Caster, FName Key)
 }
 
 void UMMOEffectSubsystem::PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius,
-	bool bWithRelease, bool bWithArea)
+	bool bWithRelease, bool bWithArea, bool bMissed)
 {
 	if (!Visual || !Caster || !(IsNear(Caster->GetActorLocation()) || IsNear(Location))) { return; }
 	if (bWithRelease) { Add(*Visual, EMMOEffectPhase::Release, Caster, Caster->GetActorLocation(), Caster->GetActorRotation(), 0.f, Radius); }
+	if (bMissed) { return; }
 
 	TSharedPtr<FFlight> Flight = MakeShared<FFlight>();
+	Flight->bBody = Target != nullptr;
 	Flight->Visual = Visual;
 	Flight->Caster = Caster;
 	Flight->Target = Target;
@@ -163,6 +166,7 @@ void UMMOEffectSubsystem::PlayShot(const UMMOAbilityVisual* Visual, AActor* Cast
 	Flight->Visual = Visual;
 	Flight->Caster = Caster;
 	Flight->Target = Target;
+	Flight->bBody = Target != nullptr;
 	Flight->From = From;
 	Flight->bFromGiven = true;
 	Flight->To = To;
@@ -173,15 +177,16 @@ void UMMOEffectSubsystem::PlayShot(const UMMOAbilityVisual* Visual, AActor* Cast
 }
 
 void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase Phase, AActor* Anchor, const FVector& Location, const FRotator& Facing,
-	float Seconds, float Radius, const TSharedPtr<FFlight>& Flight, FName Key, const FLinearColor& Tint)
+	float Seconds, float Radius, const TSharedPtr<FFlight>& Flight, FName Key, const FLinearColor& Tint, int32 Bodies)
 {
 	KeepClean(Anchor);
 	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(Anchor);
 	const float Body = Player ? Player->GetBodyScale() : 1.f;
 	for (const FMMOEffectLayer& Layer : Visual.Layers)
 	{
-		if (Layer.Phase != Phase || Live.Num() >= MaxLive) { continue; }
+		if (Layer.Phase != Phase || Live.Num() >= MaxLive || (Bodies > 0 && !Layer.bNeedsBody) || (Bodies < 0 && Layer.bNeedsBody)) { continue; }
 		++Started[int32(Phase)];
+		NumBodies += Layer.bNeedsBody;
 		FLive& Item = Live.AddDefaulted_GetRef();
 		Item.Layer = Layer;
 		if (Tint.A > 0.f) { Item.Layer.Color = Tint * Layer.Color.GetMax(); }
@@ -207,6 +212,19 @@ void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase P
 			Item.Layer.StartScale *= Radius / 50.f;
 			Item.Layer.EndScale *= Radius / 50.f;
 		}
+	}
+}
+
+void UMMOEffectSubsystem::AddBodies(const FFlight& Flight, const FRotator& Facing)
+{
+	const AActor* Caster = Flight.Caster.Get();
+	if (!Caster || !Flight.Visual->Layers.ContainsByPredicate([](const FMMOEffectLayer& Layer) { return Layer.bNeedsBody; })) { return; }
+	TArray<AActor*> Hits;
+	UMMOGameplayAbility::GatherHostilesInRadius(this, Caster, Flight.To, Flight.Radius, Hits);
+	for (int32 i = 0; i < FMath::Min(6, Hits.Num()); ++i)
+	{
+		Add(*Flight.Visual, EMMOEffectPhase::Impact, Hits[i], Hits[i]->GetActorLocation(), Facing, 0.f, 0.f, nullptr, NAME_None, Flight.Tint, 1);
+		Add(*Flight.Visual, EMMOEffectPhase::Area, nullptr, FeetOf(*Hits[i]), Facing, 0.f, 0.f, nullptr, NAME_None, Flight.Tint, 1);
 	}
 }
 
@@ -442,9 +460,10 @@ void UMMOEffectSubsystem::Tick(float DeltaTime)
 			continue;
 		}
 		const FRotator Facing(0.f, (Flight->To - Flight->From).Rotation().Yaw, 0.f);
-		Add(*Flight->Visual, EMMOEffectPhase::Impact, Target, Flight->To, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint);
+		Add(*Flight->Visual, EMMOEffectPhase::Impact, Target, Flight->To, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint, Flight->bBody ? 0 : -1);
 		const FVector Ground = Target ? FeetOf(*Target) : Flight->To;
-		if (Flight->bArea) { Add(*Flight->Visual, EMMOEffectPhase::Area, nullptr, Ground, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint); }
+		if (Flight->bArea) { Add(*Flight->Visual, EMMOEffectPhase::Area, nullptr, Ground, Facing, 0.f, Flight->Radius, nullptr, NAME_None, Flight->Tint, Flight->bBody ? 0 : -1); }
+		if (Flight->bArea && !Flight->bBody && Flight->Radius > 0.f) { AddBodies(*Flight, Facing); }
 		Flights.RemoveAtSwap(i);
 	}
 

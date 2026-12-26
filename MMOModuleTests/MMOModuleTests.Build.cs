@@ -10,7 +10,7 @@ public class MMOModuleTests : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"Core", "CoreOnline", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "Slate", "SlateCore", "FunctionalTesting",
+			"Core", "CoreOnline", "CoreUObject", "Engine", "RHI", "InputCore", "EnhancedInput", "Slate", "SlateCore", "FunctionalTesting",
 			"MMOModule", "RTSUnitTemplate", "WeaponModule", "GameplayAbilities", "GameplayTags", "GameplayTasks",
 			"MassCore", "MassEntity", "MassCommon", "MassMovement", "MassNavigation", "MassSignals", "MassRepresentation",
 			"MassSpawner", "MassActors", "MassReplication", "NavigationSystem", "NetCore", "ReplicationGraph", "UMG"

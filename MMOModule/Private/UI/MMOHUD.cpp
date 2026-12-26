@@ -37,6 +37,7 @@
 #include "Trade/MMOTradeComponent.h"
 #include "UI/MMOHUDText.h"
 #include "UI/MMOLanguage.h"
+#include "UI/MMOLook.h"
 #include "UI/MMOBestiary.h"
 #include "Components/WidgetComponent.h"
 #include "UI/MMOIcons.h"
@@ -62,6 +63,11 @@ void AMMOHUD::BeginPlay()
 {
 	Super::BeginPlay();
 	FMMOLanguage::Apply();
+	if (!IsRunningDedicatedServer())
+	{
+		UMMOLookComponent* Look = NewObject<UMMOLookComponent>(this, TEXT("Look"));
+		Look->RegisterComponent();
+	}
 }
 
 void AMMOHUD::EndPlay(const EEndPlayReason::Type Reason)
@@ -185,7 +191,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 			if (!Player->GetSlotInfo(Index, Slot)) { continue; }
 			const float X = SX + i * (Small + 4.f), Left = Player->GetAbilityCooldownRemaining(Index);
 			Tile(SlotMaterial, X, Y + 32.f, Small, Small, FLinearColor(0.45f, 0.36f, 0.22f), 2);
-			Icon(EMMOIcon(Slot.Symbol), X + 3.f, Y + 35.f, Small - 6.f, Slot.Color, Left > 0.f || Slot.Count == 0);
+			AbilityIcon(Slot.Icon, Slot.Symbol, X + 3.f, Y + 35.f, Small - 6.f, Slot.Color, Left > 0.f || Slot.Count == 0);
 			if (Slot.Count >= 0) { Text(FString::FromInt(Slot.Count), X + Small - 2.f, Y + 45.f, 8.f, FLinearColor::White, 1.f, true); }
 		}
 		const FString Name = FString::Printf(TEXT("switch_bar_%d"), Bar);
@@ -207,8 +213,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 		const float Glow = 1.4f + 0.5f * FMath::Sin(float(GetWorld()->GetTimeSeconds()) * 6.f);
 		Tile(SlotMaterial, X, Y, Size, Size, bLoaded ? Info->Color * Glow : FLinearColor(0.75f, 0.55f, 0.25f), (IsHovered(Name) || bLoaded ? 1 : 0) + 2 + (bReady ? 0 : 4));
 		Box(Name, X, Y, Size, Size);
-		if (Info && Info->Icon) { Picture(Info->Icon, X + 6.f, Y + 6.f, Size - 12.f, Size - 12.f); }
-		else if (Info) { Icon(EMMOIcon(Info->Symbol), X + 6.f, Y + 6.f, Size - 12.f, Info->Color, !bReady); }
+		if (Info) { AbilityIcon(Info->Icon, Info->Symbol, X + 6.f, Y + 6.f, Size - 12.f, Info->Color, !bReady); }
 
 		const float Left = Player->GetAbilityCooldownRemaining(First + i), Whole = Player->GetAbilityCooldownDuration(First + i), Shared = bPotion ? 0.f : Player->GetGCDRemaining();
 		if (FMath::Max(Left, Shared) > 0.f)
@@ -218,6 +223,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 			if (Left > 0.3f) { Text(FString::Printf(TEXT("%.0f"), FMath::CeilToFloat(Left)), X + Size * 0.5f, Y + 15.f, 18.f, FLinearColor::White, 0.5f, true); }
 		}
 		if (i < UMMOClassData::MaxSpells) { Text(KeyOf(EMMOCommand(int32(EMMOCommand::Ability1) + i)), X + 7.f, Y + 3.f, 9.f, FLinearColor(1.f, 0.9f, 0.55f), 0.f, true); }
+		if (First + i == 0) { Icon(EMMOIcon::Mouse, X + 17.f, Y + 2.f, 15.f, FLinearColor(1.f, 0.9f, 0.55f)); } // a click does the same
 		if (Info && Info->Charges > 0) { Text(FString::FromInt(Info->Charges), X + Size - 8.f, Y + 3.f, 13.f, FLinearColor::White, 1.f, true); }
 		if (Info && Info->Count >= 0) { Text(FString::FromInt(Info->Count), X + Size - 7.f, Y + Size - 22.f, 12.f, Info->Count > 0 ? FLinearColor::White : FLinearColor(1.f, 0.35f, 0.3f), 1.f, true); }
 		if (Info && Info->ManaCost > 0.f) { Text(FString::Printf(TEXT("%.0f"), Info->ManaCost), X + Size - 7.f, Y + Size - 18.f, 8.f, FLinearColor(0.5f, 0.75f, 1.f), 1.f, true); }
@@ -502,7 +508,7 @@ void AMMOHUD::DrawMenuBar(AMMOPlayerCharacter* Player)
 			Icon(EMMOIcon::Dot, X + Size - 18.f, Y - 6.f, 24.f, FLinearColor(0.9f, 0.1f, 0.05f));
 			Text(FString::FromInt(Points), X + Size - 6.f, Y - 3.f, 9.f, FLinearColor::White, 0.5f, true);
 		}
-		if (IsHovered(Name)) { Text(FMMOControls::Info(Command).Label.ToString(), X + Size * 0.5f, Y - 32.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.5f, true); }
+		if (IsHovered(Name)) { Text(bPeople ? Say(NSLOCTEXT("MMOHUD", "Characters", "Characters")) : FMMOControls::Info(Command).Label.ToString(), X + Size * 0.5f, Y - 32.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.5f, true); }
 	}
 	if (Player->GetWeaponComponent()) { Money(Player->GetWeaponComponent()->GetGold(), ViewW - 24.f, Y - 34.f - (bInventoryOpen ? 9999.f : 0.f), 11.f, 1.f); }
 }
@@ -590,6 +596,7 @@ void AMMOHUD::OnEscape()
 	if (Menu == EMenu::Controls) { Menu = EMenu::Main; }
 	else if (Menu == EMenu::Main) { Menu = EMenu::None; }
 	else if (IsAnyWindowOpen()) { CloseWindows(); }
+	else if (AMMOPlayerController* PC = Cast<AMMOPlayerController>(GetOwningPlayerController()); PC && PC->DropTarget()) {}
 	else { Menu = EMenu::Main; }
 }
 
@@ -700,6 +707,7 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 
 	FMMOControls& Controls = FMMOControls::Get();
 	const FString Name = BoxName.ToString();
+	if (Name == TEXT("cmd_map")) { ToggleMap(); return; }
 	if (Name.StartsWith(TEXT("cmd_")))
 	{
 		Menu = EMenu::None;
@@ -707,13 +715,13 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 		return;
 	}
 	if (Name.StartsWith(TEXT("bind_"))) { PC->WaitForKey(EMMOCommand(FCString::Atoi(*Name.RightChop(5)))); return; }
-	if (Name == TEXT("cmd_map")) { ToggleMap(); return; }
 	if (Name.StartsWith(TEXT("switch_bar_"))) { PC->SetAbilityBar(FCString::Atoi(*Name.RightChop(11))); return; }
 	if (Name.StartsWith(TEXT("ability_"))) { const int32 Slot = FCString::Atoi(*Name.RightChop(8)); if (AMMOPlayerController* Mine = Cast<AMMOPlayerController>(PlayerOwner)) { Mine->UseAbility(Slot); } else { Player->ActivateAbilitySlot(Slot); } return; }
 	if (Name == TEXT("menu_toggle"))   { ToggleMenu(); return; }
 	if (Name.StartsWith(TEXT("chars_"))) { OnCharactersClick(Player, Name); return; }
 	if (Name == TEXT("menu_controls")) { Menu = EMenu::Controls; return; }
 	if (Name == TEXT("menu_language")) { FMMOLanguage::Next(); return; }
+	if (Name == TEXT("menu_look"))     { UMMOLookComponent::Next(); return; }
 	if (Name == TEXT("menu_back"))     { Menu = EMenu::Main; PC->WaitForKey(EMMOCommand::Count); return; }
 	if (Name == TEXT("menu_quit"))     { UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false); return; }
 	if (Name == TEXT("ctl_invertx"))   { Controls.bInvertX = !Controls.bInvertX; Controls.Save(); return; }
@@ -780,6 +788,7 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 	else if (Name.StartsWith(TEXT("group_")) && Player->GetGroupFinder())
 	{
 		const TArray<TPair<FName, FText>> Goals = UMMOGroupFinderComponent::GetGoals(GetWorld());
+		if (Goals.IsEmpty()) { return; }
 		const FName Goal = Goals[FMath::Clamp(GroupGoal, 0, Goals.Num() - 1)].Key;
 		UMMOGroupFinderComponent& Finder = *Player->GetGroupFinder();
 		if (Name == TEXT("group_offer")) { Finder.Server_Offer(Goal); }

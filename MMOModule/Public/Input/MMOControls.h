@@ -46,7 +46,7 @@ public:
 	/** Changes with every new binding, so that each player controller knows when to rebuild its input. */
 	int32 GetRevision() const { return Revision; }
 
-	/** The left button turns the camera and selects; Escape always opens the menu. */
+	/** The left button turns the camera, selects and strikes; Escape always opens the menu. */
 	static bool CanBind(const FKey& Key);
 
 private:

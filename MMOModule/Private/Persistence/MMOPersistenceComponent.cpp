@@ -297,6 +297,14 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 	}
 }
 
+void UMMOPersistenceComponent::GiveStartPotions()
+{
+	UWeaponComponent* Wallet = Character ? Character->GetWeaponComponent() : nullptr;
+	if (!Wallet) { return; }
+	Wallet->AddHealPotions(UMMOModuleSettings::Get()->StartHealPotions);
+	Wallet->AddManaPotions(UMMOModuleSettings::Get()->StartManaPotions);
+}
+
 void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 {
 	if (!Character)
@@ -338,6 +346,7 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 			Wallet->AddManaPotions(State.ManaPotions - Wallet->GetManaPotions());
 		}
 	}
+	if (State.SaveVersion < 3) { GiveStartPotions(); }
 	if (UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Q->RestoreQuests(State.Quests); // after inventory so Collect progress recomputes correctly
@@ -444,6 +453,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		const FMMOCharacterEntry* Fresh = Roster.Find(CharacterId);
 		if (Fresh && Character && Character->GetClasses()) { Character->GetClasses()->ChooseClass(Fresh->ClassId); Character->SetRace(Fresh->RaceId); }
 		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); }
+		GiveStartPotions();
 	}
 
 	const FMMOCharacterEntry* Entry = Roster.Find(CharacterId);

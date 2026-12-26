@@ -107,6 +107,8 @@ public:
 	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen || bArenaOpen || bMapOpen || bGroupsOpen || bContractsOpen || bCharactersOpen; }
 
 	/** The pointer is over a window or a button, so a click is not meant for the world. */
+	/** Everything that can be clicked in the last picture. */
+	TArray<FName> GetBoxNames() const { TArray<FName> Names; for (const FHUDHitBox& Each : HitBoxMap) { Names.AddUnique(Each.GetName()); } return Names; }
 	bool IsPointerOnUI() const { return bOverPanel || !HoveredBox.IsNone(); }
 
 	/** A short message in the middle of the screen, e.g. why an ability did not work. */
@@ -161,7 +163,7 @@ private:
 
 	// --- Drawing, all in interface units (MMOHUDDraw.cpp) ---
 	void Tile(UMaterialInterface* Material, float X, float Y, float W, float H, const FLinearColor& Color, int32 U = 0, int32 V = -1);
-	void Picture(class UTexture* Texture, float X, float Y, float W, float H);
+	void Picture(class UTexture* Texture, float X, float Y, float W, float H, const FLinearColor& Color = FLinearColor::White);
 	/** Align: 0 left, 0.5 centred, 1 right. Returns the width. */
 	float Text(const FString& String, float X, float Y, float Size, const FLinearColor& Color = FLinearColor::White, float Align = 0.f, bool bBold = false);
 	float TextWidth(const FString& String, float Size, bool bBold = false) const;
@@ -170,6 +172,8 @@ private:
 	void Box(const FString& Name, float X, float Y, float W, float H, int32 Priority = 1);
 	bool IsHovered(const FString& Name) const { return HoveredBox == FName(*Name); }
 	void Icon(EMMOIcon Symbol, float X, float Y, float Size, const FLinearColor& Color = FLinearColor::White, bool bGrey = false);
+	/** The picture of an ability, or its symbol while it has none. */
+	void AbilityIcon(class UTexture2D* Texture, uint8 Symbol, float X, float Y, float Size, const FLinearColor& Color, bool bGrey = false);
 	void ItemIcon(const FMMOItemDef& Item, float X, float Y, float Size);
 	void Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Color, const FString& Label = FString());
 	/** Background of a window. It keeps clicks from reaching the world and carries title and close button. */

@@ -307,6 +307,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateClimb();
+	StandOnGround(DeltaSeconds);
 	if (bMoveParamsDirty) { RefreshMoveParams(); }
 
 	// Role-gated, matching IsPredictingPawn: an AutonomousProxy predicts and sends; a SimulatedProxy
@@ -815,7 +816,7 @@ void AMMOPlayerCharacter::Multicast_Spell_Implementation(uint8 Class, uint8 Inde
 			Shown = Look.Shots;
 		}
 	}
-	if (Shown == 0) { Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay, Flight(Location), Look.Radius); }
+	if (Shown == 0) { Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay, Flight(Location), Look.Radius, true, true, Spell.FlightSpeed <= 0.f); }
 	if (Anim) { Anim->PlayBodyMontage(NextMontage(*Visual, Style), false); }
 }
 
@@ -840,7 +841,8 @@ void AMMOPlayerCharacter::Multicast_Ability_Implementation(int8 Slot, EMMOAbilit
 		break;
 	case EMMOAbilityEvent::Release:
 		Effects->StopCast(this);
-		Effects->PlayRelease(Visual, this, Target, Location, Ability ? Ability->HitDelay : BasicHitDelay, Seconds, Ability ? Ability->GetEffectRadius() : 0.f);
+		Effects->PlayRelease(Visual, this, Target, Location, Ability ? Ability->HitDelay : BasicHitDelay, Seconds, Ability ? Ability->GetEffectRadius() : 0.f,
+			true, true, !Target && Seconds <= 0.f && Slot >= 0 && Ability && Ability->FlightSpeed <= 0.f);
 		if (Anim)
 		{
 			Anim->StopLoop();
@@ -2080,6 +2082,32 @@ void AMMOPlayerCharacter::UpdateClimb()
 		if (Alpha < 1.f) { GetMesh()->SetWorldLocationAndRotation(Shown.GetLocation(), Shown.GetRotation()); }
 		else { GetMesh()->SetRelativeTransform(StandingMesh); SteppedOffAt = -1.0; }
 	}
+}
+
+void AMMOPlayerCharacter::StandOnGround(float DeltaSeconds)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	if (GetNetMode() == NM_DedicatedServer || !Body || Mount || SteppedOffAt >= 0.0) { ShownDrop = 0.f; return; }
+	if (!bStandingKnown) { StandingMesh = Body->GetRelativeTransform(); bStandingKnown = true; }
+	const FVector At = GetActorLocation(), Speed = GetVelocity();
+	const bool bRises = FMath::Abs(Speed.Z) > 100.0 + 0.8 * Speed.Size2D(); // jumps or falls
+	if (bRises || !At.Equals(DropFrom, 0.5))
+	{
+		DropFrom = At;
+		WantedDrop = 0.f;
+		const FVector Feet = At - FVector(0.0, 0.0, GetSimpleCollisionHalfHeight());
+		TArray<FHitResult> Hits;
+		if (!bRises) { GetWorld()->LineTraceMultiByObjectType(Hits, Feet + FVector(0.0, 0.0, 30.0), Feet - FVector(0.0, 0.0, 30.0), FCollisionObjectQueryParams(ECC_WorldStatic)); }
+		for (const FHitResult& Hit : Hits)
+		{
+			if (Hit.bStartPenetrating || !Hit.GetComponent() || Hit.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block) { continue; }
+			WantedDrop = float(Hit.ImpactPoint.Z - Feet.Z);
+			break;
+		}
+	}
+	if (FMath::IsNearlyEqual(ShownDrop, WantedDrop, 0.05f)) { return; }
+	ShownDrop = FMath::FInterpTo(ShownDrop, WantedDrop, DeltaSeconds, 14.f);
+	Body->SetRelativeLocation(StandingMesh.GetLocation() + FVector(0.0, 0.0, ShownDrop));
 }
 
 bool AMMOPlayerCharacter::IsPassenger() const

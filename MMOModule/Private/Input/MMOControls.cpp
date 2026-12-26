@@ -53,6 +53,8 @@ const FMMOCommandInfo& FMMOControls::Info(EMMOCommand Command)
 		{ TEXT("Map"), NSLOCTEXT("MMOHUD", "Map", "Map"), EKeys::M },
 	};
 	static_assert(UE_ARRAY_COUNT(Table) == int32(EMMOCommand::Count));
+	static const FMMOCommandInfo Nothing = { TEXT("None"), FText(), FKey() };
+	if (!ensureMsgf(Command < EMMOCommand::Count, TEXT("No such command: %d"), int32(Command))) { return Nothing; }
 	return Table[int32(Command)];
 }
 

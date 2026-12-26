@@ -469,11 +469,22 @@ void AMMOPlayerController::OnCameraUp()
 	if (!bTurningCamera) { return; }
 	bTurningCamera = false;
 	ReleasePointer();
-	// A short press without moving is a click: select what is there, or nothing.
-	if (!bSteering && CameraTravel < 1.5f && FPlatformTime::Seconds() - CameraDownTime < 0.35 && Targeting)
+	// A short press without moving is a click: the first ability, at whoever is there or in the direction of the camera.
+	if (CameraTravel >= 1.5f || FPlatformTime::Seconds() - CameraDownTime >= 0.35 || !MMOCharacter) { return; }
+	AUnitBase* Unit = bSteering ? nullptr : FindUnitUnderCursor();
+	if (Unit && Targeting)
 	{
-		Targeting->SelectTarget(FindUnitUnderCursor());
+		Targeting->SelectTarget(Unit);
+		if (!UMMOGameplayAbility::IsHostile(MMOCharacter, Unit)) { return; } // a friend is only selected
 	}
+	if (!MMOCharacter->GetMount()) { UseAbility(0, Unit); }
+}
+
+bool AMMOPlayerController::DropTarget()
+{
+	if (!Targeting || !MMOCharacter || !MMOCharacter->GetCurrentTarget()) { return false; }
+	Targeting->SelectTarget(nullptr);
+	return true;
 }
 
 AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
@@ -581,7 +592,7 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 	}
 }
 
-void AMMOPlayerController::UseAbility(int32 Slot)
+void AMMOPlayerController::UseAbility(int32 Slot, const AActor* Clicked)
 {
 	if (!MMOCharacter) { return; }
 	const FMMOSpell* Spell = MMOCharacter->GetSpellInfo(Slot);
@@ -591,7 +602,7 @@ void AMMOPlayerController::UseAbility(int32 Slot)
 	if (bAttack && !bInHeadset && !MMOCharacter->IsMMODead() && !MMOCharacter->IsIncapacitated())
 	{
 		// Nobody strikes over the shoulder. The camera stays where it is for the moment and follows.
-		const AActor* Target = MMOCharacter->GetCurrentTarget();
+		const AActor* Target = Clicked ? Clicked : MMOCharacter->GetCurrentTarget();
 		const bool bFoe = UMMOGameplayAbility::IsHostile(MMOCharacter, Target);
 		const float Seen = Heading + Orbit;
 		const float Wanted = bFoe ? float((Target->GetActorLocation() - MMOCharacter->GetActorLocation()).Rotation().Yaw) : Seen;

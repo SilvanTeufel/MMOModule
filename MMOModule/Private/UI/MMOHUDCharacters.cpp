@@ -94,7 +94,7 @@ void AMMOHUD::DrawClassChoice(const UMMOClassComponent& Classes, float X, float 
 	{
 		const float SX = PX + 16.f + i * SpellW, Side = FMath::Min(46.f, SpellW - 8.f);
 		Tile(SlotMaterial, SX + (SpellW - Side) * 0.5f, Y + 80.f, Side, Side, Data->Color * 0.7f, 2);
-		Icon(EMMOIcon(Data->Spells[i].Symbol), SX + (SpellW - Side) * 0.5f + 6.f, Y + 86.f, Side - 12.f, Data->Spells[i].Color);
+		AbilityIcon(Data->Spells[i].Icon, Data->Spells[i].Symbol, SX + (SpellW - Side) * 0.5f + 6.f, Y + 86.f, Side - 12.f, Data->Spells[i].Color);
 		Text(Fit(Data->Spells[i].DisplayName.ToString(), 7.5f, SpellW - 4.f), SX + SpellW * 0.5f, Y + 130.f, 7.5f, FLinearColor(0.9f, 0.88f, 0.82f), 0.5f);
 	}
 	float BY = Y + 164.f;
@@ -157,7 +157,7 @@ void AMMOHUD::DrawRaceChoice(const UMMOClassComponent& Classes, float X, float Y
 		for (int32 s = 0; s < One.Spells.Num(); ++s)
 		{
 			const float SX = TX + s * TW * 0.5f;
-			Icon(EMMOIcon(One.Spells[s].Symbol), SX, LY + 3.f, 22.f, One.Spells[s].Color);
+			AbilityIcon(One.Spells[s].Icon, One.Spells[s].Symbol, SX, LY + 3.f, 22.f, One.Spells[s].Color);
 			Text(Fit(One.Spells[s].DisplayName.ToString(), 8.5f, TW * 0.5f - 30.f), SX + 26.f, LY + 7.f, 8.5f, FLinearColor(0.9f, 0.88f, 0.82f));
 		}
 	}

@@ -76,7 +76,8 @@ public:
 	void RunCommand(EMMOCommand Command);
 
 	/** An attack turns the character to the selected enemy, or to where the camera looks, and then goes off. */
-	void UseAbility(int32 Slot);
+	/** Clicked: whoever was just selected, the server confirms it a moment later. */
+	void UseAbility(int32 Slot, const AActor* Clicked = nullptr);
 
 	/** The next key pressed is bound to this command. Escape cancels. */
 	void WaitForKey(EMMOCommand Command);
@@ -85,6 +86,8 @@ public:
 
 	/** The living enemy under the mouse pointer. */
 	class AUnitBase* FindUnitUnderCursor() const;
+	/** Gives the target up. False if there was none. */
+	bool DropTarget();
 
 	UMMOTargetingComponent* GetTargeting() const { return Targeting; }
 	/** The unit closest to this ray, by shape. */

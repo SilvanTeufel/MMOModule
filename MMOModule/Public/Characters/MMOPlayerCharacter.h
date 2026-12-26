@@ -609,6 +609,13 @@ private:
 	bool bClimbs = false, bClimbShown = false;
 	double SteppedOffAt = -1.0;
 	void UpdateClimb();
+	/**
+	 * The height a pawn walks at comes from the navmesh, and that lies up to a hand's breadth above the ground. Only the
+	 * body that is shown goes down to what is really there; the pawn stays where client and server agree it is.
+	 */
+	void StandOnGround(float DeltaSeconds);
+	float ShownDrop = 0.f, WantedDrop = 0.f;
+	FVector DropFrom = FVector(UE_BIG_NUMBER);
 
 	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
 	void RefreshMoveParams();
