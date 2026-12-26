@@ -12,6 +12,7 @@ public class MMOModule : ModuleRules
 			new string[]
 			{
 				"Core",
+				"Projects",
 
 				// Base plugins. READ-ONLY: never modify RTSUnitTemplate or WeaponModule.
 				"RTSUnitTemplate",

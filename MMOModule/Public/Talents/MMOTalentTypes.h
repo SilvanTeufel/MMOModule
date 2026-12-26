@@ -49,10 +49,10 @@ FORCEINLINE FText MMOGetTalentName(EMMOTalent T)
 {
 	switch (T)
 	{
-	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitality", "Vitalität");
-	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdom", "Weisheit");
-	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrength", "Stärke");
-	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHaste", "Tempo");
+	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitality", "Vitality");
+	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdom", "Wisdom");
+	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrength", "Strength");
+	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHaste", "Speed");
 	case EMMOTalent::Regeneration: return NSLOCTEXT("MMO", "TalentRegen", "Regeneration");
 	default:                       return FText::GetEmpty();
 	}
@@ -63,11 +63,11 @@ FORCEINLINE FText MMOGetTalentDesc(EMMOTalent T)
 {
 	switch (T)
 	{
-	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitalityD", "+30 Leben pro Rang");
-	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdomD", "+20 Mana pro Rang");
-	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrengthD", "+8% Fähigkeitsschaden pro Rang");
-	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHasteD", "-5% Abklingzeit pro Rang");
-	case EMMOTalent::Regeneration: return NSLOCTEXT("MMO", "TalentRegenD", "+2 Leben/Sek pro Rang");
+	case EMMOTalent::Vitality:     return NSLOCTEXT("MMO", "TalentVitalityD", "+30 health per rank");
+	case EMMOTalent::Wisdom:       return NSLOCTEXT("MMO", "TalentWisdomD", "+20 mana per rank");
+	case EMMOTalent::Strength:     return NSLOCTEXT("MMO", "TalentStrengthD", "+8% ability damage per rank");
+	case EMMOTalent::Haste:        return NSLOCTEXT("MMO", "TalentHasteD", "-5% cooldown per rank");
+	case EMMOTalent::Regeneration: return NSLOCTEXT("MMO", "TalentRegenD", "+2 health/s per rank");
 	default:                       return FText::GetEmpty();
 	}
 }

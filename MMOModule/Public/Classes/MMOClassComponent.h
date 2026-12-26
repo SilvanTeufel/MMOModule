@@ -10,10 +10,14 @@
 class AMMOPlayerCharacter;
 
 /**
- * The classes of a player: which one the weapon in the hands makes them, the talent points of every class, and the
- * spells as these talents have changed them.
+ * The classes of a player: which one they are, the talent points of every class, and the spells as these talents have
+ * changed them.
  *
- * Every class has its own points, one per level and a few to begin with, so changing the weapon never costs anything.
+ * The class is chosen when the character is created and stays, see ChooseClass: weapons of other classes cannot be
+ * equipped then. A character without a chosen class has the one that belongs to the weapon in the hands.
+ *
+ * The subclass can be changed at any time outside of a fight, see ChooseBranch. Every subclass keeps its own
+ * distribution of the points, so changing it never costs anything.
  * The server spends and executes; the ranks go to the owner, who works out the same spells for the interface.
  */
 UCLASS(ClassGroup = (MMO))
@@ -36,6 +40,14 @@ public:
 	/** The class for what is in the hands, or null. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") UMMOClassData* GetCurrentClass() const { return GetClassData(GetCurrentIndex()); }
 	int32 GetCurrentIndex() const;
+	/** By UMMOClassData::Id, or INDEX_NONE. */
+	int32 FindClass(FName Id) const;
+	/** Chosen at creation. None: the weapon decides. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Classes") FName GetChosenClass() const { return ChosenClass; }
+	/** Server. Unknown ids count as None. */
+	void ChooseClass(FName Id);
+	/** Whether this character may hold such a weapon. */
+	bool AllowsWeapon(EMMOWeaponStyle Style) const;
 	UMMOClassData* GetClassData(int32 Class) const;
 	int32 NumClasses() const { return ClassSet ? ClassSet->Classes.Num() : 0; }
 
@@ -44,13 +56,15 @@ public:
 
 	/** From a slot of the two bars to the number of a spell, for the subclass of the moment. */
 	int32 IndexOfSlot(int32 Class, int32 Slot) const;
+	/** Class and spell behind a slot of the bars. The abilities of the race are those of a class numbered NumClasses(). */
+	bool FindSlot(int32 Slot, int32& OutClass, int32& OutSpell) const;
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetRank(int32 Class, int32 Talent) const;
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetSpent(int32 Class, int32 Branch = -1) const;
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetFreePoints(int32 Class) const;
 	/** Points left, rank left, and enough spent in the branch before. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") bool CanInvest(int32 Class, int32 Talent) const;
-	/** The branch with the most points, or -1 while there are none. */
+	/** The chosen subclass; without a choice the branch with the most points, or -1 while there are none. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetMainBranch(int32 Class) const;
 	/** Server: whether any class has a subclass that others can see. */
 	bool HasBranches() const { return MainBranches.ContainsByPredicate([](uint8 Branch) { return Branch != 0; }); }
@@ -58,10 +72,15 @@ public:
 	/** Server. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Classes") bool Invest(int32 Class, int32 Talent);
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Classes") void ResetClass(int32 Class);
+	/** Server. The points of the subclass before are remembered, those of the new one come back. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Classes") bool ChooseBranch(int32 Class, int32 Branch);
+	/** Whether the owner picked this subclass, or it only follows from the points. */
+	bool IsBranchChosen(int32 Class) const { return ChosenBranches.IsValidIndex(Class) && ChosenBranches[Class] != 0; }
+	UFUNCTION(Server, Reliable) void Server_ChooseBranch(int32 Class, int32 Branch);
 	UFUNCTION(Server, Reliable) void Server_Invest(int32 Class, int32 Talent);
 	UFUNCTION(Server, Reliable) void Server_ResetClass(int32 Class);
 
-	/** For savegames: "Mage.Embers" -> rank. Unknown ones are dropped when loading, and nobody gets more than the points allow. */
+	/** For savegames: "Mage.Embers" -> rank, "Mage.#" -> chosen subclass + 1, "Mage#1.Embers" -> rank while that subclass is not active. Unknown ones are dropped when loading, and nobody gets more than the points allow. */
 	void Save(TMap<FName, int32>& Out) const;
 	void Restore(const TMap<FName, int32>& In);
 
@@ -70,10 +89,16 @@ public:
 private:
 	/** MaxTalents per class. */
 	UPROPERTY(ReplicatedUsing = OnRep_Ranks) TArray<uint8> Ranks;
+	UPROPERTY(Replicated) FName ChosenClass;
+	/** Branch + 1 per class, 0 = not chosen. */
+	UPROPERTY(ReplicatedUsing = OnRep_Ranks) TArray<uint8> ChosenBranches;
+	/** Server: the ranks of subclasses that are not active, by class * MaxBranches + branch. */
+	TMap<int32, TArray<uint8>> Resting;
 	/** What others may know of it: branch + 1 per class. */
 	UPROPERTY(Replicated) TArray<uint8> MainBranches;
 	UFUNCTION() void OnRep_Ranks();
 	TConstArrayView<uint8> RanksOf(int32 Class) const;
+	void SetRanks(int32 Class, TConstArrayView<uint8> To);
 	AMMOPlayerCharacter* GetPlayer() const;
 
 	mutable TMap<int32, FMMOSpell> Resolved;

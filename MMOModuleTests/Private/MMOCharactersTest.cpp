@@ -8,6 +8,7 @@
 #if !UE_BUILD_SHIPPING
 
 #include "Characters/MMOPlayerCharacter.h"
+#include "Classes/MMOClassComponent.h"
 #include "Components/WeaponComponent.h"
 #include "Containers/Ticker.h"
 #include "Controller/MMOPlayerController.h"
@@ -90,6 +91,8 @@ namespace MMOCharactersTest
 			return true;
 		case 3:
 			if (Time < 1.0) { return true; }
+			Hud->NotifyHitBoxClick(TEXT("chars_class_1"));
+			Hud->NotifyHitBoxClick(TEXT("chars_race_1"));
 			Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Enter, IE_Pressed, 1.f));
 			Next();
 			return true;
@@ -97,6 +100,8 @@ namespace MMOCharactersTest
 			if (!Saves->GetCharacterId().IsValid() || Saves->GetCharacterId() == GFirst || Roster.Characters.Num() != 2 || !Roster.Find(Saves->GetCharacterId()) || (bServer && !Saves->HasLoaded()) || Name.Contains(TEXT("-"))) { return true; }
 			GSecond = Saves->GetCharacterId();
 			MMOTestRun::Check(Name == TEXT("Brena") && (!bServer || (Wallet->GetGold() != 7777 && Me->GetProgression()->Level == 1)), TEXT("neuer Charakter faengt von vorn an"), FString::Printf(TEXT("%s, Gold %d"), *Name, Wallet->GetGold()));
+			MMOTestRun::Check(Me->GetRace() && Me->GetRace()->Id == Me->GetClasses()->ClassSet->Races[1].Id && Me->GetClasses()->GetCurrentIndex() == 1, TEXT("Klasse und Rasse wie gewaehlt"),
+				FString::Printf(TEXT("Rasse %s, Klasse %d"), Me->GetRace() ? *Me->GetRace()->Id.ToString() : TEXT("keine"), Me->GetClasses()->GetCurrentIndex()));
 			if (bServer) { Me->GetProgression()->GrantXP(150); GSlot = Saves->GetSlotName(); }
 			Next();
 			return true;
@@ -108,6 +113,7 @@ namespace MMOCharactersTest
 			return true;
 		case 6:
 			if (Saves->GetCharacterId() != GFirst || Roster.Characters.Num() != 2 || (bServer && !Saves->HasLoaded()) || Name != TEXT("Alrik")) { return true; }
+			MMOTestRun::Check(!Me->GetRace(), TEXT("der erste behaelt seine Gestalt"), FString());
 			MMOTestRun::Check((!bServer || Wallet->GetGold() == 7777) && (!bServer || Roster.Find(GSecond)->Level == 2), TEXT("zurueck zum ersten, alles noch da"), FString::Printf(TEXT("Gold %d, zweiter Stufe %d"), Wallet->GetGold(), Roster.Find(GSecond)->Level));
 			Next();
 			return true;

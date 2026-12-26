@@ -112,13 +112,13 @@ bool MMOSpells::CanUse(const AMMOPlayerCharacter& Caster, const FMMOSpell& Spell
 {
 	const bool bNeedsEnemy = Spell.Shape == EMMOSpellShape::Enemy || Spell.Shape == EMMOSpellShape::Chain;
 	const bool bEnemy = Target && UMMOGameplayAbility::IsHostile(&Caster, Target);
-	if (bNeedsEnemy && !bEnemy) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "Kein Gegner ausgewählt"); return false; }
+	if (bNeedsEnemy && !bEnemy) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "No enemy selected"); return false; }
 	if (bEnemy && (bNeedsEnemy || Spell.Shape == EMMOSpellShape::AroundTarget) && !UMMOGameplayAbility::IsInRange(&Caster, Target, Spell.Range))
 	{
-		OutWhy = NSLOCTEXT("MMO", "TooFar", "Ziel ist zu weit entfernt");
+		OutWhy = NSLOCTEXT("MMO", "TooFar", "Target is too far away");
 		return false;
 	}
-	if (Spell.Move != EMMOSpellMove::None && Caster.IsRooted()) { OutWhy = LOCTEXT("Rooted", "Du kannst dich nicht bewegen"); return false; }
+	if (Spell.Move != EMMOSpellMove::None && Caster.IsRooted()) { OutWhy = LOCTEXT("Rooted", "You cannot move"); return false; }
 	return true;
 }
 
@@ -274,24 +274,24 @@ TArray<FText> MMOSpells::Describe(const AMMOPlayerCharacter& Caster, const FMMOS
 	if (const float Amount = GetAmount(Caster, Spell); Amount > 0.f)
 	{
 		const FText Number = FText::AsNumber(FMath::RoundToInt(Amount));
-		FText Line = FText::Format(Spell.IsFriendly() ? LOCTEXT("Heals", "Heilt {0}") : LOCTEXT("Hurts", "{0} Schaden"), Number);
-		if (Spell.Orbs > 0) { Line = FText::Format(LOCTEXT("Each", "{0} Geschosse mit je {1}"), Spell.Orbs, Line); }
-		if (Spell.Pulses > 1) { Line = FText::Format(LOCTEXT("Times", "{0}, {1} mal"), Line, Spell.Pulses); }
+		FText Line = FText::Format(Spell.IsFriendly() ? LOCTEXT("Heals", "Heals {0}") : LOCTEXT("Hurts", "{0} damage"), Number);
+		if (Spell.Orbs > 0) { Line = FText::Format(LOCTEXT("Each", "{0} projectiles with {1} each"), Spell.Orbs, Line); }
+		if (Spell.Pulses > 1) { Line = FText::Format(LOCTEXT("Times", "{0}, {1} times"), Line, Spell.Pulses); }
 		Lines.Add(Line);
 	}
 	if (Spell.Radius > 0.f) { Lines.Add(FText::Format(LOCTEXT("RadiusLine", "Radius {0} m"), Meters(Spell.Radius))); }
-	if (Spell.Shape == EMMOSpellShape::Cone || Spell.Shape == EMMOSpellShape::Chain) { Lines.Add(FText::Format(LOCTEXT("TargetsLine", "Bis zu {0} Ziele"), Spell.MaxTargets)); }
+	if (Spell.Shape == EMMOSpellShape::Cone || Spell.Shape == EMMOSpellShape::Chain) { Lines.Add(FText::Format(LOCTEXT("TargetsLine", "Up to {0} targets"), Spell.MaxTargets)); }
 	if (Spell.Range > 0.f && Spell.Shape != EMMOSpellShape::AroundCaster && Spell.Shape != EMMOSpellShape::Self && Spell.Shape != EMMOSpellShape::FriendsAround)
 	{
-		Lines.Add(FText::Format(LOCTEXT("RangeLine", "Reichweite {0} m"), Meters(Spell.Range)));
+		Lines.Add(FText::Format(LOCTEXT("RangeLine", "Range {0} m"), Meters(Spell.Range)));
 	}
 	for (const FMMOStatusApply& Status : Spell.Statuses) { Lines.Add(MMODescribeStatus(Status)); }
-	for (const FMMOStatusApply& Status : Spell.SelfStatuses) { Lines.Add(FText::Format(LOCTEXT("SelfLine", "Auf dich: {0}"), MMODescribeStatus(Status))); }
-	if (Spell.Knockback > 0.f) { Lines.Add(FText::Format(LOCTEXT("PushLine", "Stößt {0} m zurück"), Meters(Spell.Knockback))); }
-	if (Spell.ExecuteBonus > 0.f) { Lines.Add(FText::Format(LOCTEXT("ExecuteLine", "+{0} % gegen Ziele unter 35 % Leben"), Percent(Spell.ExecuteBonus))); }
-	if (Spell.BehindBonus > 0.f) { Lines.Add(FText::Format(LOCTEXT("BehindLine", "+{0} % von hinten"), Percent(Spell.BehindBonus))); }
-	if (Spell.LifeSteal > 0.f) { Lines.Add(FText::Format(LOCTEXT("StealLine", "{0} % des Schadens heilen dich"), Percent(Spell.LifeSteal))); }
-	if (Spell.bCleanses) { Lines.Add(LOCTEXT("CleanseLine", "Entfernt schädliche Wirkungen")); }
+	for (const FMMOStatusApply& Status : Spell.SelfStatuses) { Lines.Add(FText::Format(LOCTEXT("SelfLine", "On you: {0}"), MMODescribeStatus(Status))); }
+	if (Spell.Knockback > 0.f) { Lines.Add(FText::Format(LOCTEXT("PushLine", "Knocks back {0} m"), Meters(Spell.Knockback))); }
+	if (Spell.ExecuteBonus > 0.f) { Lines.Add(FText::Format(LOCTEXT("ExecuteLine", "+{0}% against targets below 35% health"), Percent(Spell.ExecuteBonus))); }
+	if (Spell.BehindBonus > 0.f) { Lines.Add(FText::Format(LOCTEXT("BehindLine", "+{0}% from behind"), Percent(Spell.BehindBonus))); }
+	if (Spell.LifeSteal > 0.f) { Lines.Add(FText::Format(LOCTEXT("StealLine", "{0}% of the damage heals you"), Percent(Spell.LifeSteal))); }
+	if (Spell.bCleanses) { Lines.Add(LOCTEXT("CleanseLine", "Removes harmful effects")); }
 	return Lines;
 }
 

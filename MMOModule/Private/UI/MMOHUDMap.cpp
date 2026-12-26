@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "UI/MMOHUD.h"
+#include "TextureResource.h"
 #include "Abilities/MMOGameplayAbility.h"
 #include "CanvasItem.h"
 #include "Characters/MMOPlayerCharacter.h"
@@ -143,7 +144,7 @@ void AMMOHUD::DrawMapView(AMMOPlayerCharacter* Player, const FMMOMapView& View, 
 			}
 			for (const FMMORailStation& Station : It->Stations) { Mark(It->GetActorTransform().TransformPosition(Station.Location), EMMOIcon::Home, Big * 0.9f, FLinearColor(1.f, 0.75f, 0.35f), Station.DisplayName.ToString(), false, 2); }
 		}
-		for (TActorIterator<AMMOTrain> It(GetWorld()); It; ++It) { Mark(It->GetActorLocation(), EMMOIcon::Gear, Big, FLinearColor(1.f, 0.55f, 0.15f), TEXT("Zug"), false, 2); }
+		for (TActorIterator<AMMOTrain> It(GetWorld()); It; ++It) { Mark(It->GetActorLocation(), EMMOIcon::Gear, Big, FLinearColor(1.f, 0.55f, 0.15f), Say(NSLOCTEXT("MMOHUD", "Train", "Train")), false, 2); }
 	}
 	for (TActorIterator<AMMOPortal> It(GetWorld()); It; ++It)
 	{
@@ -216,7 +217,7 @@ void AMMOHUD::DrawMap(AMMOPlayerCharacter* Player)
 {
 	const float Inner = FMath::Min(ViewH - 150.f, 760.f), W = Inner + 32.f, H = Inner + 84.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(8.f, (ViewH - H) * 0.3f);
 	const AMMOMap* Map = AMMOMap::Get(GetWorld());
-	Window(Map && !Map->DisplayName.IsEmpty() ? *Map->DisplayName.ToString() : TEXT("Karte"), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_map"));
+	Window(Map && !Map->DisplayName.IsEmpty() ? Map->DisplayName.ToString() : Say(NSLOCTEXT("MMOHUD", "Map", "Map")), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_map"));
 	UTexture* Picture = nullptr;
 	FBox2D Bounds;
 	FMMOMapView View;
@@ -238,7 +239,7 @@ void AMMOHUD::DrawMap(AMMOPlayerCharacter* Player)
 		View.Center = Middle + FVector2D(FMath::Clamp(Wish.X, -Free.X, Free.X), FMath::Clamp(Wish.Y, -Free.Y, Free.Y));
 	}
 	DrawMapView(Player, View, true);
-	Text(TEXT("Mausrad: näher und weiter"), X + 18.f, Y + H - 28.f, 9.f, FLinearColor(0.7f, 0.7f, 0.75f));
+	Text(Say(NSLOCTEXT("MMOHUD", "MouseWheelCloserAndFurther", "Mouse wheel: closer and further")), X + 18.f, Y + H - 28.f, 9.f, FLinearColor(0.7f, 0.7f, 0.75f));
 	if (Pointer.X >= View.X && Pointer.X <= View.X + Inner && Pointer.Y >= View.Y && Pointer.Y <= View.Y + Inner)
 	{
 		const FVector2D World = View.Center + ((Pointer - FVector2D(View.X, View.Y)) / Inner * 2.0 - FVector2D(1.0)) * View.Reach;

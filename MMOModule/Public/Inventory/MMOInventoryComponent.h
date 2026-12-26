@@ -82,11 +82,17 @@ public:
 
 	/** Not seen while both hands are busy with something else. */
 	void SetWeaponHidden(bool bHidden);
+
+	/** On the back instead of in the hands, as on a ride. */
+	void SetWeaponSlung(bool bSlung);
+	bool IsWeaponSlung() const { return bWeaponSlung; }
 	/** Put on once when the character starts without a saved game. The rest goes into the bag. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
 	TArray<FName> StartItems;
 
-	/** Server: hand out StartItems, unless something was loaded or earned before. */
+	/** The weapon a beginner of the chosen class starts with. */
+	FName FindSimplestWeapon() const;
+	/** Server: hand out StartItems and a weapon of the class, unless something was loaded or earned before. */
 	void GiveStartItems();
 
 	// --- API (server-authoritative) ---
@@ -230,6 +236,9 @@ private:
 	void PlayChangeSound(const USceneComponent& Where);
 	EMMOEquipSound LastSound = EMMOEquipSound::Auto;
 	/** New meshes appear bit by bit. */
+	struct FHeldPart { TWeakObjectPtr<USceneComponent> Part; FName Bone; FTransform Offset; };
+	TArray<FHeldPart> HeldParts;
+	bool bWeaponSlung = false;
 	float PartsFade = 1.f;
 
 	/** One painted-on piece. While Item differs from what is equipped it fades out, then the new one fades in. */

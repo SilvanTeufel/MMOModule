@@ -39,9 +39,9 @@ TArray<TPair<FName, FText>> UMMOGroupFinderComponent::GetGoals(const UWorld* Wor
 		if (It->Kind == EMMOPortalKind::Dungeon && !Goals.ContainsByPredicate([&It](const auto& G) { return G.Key == It->Target; })) { Goals.Emplace(It->Target, It->DisplayName); }
 	}
 	Goals.Sort([](const auto& A, const auto& B) { return A.Key.LexicalLess(B.Key); });
-	Goals.Emplace(Quests, LOCTEXT("Quests", "Aufträge"));
+	Goals.Emplace(Quests, LOCTEXT("Quests", "Contracts"));
 	Goals.Emplace(Arena, LOCTEXT("Arena", "Arena"));
-	Goals.Emplace(Anything, LOCTEXT("Anything", "Alles"));
+	Goals.Emplace(Anything, LOCTEXT("Anything", "Anything"));
 	return Goals;
 }
 
@@ -94,8 +94,8 @@ bool UMMOGroupFinderComponent::PutUp(FName Goal, FText& OutWhy)
 	const AMMOPlayerCharacter* Player = GetPlayer();
 	const UMMOPartyComponent* Party = Player ? Player->GetParty() : nullptr;
 	if (!Party || !GetGoals(GetWorld()).ContainsByPredicate([Goal](const auto& G) { return G.Key == Goal; })) { return false; }
-	if (Party->IsInParty() && !Party->IsLeader()) { OutWhy = LOCTEXT("NotLeader", "Nur der Anführer sucht Mitspieler"); return false; }
-	if (Party->GetPartyMembers().Num() >= UMMOPartyComponent::MaxMembers) { OutWhy = LOCTEXT("Full", "Die Gruppe ist voll"); return false; }
+	if (Party->IsInParty() && !Party->IsLeader()) { OutWhy = LOCTEXT("NotLeader", "Only the leader looks for players"); return false; }
+	if (Party->GetPartyMembers().Num() >= UMMOPartyComponent::MaxMembers) { OutWhy = LOCTEXT("Full", "The party is full"); return false; }
 	Offer = Goal;
 	return true;
 }
@@ -104,7 +104,7 @@ bool UMMOGroupFinderComponent::Join(int32 Id, FText& OutWhy)
 {
 	AMMOPlayerCharacter* Player = GetPlayer();
 	if (!Player || !Player->GetParty()) { return false; }
-	if (Player->GetParty()->IsInParty()) { OutWhy = LOCTEXT("InParty", "Du bist schon in einer Gruppe"); return false; }
+	if (Player->GetParty()->IsInParty()) { OutWhy = LOCTEXT("InParty", "You are already in a party"); return false; }
 	for (TActorIterator<AMMOPlayerCharacter> It(GetWorld()); It; ++It)
 	{
 		const UMMOGroupFinderComponent* Finder = It->GetGroupFinder();
@@ -114,11 +114,11 @@ bool UMMOGroupFinderComponent::Join(int32 Id, FText& OutWhy)
 		const FText Name = FText::FromString(Player->GetPlayerState() ? Player->GetPlayerState()->GetPlayerName() : Player->GetName());
 		for (AMMOPlayerCharacter* Member : It->GetParty()->GetPartyMembers())
 		{
-			if (Member != Player) { Member->Client_Notice(FText::Format(LOCTEXT("Joined", "{0} ist der Gruppe beigetreten"), Name)); }
+			if (Member != Player) { Member->Client_Notice(FText::Format(LOCTEXT("Joined", "{0} joined the party"), Name)); }
 		}
 		return true;
 	}
-	OutWhy = LOCTEXT("Gone", "Diese Gruppe sucht nicht mehr");
+	OutWhy = LOCTEXT("Gone", "This party is no longer looking");
 	return false;
 }
 

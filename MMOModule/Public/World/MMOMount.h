@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Engine/NetSerialization.h"
+#include "World/MMOMountAnim.h"
 #include "MMOMount.generated.h"
 
 class AMMOPlayerCharacter;
@@ -123,6 +124,15 @@ public:
 	/** World position and yaw of a seat (at the feet). */
 	virtual void GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw) const;
 
+	/** The whole pose of a seat. It leans and rises with the animal; elsewhere it is the same as GetSeatTransform. */
+	virtual FTransform GetSeatPose(int32 Seat) const;
+
+	/** Only a mount with a skeleton has these. */
+	const UMMOMountAnimSet* GetGaits() const { return HasCreature() ? Gaits : nullptr; }
+	const FMMOGaitState& GetGaitState() const { return GaitState; }
+	bool HasCreature() const;
+	class USkeletalMeshComponent* GetCreature() const { return Creature; }
+
 	/** On the ground beside a seat, where its rider gets on and off. */
 	virtual FVector GetStepOffPoint(int32 Seat) const;
 	/** A saddle in the middle, like on a horse. A bench of a carriage has its own side. */
@@ -142,6 +152,21 @@ protected:
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mount")
 	TObjectPtr<USceneComponent> Body;
+
+	/** An animal with a skeleton, instead of single parts. Needs Gaits as well. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mount")
+	TObjectPtr<class USkeletalMeshComponent> Creature;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount")
+	TObjectPtr<UMMOMountAnimSet> Gaits;
+
+	/** Half the way between the front and the hind legs. The body follows the slope between them. 0 = stays level. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount|Movement")
+	float SlopeReach = 0.f;
+
+	/** The most it leans into a curve, in degrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount|Movement")
+	float MaxLean = 0.f;
 
 	/** Height of the gait or hover, in cm. Looks only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mount|Movement")
@@ -173,7 +198,15 @@ private:
 	double SettleUntil = 0.0;
 	FVector Settle = FVector::ZeroVector;
 	bool bSettled = false;
+	/** Nearest the driver has come while the mount waits. Whoever gets farther away again is already riding off. */
+	double WaitGap = 0.0;
 	float BobPhase = 0.f;
+	FMMOGaitState GaitState;
+	float Slope = 0.f;
+	float Lean = 0.f;
+	double SlopeAt = 0.0;
+	float WantedSlope = 0.f;
+	void MoveCreature(float DeltaSeconds, float Pace, float YawBefore);
 
 	enum class EPart : uint8 { SwingA, SwingB, Wheel, FlapL, FlapR };
 	struct FPart

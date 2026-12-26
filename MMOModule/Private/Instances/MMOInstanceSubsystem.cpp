@@ -49,7 +49,7 @@ AMMOArenaInstance* UMMOInstanceSubsystem::FindFreeArena() const
 bool UMMOInstanceSubsystem::EnterDungeon(AMMOPlayerCharacter& Player, FName Kind, FText& OutWhy)
 {
 	if (Player.IsMMODead() || Player.GetInstance()) { return false; }
-	if (Player.GetDuel() && Player.GetDuel()->IsDueling()) { OutWhy = NSLOCTEXT("MMO", "NotInDuel", "Nicht während eines Duells"); return false; }
+	if (Player.GetDuel() && Player.GetDuel()->IsDueling()) { OutWhy = NSLOCTEXT("MMO", "NotInDuel", "Not during a duel"); return false; }
 	AMMODungeonInstance* Mine = nullptr;
 	for (const TWeakObjectPtr<AMMOInstance>& Instance : Instances)
 	{
@@ -57,8 +57,8 @@ bool UMMOInstanceSubsystem::EnterDungeon(AMMOPlayerCharacter& Player, FName Kind
 		if (Dungeon && Dungeon->Kind == Kind && Dungeon->IsFor(Player)) { Mine = Dungeon; }
 	}
 	if (!Mine) { Mine = Cast<AMMODungeonInstance>(FindFree(Kind)); }
-	if (!Mine) { OutWhy = NSLOCTEXT("MMO", "DungeonFull", "Alle Kopien dieses Dungeons sind belegt"); return false; }
-	if (Mine->GetMembers().Num() >= Mine->MaxPlayers) { OutWhy = NSLOCTEXT("MMO", "DungeonCrowded", "Dieser Dungeon ist für höchstens fünf Spieler"); return false; }
+	if (!Mine) { OutWhy = NSLOCTEXT("MMO", "DungeonFull", "All copies of this dungeon are in use"); return false; }
+	if (Mine->GetMembers().Num() >= Mine->MaxPlayers) { OutWhy = NSLOCTEXT("MMO", "DungeonCrowded", "This dungeon is for five players at most"); return false; }
 	LeaveQueue(Player);
 	Mine->Enter(Player, 0);
 	return true;
@@ -67,7 +67,7 @@ bool UMMOInstanceSubsystem::EnterDungeon(AMMOPlayerCharacter& Player, FName Kind
 bool UMMOInstanceSubsystem::CanQueue(const AMMOPlayerCharacter& Player, FText& OutWhy) const
 {
 	if (Player.IsMMODead() || Player.GetInstance() || !Player.GetArena()) { return false; }
-	if (Player.GetDuel() && Player.GetDuel()->IsDueling()) { OutWhy = NSLOCTEXT("MMO", "NotInDuel", "Nicht während eines Duells"); return false; }
+	if (Player.GetDuel() && Player.GetDuel()->IsDueling()) { OutWhy = NSLOCTEXT("MMO", "NotInDuel", "Not during a duel"); return false; }
 	return true;
 }
 
@@ -79,13 +79,13 @@ bool UMMOInstanceSubsystem::JoinQueue(AMMOPlayerCharacter& Player, int32 TeamSiz
 	const UMMOPartyComponent* Party = Player.GetParty();
 	if (Party && Party->IsInParty() && TeamSize > 1)
 	{
-		if (!Party->IsLeader()) { OutWhy = NSLOCTEXT("MMO", "LeaderQueues", "Der Gruppenanführer meldet die Gruppe an"); return false; }
+		if (!Party->IsLeader()) { OutWhy = NSLOCTEXT("MMO", "LeaderQueues", "The party leader signs up the party"); return false; }
 		for (AMMOPlayerCharacter* Member : Party->GetPartyMembers())
 		{
-			if (!Member || !CanQueue(*Member, OutWhy)) { OutWhy = NSLOCTEXT("MMO", "PartyNotReady", "Ein Gruppenmitglied ist nicht bereit"); return false; }
+			if (!Member || !CanQueue(*Member, OutWhy)) { OutWhy = NSLOCTEXT("MMO", "PartyNotReady", "A party member is not ready"); return false; }
 			Entry.Players.Add(Member);
 		}
-		if (Entry.Players.Num() > TeamSize) { OutWhy = NSLOCTEXT("MMO", "PartyTooLarge", "Die Gruppe ist zu groß für diesen Kampf"); return false; }
+		if (Entry.Players.Num() > TeamSize) { OutWhy = NSLOCTEXT("MMO", "PartyTooLarge", "The party is too large for this fight"); return false; }
 	}
 	else { Entry.Players.Add(&Player); }
 
@@ -124,7 +124,7 @@ bool UMMOInstanceSubsystem::StartPractice(AMMOPlayerCharacter& Player, FText& Ou
 {
 	if (!CanQueue(Player, OutWhy)) { return false; }
 	AMMOArenaInstance* Arena = FindFreeArena();
-	if (!Arena) { OutWhy = NSLOCTEXT("MMO", "ArenaFull", "Alle Arenen sind belegt"); return false; }
+	if (!Arena) { OutWhy = NSLOCTEXT("MMO", "ArenaFull", "All arenas are in use"); return false; }
 	LeaveQueue(Player);
 	Arena->bPractice = true;
 	Arena->Teams[0] = { &Player };

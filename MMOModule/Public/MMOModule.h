@@ -25,4 +25,5 @@ private:
 	static void OnMassArchetypeBuilding(AActor* Owner, TArray<const UScriptStruct*>& FragmentsAndTags);
 
 	FDelegateHandle ArchetypeBuildingHandle;
+	FDelegateHandle TearDownHandle;
 };

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/MMOPlayerController.h"
+#include "StereoRendering.h"
 #include "Classes/MMOClassComponent.h"
 #include "Status/MMOStatusComponent.h"
 #include "Visual/MMOEffects.h"
@@ -558,7 +559,7 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 			}
 		}
 		break;
-	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5: case EMMOCommand::Ability6:
+	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5: case EMMOCommand::Ability6: case EMMOCommand::Ability7: case EMMOCommand::Ability8:
 		Me->ActivateAbilitySlot(int32(Command) - int32(EMMOCommand::Ability1) + GetAbilityBar() * UMMOClassData::MaxSpells);
 		break;
 	case EMMOCommand::SwitchBar:    SwitchAbilityBar(); break;

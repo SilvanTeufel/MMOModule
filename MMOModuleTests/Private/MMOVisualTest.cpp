@@ -181,10 +181,36 @@ namespace MMOVisualTest
 	}
 
 	/** Speed from frame to frame of what is on screen. */
+	/** What only the server may do. */
+	static void OnServer(const FString& Command)
+	{
+		if (GWorldPtr->GetNetMode() == NM_Client) { PC()->ServerExec(Command); } else { PC()->ConsoleCommand(Command); }
+	}
+
+	static FAutoConsoleCommandWithWorldAndArgs GPut(TEXT("MMO.Test.Put"), TEXT("Server: puts every player at X= Y= Z=."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			FVector To;
+			if (!World || World->GetNetMode() == NM_Client || !To.InitFromString(FString::Join(Args, TEXT(" ")))) { return; }
+			for (TActorIterator<AMMOPlayerCharacter> P(World); P; ++P) { P->TeleportServer(To); }
+		}));
+
+	static FAutoConsoleCommandWithWorld GNoClasses(TEXT("MMO.Test.NoClasses"), TEXT("Server: characters without classes, with the abilities of their weapon."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			if (!World || World->GetNetMode() == NM_Client) { return; }
+			for (TActorIterator<AMMOPlayerCharacter> P(World); P; ++P) { if (P->GetClasses()) { P->GetClasses()->ClassSet = nullptr; } }
+		}));
+
+	static FVector GFirst = FVector::ZeroVector; // where the player came into the world
+
+	static float GFree = 0.f;
+
 	static void AddEven(const TCHAR* Name, double Allowed)
 	{
 		Add(Name, 9.f, [Allowed]()
 		{
+			if (Me()->IsClimbing()) { GTime = 0.f; return false; } // getting into the saddle takes its time
 			if (GMark == 0)
 			{
 				// Away from walls: the longest free way.
@@ -194,13 +220,15 @@ namespace MMOVisualTest
 					FHitResult Hit;
 					const FVector At = Me()->GetActorLocation(), Dir = FRotator(0.f, i * 15.f, 0.f).Vector();
 					FCollisionQueryParams Params(NAME_None, false, Me());
+					if (Me()->GetMount()) { Params.AddIgnoredActor(Me()->GetMount()); }
 					const float Free = GWorldPtr->SweepSingleByObjectType(Hit, At, At + Dir * 6000.0, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(70.f), Params) ? Hit.Distance : 6000.f;
 					if (Free > Best) { Best = Free; Yaw = i * 15.f; }
 				}
 				PC()->SetControlRotation(FRotator(-10.f, Yaw, 0.f));
-				Walk(1.f); GMark = 1; GSpeeds.Reset();
+				Walk(1.f); GMark = 1; GSpeeds.Reset(); GFree = Best;
 			}
-			const FVector Now = Me()->GetMesh()->GetComponentLocation();
+			// In the saddle the rider sways with the horse, on purpose. There the way of the horse counts.
+			const FVector Now = Me()->GetMount() ? Me()->GetMount()->GetActorLocation() : Me()->GetMesh()->GetComponentLocation();
 			if (GTime > 1.2f && GDelta > 0.f) { GSpeeds.Add(FVector::Dist(Now, GLast) / GDelta); }
 			GLast = Now;
 			if (GTime < 3.2f) { return false; }
@@ -209,7 +237,8 @@ namespace MMOVisualTest
 			for (double V : GSpeeds) { Mean += V / GSpeeds.Num(); }
 			for (double V : GSpeeds) { Square += FMath::Square(V - Mean) / GSpeeds.Num(); }
 			const double Uneven = Mean > 1.0 ? FMath::Sqrt(Square) / Mean : 1.0;
-			GNote = FString::Printf(TEXT("%.0f cm/s, schwankt um %.1f %%, %d Bilder in 2 s"), Mean, Uneven * 100.0, GSpeeds.Num());
+			GNote = FString::Printf(TEXT("%.0f cm/s, schwankt um %.1f %%, %d Bilder in 2 s, %.0f m freie Bahn"), Mean, Uneven * 100.0, GSpeeds.Num(), GFree / 100.f);
+			if (Uneven >= Allowed) { GTime = 1e6f; } // measured is measured: going on would only add the standing still
 			return Uneven < Allowed;
 		});
 	}
@@ -298,17 +327,19 @@ namespace MMOVisualTest
 	static void Build(const TArray<FString>& Args)
 	{
 		const bool bAll = !Args.ContainsByPredicate([](const FString& A) { return A == TEXT("walls") || A == TEXT("gear") || A == TEXT("abilities") || A == TEXT("windows"); });
-		Add(TEXT("Spieler bereit"), 60.f, []() { return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
+		Add(TEXT("Spieler bereit"), 60.f, []() { GFirst = Me()->GetActorLocation(); return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
 		if (bAll || Args.Contains(TEXT("walls")))
 		{
 			AddEven(TEXT("gleichmaessig laufen"), 0.06);
 			AddWall();
+			// Always the same horse, and right beside it: after the walk before, houses may stand in between.
 			Add(TEXT(""), 25.f, []()
 			{
 				AMMOMount* Best = nullptr;
-				for (TActorIterator<AMMOMount> It(GWorldPtr.Get()); It; ++It) { if (!It->bCanFly && !It->GetRider(0) && (!Best || Me()->GetDistanceTo(*It) < Me()->GetDistanceTo(Best))) { Best = *It; } }
+				for (TActorIterator<AMMOMount> It(GWorldPtr.Get()); It; ++It) { if (!It->bCanFly && !It->GetRider(0) && (!Best || It->GetDistanceTo(GFirst) < Best->GetDistanceTo(GFirst))) { Best = *It; } }
 				if (Me()->GetMount() || !Best) { Walk(0.f); return true; }
-				if (GoTo(Best->GetActorLocation(), 230.f) && Every(1.f)) { Me()->Server_Interact(Best); }
+				if (GMark == 0) { GMark = 1; Walk(0.f); OnServer(FString::Printf(TEXT("MMO.Test.Put %s"), *(Best->GetActorLocation() - Best->GetActorRightVector() * 230.0 + FVector(0.0, 0.0, 110.0)).ToString())); }
+				if (GTime > 1.5f && Every(1.f)) { Me()->Server_Interact(Best); }
 				return false;
 			});
 			Add(TEXT("aufsteigen mit eigener Bewegung"), 3.f, []()
@@ -330,7 +361,7 @@ namespace MMOVisualTest
 		if (bAll || Args.Contains(TEXT("abilities")))
 		{
 			// The abilities of a character without classes. MMO.Test.Classes looks at those with.
-			Add(TEXT(""), 1.f, []() { if (Me()->GetClasses()) { Me()->GetClasses()->ClassSet = nullptr; } return true; });
+			Add(TEXT(""), 2.f, []() { if (GMark == 0) { GMark = 1; OnServer(TEXT("MMO.Test.NoClasses")); } if (Me()->GetClasses()) { Me()->GetClasses()->ClassSet = nullptr; } return GTime > 1.f; });
 			Add(TEXT("Tasche hat 30 Plaetze, Waffe in der Hand"), 5.f, []()
 			{
 				GNote = FString::Printf(TEXT("%d Plaetze, %d belegt, Waffe %s"), Bag()->GetBagCapacity(), Bag()->GetBagCount(), *Bag()->GetEquippedId(EMMOEquipSlot::Weapon).ToString());

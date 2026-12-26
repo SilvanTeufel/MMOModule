@@ -21,8 +21,8 @@ UMMOProjectileAbility::UMMOProjectileAbility()
 	ManaCost = 10.f;
 	HitDelay = 0.2f;
 	FlightSpeed = 2600.f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_Projectile", "Projektil");
-	Description = NSLOCTEXT("MMO", "Ability_Projectile_Desc", "Schleudert ein Geschoss auf das Ziel.");
+	DisplayName = NSLOCTEXT("MMO", "Ability_Projectile", "Projectile");
+	Description = NSLOCTEXT("MMO", "Ability_Projectile_Desc", "Hurls a projectile at the target.");
 	Symbol = uint8(EMMOIcon::Bolt);
 	SymbolColor = FLinearColor(1.f, 0.42f, 0.08f);
 	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Projectile");
@@ -52,8 +52,8 @@ UMMOHeavyShotAbility::UMMOHeavyShotAbility()
 	CastTime = 2.f;
 	HitDelay = 0.12f;
 	FlightSpeed = 3400.f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_HeavyShot", "Schwerer Schuss");
-	Description = NSLOCTEXT("MMO", "Ability_HeavyShot_Desc", "Nach langem Zielen ein Treffer mit großer Wucht.");
+	DisplayName = NSLOCTEXT("MMO", "Ability_HeavyShot", "Heavy Shot");
+	Description = NSLOCTEXT("MMO", "Ability_HeavyShot_Desc", "A hit of great force after a long aim.");
 	Symbol = uint8(EMMOIcon::HeavyShot);
 	SymbolColor = FLinearColor(0.35f, 0.6f, 1.f);
 	MMO_DEFAULT_VISUAL("DA_MMO_Ability_HeavyShot");
@@ -67,8 +67,8 @@ UMMOMeleeAbility::UMMOMeleeAbility()
 	Damage = 70.f;
 	ManaCost = 5.f;
 	HitDelay = 0.3f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_Melee", "Nahkampf");
-	Description = NSLOCTEXT("MMO", "Ability_Melee_Desc", "Ein kräftiger Hieb aus nächster Nähe.");
+	DisplayName = NSLOCTEXT("MMO", "Ability_Melee", "Melee");
+	Description = NSLOCTEXT("MMO", "Ability_Melee_Desc", "A powerful blow at close range.");
 	Symbol = uint8(EMMOIcon::Slash);
 	SymbolColor = FLinearColor(0.95f, 0.2f, 0.12f);
 	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Melee");
@@ -96,8 +96,8 @@ UMMOAoeAbility::UMMOAoeAbility()
 	Damage = 35.f;
 	ManaCost = 25.f;
 	HitDelay = 0.4f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_AOE", "Flächenschlag");
-	Description = NSLOCTEXT("MMO", "Ability_AOE_Desc", "Trifft alle Gegner rund um das Ziel, ohne Ziel rund um dich.");
+	DisplayName = NSLOCTEXT("MMO", "Ability_AOE", "Area Strike");
+	Description = NSLOCTEXT("MMO", "Ability_AOE_Desc", "Hits all enemies around the target, or around you without a target.");
 	Symbol = uint8(EMMOIcon::Shockwave);
 	SymbolColor = FLinearColor(1.f, 0.62f, 0.1f);
 	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Aoe");
@@ -132,8 +132,8 @@ UMMOHealAbility::UMMOHealAbility()
 	CooldownSeconds = 5.f;
 	ManaCost = 30.f;
 	CastTime = 1.5f;
-	DisplayName = NSLOCTEXT("MMO", "Ability_Heal", "Heilung");
-	Description = NSLOCTEXT("MMO", "Ability_Heal_Desc", "Heilt ein befreundetes Ziel, sonst dich selbst.");
+	DisplayName = NSLOCTEXT("MMO", "Ability_Heal", "Heal");
+	Description = NSLOCTEXT("MMO", "Ability_Heal_Desc", "Heals a friendly target, otherwise yourself.");
 	Symbol = uint8(EMMOIcon::Heal);
 	SymbolColor = FLinearColor(0.25f, 0.9f, 0.35f);
 	MMO_DEFAULT_VISUAL("DA_MMO_Ability_Heal");

@@ -9,6 +9,7 @@
 
 class AMMOPlayerCharacter;
 class AUnitBase;
+class UMMOClassComponent;
 class UMaterialInterface;
 class UFont;
 struct FMMOItemDef;
@@ -115,6 +116,7 @@ public:
 	class AMMOPreviewStage* GetPreview() const { return Preview; }
 
 	AMMOHUD();
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	/** AHUD click routing for the inventory/store hitboxes ("equip_<slot>" / "bag_<index>" / "buy_<index>"). */
@@ -255,7 +257,15 @@ private:
 	bool bCharactersOpen = false;
 	enum class ETyping : uint8 { Nothing, NewName, Rename };
 	ETyping Typing = ETyping::Nothing;
+	/** Whether the class of the player may use it. */
+	bool Suits(const FMMOItemDef& Item) const;
 	FString Typed;
+	/** For the new character. */
+	int32 PickedClass = -1, PickedRace = 0;
+	/** Above the middle of a unit. */
+	static float TopOf(const AActor& Unit);
+	void DrawRaceChoice(const UMMOClassComponent& Classes, float X, float Y, float W, float H);
+	void DrawClassChoice(const UMMOClassComponent& Classes, float X, float Y, float W, float H);
 	/** Deleting asks once more. */
 	FGuid DeleteAsk;
 	int32 ContractPage = 0;

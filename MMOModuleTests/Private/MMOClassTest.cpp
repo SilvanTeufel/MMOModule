@@ -19,6 +19,7 @@
 #include "GAS/AttributeSetBase.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Input/MMOControls.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "MMOLog.h"
@@ -76,6 +77,19 @@ namespace MMOClassTest
 		return Out.IsEmpty() ? TEXT(" -") : Out;
 	}
 
+	/** Known to Mass: before that nothing can hit or be hit, which takes a few seconds after the start. */
+	static bool InMass(AUnitBase* Unit)
+	{
+		UMassActorBindingComponent* Binding = Unit ? Unit->MassActorBindingComponent : nullptr;
+		return Binding && Binding->GetEntityHandle().IsSet();
+	}
+
+	static void SpawnFoe(int32 i)
+	{
+		UClass* Mob = LoadClass<AUnitBase>(nullptr, TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_Bandit.BP_MMOMob_Bandit_C"));
+		GFoes[i] = AMMOMobSpawner::SpawnMob(GWorldPtr.Get(), Mob, GHome + Me()->GetActorForwardVector() * 700.0 + Me()->GetActorRightVector() * (i * 260.0 - 60.0), 2);
+	}
+
 	/** Everybody in place, healthy and free of statuses. */
 	static bool Prepare(float Distance)
 	{
@@ -83,7 +97,8 @@ namespace MMOClassTest
 		for (int32 i = 0; i < 2; ++i)
 		{
 			AUnitBase* Foe = GFoes[i].Get();
-			if (!Foe || Health(Foe) <= 0.f) { return false; }
+			if (!Foe || (InMass(Foe) && Health(Foe) <= 0.f)) { SpawnFoe(i); return false; }
+			if (!InMass(Foe)) { return false; }
 			if (UMMOStatusComponent* Its = UMMOStatusComponent::Find(Foe)) { Its->Clear(); }
 			Foe->Attributes->SetAttributeMaxHealth(5000.f);
 			Foe->Attributes->SetAttributeHealth(5000.f);
@@ -100,10 +115,12 @@ namespace MMOClassTest
 		return true;
 	}
 
-	static void AddSpell(int32 Slot, const FString& Label)
+	/** Slots below 0 are the abilities of the race: -1 the first, -2 the second. */
+	static void AddSpell(int32 InSlot, const FString& Label)
 	{
-		Add(FString::Printf(TEXT("%s %d"), *Label, Slot), 16.f, [Slot, Label]()
+		Add(FString::Printf(TEXT("%s %d"), *Label, InSlot), 16.f, [InSlot, Label]()
 		{
+			const int32 Slot = InSlot >= 0 ? InSlot : Me()->GetClasses()->GetCurrentClass()->Spells.Num() - 1 - InSlot;
 			const FMMOSpell* Spell = Me()->GetSpellInfo(Slot);
 			if (!Spell) { GNote = TEXT("gibt es nicht"); return false; }
 			AUnitBase* Foe = GFoes[0].Get();
@@ -300,6 +317,39 @@ namespace MMOClassTest
 		});
 	}
 
+	static void AddRaces()
+	{
+		static const TPair<const TCHAR*, float> Races[] = { { TEXT("Gnome"), 0.4f }, { TEXT("Dwarf"), 0.55f }, { TEXT("Human"), 1.f }, { TEXT("Giant"), 1.2f } };
+		for (const auto& Race : Races)
+		{
+			const FName Id(Race.Key);
+			Add(FString::Printf(TEXT("%s: Koerper und Werte"), Race.Key), 6.f, [Id, Scale = Race.Value]()
+			{
+				if (GMark == 0)
+				{
+					Me()->SetRace(NAME_None);
+					GBefore = Me()->Attributes->GetMaxHealth();
+					GBefore2 = float(Me()->GetMesh()->GetBoneLocation("head").Z - Me()->GetActorLocation().Z + Me()->GetSimpleCollisionHalfHeight());
+					Me()->SetRace(Id);
+					GMark = 1; GClock = GTime;
+					return false;
+				}
+				if (GTime - GClock < 1.f) { return false; }
+				const FMMORace* Is = Me()->GetRace();
+				if (!Is) { GNote = TEXT("keine solche Rasse"); return false; }
+				const float Tall = float(Me()->GetMesh()->GetBoneLocation("head").Z - Me()->GetActorLocation().Z + Me()->GetSimpleCollisionHalfHeight());
+				const float More = Me()->Attributes->GetMaxHealth() - GBefore;
+				GNote = FString::Printf(TEXT("%s, Kopf %.0f statt %.0f cm, Leben %+.0f, %d Eigenschaften, %d Faehigkeiten"), *Is->DisplayName.ToString(), Tall, GBefore2, More, Is->Passives.Num(), Is->Spells.Num());
+				Shot(Id.ToString());
+				return Is->Id == Id && FMath::Abs(Tall / GBefore2 - Scale) < 0.06f && FMath::IsNearlyEqual(More, Is->Health, 0.6f) && Is->Passives.Num() > 0 && Is->Passives.Num() <= 2 && Is->Spells.Num() == 2
+					&& Me()->GetAbilityCount(0) == Me()->GetClasses()->GetCurrentClass()->Spells.Num() + 2;
+			});
+			AddSpell(-1, Race.Key);
+			AddSpell(-2, Race.Key);
+		}
+		Add(TEXT("ohne Rasse wie vorher"), 3.f, []() { Me()->SetRace(NAME_None); return Me()->GetBodyScale() == 1.f && !Me()->GetSpellInfo(Me()->GetClasses()->GetCurrentClass()->Spells.Num()); });
+	}
+
 	static void Build(const TArray<FString>& Args)
 	{
 		static const TPair<const TCHAR*, FName> Weapons[] = { { TEXT("Mage"), "staff_oak" }, { TEXT("Sword"), "sword_iron" }, { TEXT("Bow"), "bow_hunter" }, { TEXT("Shield"), "shield_iron" }, { TEXT("Dagger"), "dagger_iron" }, { TEXT("Healer"), "scepter_oak" },
@@ -315,17 +365,17 @@ namespace MMOClassTest
 				Me()->GetProgression()->Level = 10; // for the weapons
 				// The others would only disturb.
 				for (TActorIterator<AUnitBase> It(GWorldPtr.Get()); It; ++It) { if (!It->IsA<AMMOPlayerCharacter>() && It->Attributes) { It->Attributes->SetAttributeHealth(0.f); } }
-				UClass* Mob = LoadClass<AUnitBase>(nullptr, TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_Bandit.BP_MMOMob_Bandit_C"));
-				for (int32 i = 0; i < 2; ++i) { GFoes[i] = AMMOMobSpawner::SpawnMob(GWorldPtr.Get(), Mob, GHome + Me()->GetActorForwardVector() * 700.0 + Me()->GetActorRightVector() * (i * 260.0 - 60.0), 2); }
+				SpawnFoe(0); SpawnFoe(1);
 			}
 			GNote = FString::Printf(TEXT("%.0f / %.0f"), Health(GFoes[0].Get()), Health(GFoes[1].Get()));
-			return GMark == 1 && GTime > 8.f && Health(GFoes[0].Get()) > 0.f && Health(GFoes[1].Get()) > 0.f;
+			return GMark == 1 && GTime > 8.f && InMass(Me()) && InMass(GFoes[0].Get()) && InMass(GFoes[1].Get()) && Health(GFoes[0].Get()) > 0.f && Health(GFoes[1].Get()) > 0.f;
 		});
 		for (const auto& Weapon : Weapons)
 		{
 			const FString Name(Weapon.Key);
 			const bool bNamed = Args.ContainsByPredicate([&](const FString& A) { return A.Equals(Name, ESearchCase::IgnoreCase); });
 			const bool bAny = Args.ContainsByPredicate([](const FString& A) { return !A.Equals(TEXT("shots")); });
+			if (Name == TEXT("Sword") && Args.ContainsByPredicate([](const FString& A) { return A.Equals(TEXT("races"), ESearchCase::IgnoreCase); })) { AddRaces(); }
 			if (bAny && !bNamed) { continue; }
 			Add(Name + TEXT(" durch Waffe"), 8.f, [Item = Weapon.Value, Name]()
 			{
@@ -343,7 +393,25 @@ namespace MMOClassTest
 				return Class && Me()->GetAbilityCount(0) == (Name == TEXT("Mage") ? 6 : 5) && Me()->GetAbilityCount(1) == 5;
 			});
 			for (int32 Slot = 0; Slot < 5; ++Slot) { AddSpell(Slot, Name); }
-			if (Name == TEXT("Mage")) { AddOrbs(); }
+			if (Name == TEXT("Mage"))
+			{
+				AddOrbs();
+				// The fullest bar there is: six of the class and two of the race, each with a key.
+				Add(TEXT("Magier mit Rasse: jede Faehigkeit hat eine Taste"), 3.f, []()
+				{
+					Me()->SetRace("Dwarf");
+					const int32 Count = Me()->GetAbilityCount(0);
+					int32 Keys = 0;
+					for (int32 i = 0; i < Count; ++i)
+					{
+						const int32 Command = int32(EMMOCommand::Ability1) + i;
+						if (Command <= int32(EMMOCommand::Ability8) && Me()->GetSpellInfo(i) && FMMOControls::Info(EMMOCommand(Command)).DefaultKey.IsValid()) { ++Keys; }
+					}
+					Me()->SetRace(NAME_None);
+					GNote = FString::Printf(TEXT("%d Faehigkeiten, %d mit Taste"), Count, Keys);
+					return Count == 8 && Keys == Count;
+				});
+			}
 			for (int32 Branch = 0; Branch < 3; ++Branch)
 			{
 				Add(FString::Printf(TEXT("%s Zweig %d"), *Name, Branch), 3.f, [Branch]()

@@ -29,7 +29,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Fall;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Sit;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Death;
+	/** Further ways to fall. One of them, or Death, is picked for every death. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TArray<TObjectPtr<UAnimSequence>> Deaths;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Stunned;
+	/** How somebody stands who has just fought, by weapon. Without an entry it is the ordinary Idle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TMap<EMMOWeaponStyle, TObjectPtr<UAnimSequence>> Ready;
+	/** How long that lasts after the last blow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float ReadySeconds = 6.f;
 	/** Lies down once and stays there. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Sleep;
 	/** Cross-legged on the ground, the right hand goes to the mouth. */
@@ -38,6 +44,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Melee;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Shoot;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Hit;
+	/**
+	 * Flinches that are added to whatever the body is doing, so they show in the middle of a swing as well. Each holds the
+	 * reference pose turned by the flinch. With any of them Hit is not used.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TArray<TObjectPtr<UAnimSequence>> Flinches;
 	/** Loops until the cast ends. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimSequence> Cast;
 
@@ -45,6 +56,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TMap<EMMOWeaponStyle, TObjectPtr<class UMMOAbilityVisual>> Attacks;
 	/** Whole body, while the character is lifted from the ground into the saddle. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimMontage> MountUp;
+	/** The same from the right side of an animal. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimMontage> MountUpRight;
+	/** The way down from an animal. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action") TObjectPtr<UAnimMontage> MountDown;
 
 	/** Ground speed in cm/s at which the feet do not slide. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float WalkSpeed = 237.f;
@@ -74,6 +89,9 @@ public:
 	/** For tests: what is on screen right now. */
 	EMMOAction GetAction() const { return Action; }
 	const UAnimSequence* GetBase() const { return Base; }
+	bool IsFlinching() const { return Flinch != nullptr; }
+	/** Keeps the ready stance for a while. */
+	void MarkFight() { FightSeconds = 0.f; }
 
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
@@ -98,9 +116,18 @@ private:
 	float StandWeight = 1.f;
 	float AirTime = 0.f;
 	float LastHealth = 0.f;
+	UPROPERTY(Transient) TObjectPtr<const UAnimSequence> Flinch;
+	UPROPERTY(Transient) TObjectPtr<const UAnimSequence> Fallen;
+	float FlinchTime = 0.f;
+	float FlinchStrength = 1.f;
+	/** Since the last blow given or taken. */
+	float FightSeconds = 1000.f;
+	int32 Picks = 0;
 	FName UpperBody;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Looping;
 	bool bWholeBody = false;
+	/** Sits on an animal and moves with its gait. */
+	bool bRides = false;
 
 	/** VR: where the hands are, relative to the mesh, and how far the arms have already gone there. */
 	FTransform Hands[2];

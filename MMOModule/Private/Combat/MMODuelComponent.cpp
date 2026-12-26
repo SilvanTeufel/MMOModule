@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Combat/MMODuelComponent.h"
+#include "UI/MMOSay.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "GAS/AttributeSetBase.h"
 #include "GameFramework/PlayerController.h"
@@ -148,9 +149,9 @@ void UMMODuelComponent::EndDuel(AMMOPlayerCharacter* Winner)
 	auto Banner = [Winner](AMMOPlayerCharacter* P, AMMOPlayerCharacter* Foe)
 	{
 		if (!P || !P->GetDuel()) { return; }
-		if (!Winner)            { P->GetDuel()->LastResult = TEXT("Duell abgebrochen."); }
-		else if (Winner == P)   { P->GetDuel()->LastResult = FString::Printf(TEXT("Du hast %s besiegt!"), *Foe->GetName()); }
-		else                    { P->GetDuel()->LastResult = FString::Printf(TEXT("%s hat dich besiegt."), *Foe->GetName()); }
+		if (!Winner)            { P->GetDuel()->LastResult = MMOText::Say(NSLOCTEXT("MMOHUD", "DuelCancelled", "Duel cancelled.")); }
+		else if (Winner == P)   { P->GetDuel()->LastResult = MMOText::Say(NSLOCTEXT("MMOHUD", "YouDefeatedN", "You defeated {0}!"), *Foe->GetName()); }
+		else                    { P->GetDuel()->LastResult = MMOText::Say(NSLOCTEXT("MMOHUD", "NDefeatedYou", "{0} defeated you."), *Foe->GetName()); }
 		P->GetDuel()->ResultClearTimer = 6.f;
 	};
 

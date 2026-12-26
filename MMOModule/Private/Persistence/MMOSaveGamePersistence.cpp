@@ -24,23 +24,41 @@ namespace
 		return Pipe;
 	}
 
-	constexpr uint32 Magic = 0x4D4D4F53; // before the bytes of the SaveGame: magic, checksum
+	// Behind the bytes of the SaveGame: checksum, magic. Not before them: the file has to begin like any other SaveGame, because
+	// RTSUnitTemplate looks into every .sav when a map opens, and the engine does not survive reading a foreign beginning.
+	constexpr uint32 Magic = 0x4D4D4F53;
 
 	void Seal(TArray<uint8>& Bytes)
 	{
-		const uint32 Head[2] = { Magic, FCrc::MemCrc32(Bytes.GetData(), Bytes.Num()) };
-		Bytes.Insert(reinterpret_cast<const uint8*>(Head), sizeof(Head), 0);
+		const uint32 Tail[2] = { FCrc::MemCrc32(Bytes.GetData(), Bytes.Num()), Magic };
+		Bytes.Append(reinterpret_cast<const uint8*>(Tail), sizeof(Tail));
 	}
 
-	/** Takes the head off. Files from before there was one are accepted if bOld. */
+	/** As it was written until December 2026: magic and checksum before the SaveGame. */
+	bool IsOldForm(const TArray<uint8>& Bytes)
+	{
+		uint32 First = 0;
+		if (Bytes.Num() > 8) { FMemory::Memcpy(&First, Bytes.GetData(), sizeof(First)); }
+		return First == Magic;
+	}
+
+	/** Takes the seal off. Without one the end may be missing: only accepted if bOld, when somebody restores a file by hand. */
 	bool Unseal(TArray<uint8>& Bytes, bool bOld)
 	{
-		uint32 Head[2] = {};
-		if (Bytes.Num() <= int32(sizeof(Head))) { return false; }
-		FMemory::Memcpy(Head, Bytes.GetData(), sizeof(Head));
-		if (Head[0] != Magic) { return bOld; }
-		if (Head[1] != FCrc::MemCrc32(Bytes.GetData() + sizeof(Head), Bytes.Num() - int32(sizeof(Head)))) { return false; }
-		Bytes.RemoveAt(0, sizeof(Head));
+		uint32 Seal[2] = {};
+		const int32 Size = Bytes.Num() - int32(sizeof(Seal));
+		if (Size <= 0) { return false; }
+		if (IsOldForm(Bytes))
+		{
+			FMemory::Memcpy(Seal, Bytes.GetData(), sizeof(Seal));
+			if (Seal[1] != FCrc::MemCrc32(Bytes.GetData() + sizeof(Seal), Size)) { return false; }
+			Bytes.RemoveAt(0, sizeof(Seal));
+			return true;
+		}
+		FMemory::Memcpy(Seal, Bytes.GetData() + Size, sizeof(Seal));
+		if (Seal[1] != Magic) { return bOld; }
+		if (Seal[0] != FCrc::MemCrc32(Bytes.GetData(), Size)) { return false; }
+		Bytes.SetNum(Size);
 		return true;
 	}
 
@@ -60,7 +78,7 @@ namespace
 	{
 		IFileManager& Disk = IFileManager::Get();
 		TArray<uint8> Known;
-		if (Max <= 0 || !ReadFile(File, Known, true)) { return; } // a broken one is worth nothing
+		if (Max <= 0 || !ReadFile(File, Known, false)) { return; } // a broken one is worth nothing
 		const TArray<FString> Old = UMMOSaveGamePersistence::FindBackups(Slot);
 		const FDateTime Now = FDateTime::UtcNow();
 		if (Old.Num() && Minutes > 0.f && Now - Disk.GetTimeStamp(*Old[0]) < FTimespan::FromMinutes(Minutes)) { return; }
@@ -124,6 +142,23 @@ bool UMMOSaveGamePersistence::RestoreBackup(const FString& Slot, const FString& 
 	return FFileHelper::SaveArrayToFile(Bytes, *To);
 }
 
+void UMMOSaveGamePersistence::ConvertOldFiles()
+{
+	const FString In = Folder(UMMOModuleSettings::Get()->SaveDirectory);
+	TArray<FString> Found;
+	IFileManager::Get().FindFiles(Found, *FPaths::Combine(In, TEXT("MMO_*.sav")), true, false);
+	for (const FString& Name : Found)
+	{
+		const FString File = FPaths::Combine(In, Name), Fresh = File + TEXT(".new");
+		TArray<uint8> Bytes;
+		if (!FFileHelper::LoadFileToArray(Bytes, *File, FILEREAD_Silent) || !IsOldForm(Bytes)) { continue; }
+		bool bOk = Unseal(Bytes, false);
+		if (bOk) { Seal(Bytes); bOk = FFileHelper::SaveArrayToFile(Bytes, *Fresh) && IFileManager::Get().Move(*File, *Fresh, true, true); }
+		else { bOk = IFileManager::Get().Move(*(File + TEXT(".damaged")), *File, true, true); } // out of the way of those who read every .sav; the backups are used
+		UE_LOG(LogMMO, Log, TEXT("Persistence: '%s' brought to the new form: %d"), *Name, bOk);
+	}
+}
+
 void UMMOSaveGamePersistence::Flush()
 {
 	Files().WaitUntilEmpty();
@@ -137,12 +172,12 @@ static void ReadSlot(const FString& Slot, TFunction<bool(USaveGame*)> Take)
 		TArray<TArray<uint8>> Found;
 		TArray<uint8> Bytes;
 		const bool bExists = IFileManager::Get().FileExists(*File);
-		const bool bGood = ReadFile(File, Bytes, true);
+		const bool bGood = ReadFile(File, Bytes, false);
 		if (bGood) { Found.Add(MoveTemp(Bytes)); }
 		TArray<FString> Old = UMMOSaveGamePersistence::FindBackups(Slot);
 		for (int32 i = 0; i < FMath::Min(5, Old.Num()); ++i)
 		{
-			if (ReadFile(Old[i], Bytes, true)) { Found.Add(MoveTemp(Bytes)); }
+			if (ReadFile(Old[i], Bytes, false)) { Found.Add(MoveTemp(Bytes)); }
 		}
 		AsyncTask(ENamedThreads::GameThread, [Slot, Found = MoveTemp(Found), bExists, bGood, Take = MoveTemp(Take)]()
 		{

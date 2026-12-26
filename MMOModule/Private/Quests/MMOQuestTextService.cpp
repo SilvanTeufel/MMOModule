@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Quests/MMOQuestTextService.h"
+#include "Engine/World.h"
 #include "Quests/MMOQuestTextLibrary.h"
 #include "Settings/MMOModuleSettings.h"
 #include "HttpModule.h"

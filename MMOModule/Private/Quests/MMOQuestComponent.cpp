@@ -11,6 +11,7 @@
 #include "Progression/MMOProgressionComponent.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "GameModes/MMOZoneGameMode.h"
+#include "GameStates/MMOZoneGameState.h"
 #include "Components/WeaponComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
@@ -477,10 +478,7 @@ FMMOQuestGenContext UMMOQuestComponent::MakeGenContext(const FMMOQuestDef& Def) 
 	Ctx.EnemyLabel = Def.Objective.EnemyLabel.ToString();
 	Ctx.Theme = Def.Theme.ToString();
 	Ctx.RewardGold = Def.RewardGold;
-	if (const AMMOZoneGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AMMOZoneGameMode>() : nullptr)
-	{
-		Ctx.ZoneName = GM->ZoneId.IsNone() ? FString() : GM->ZoneId.ToString();
-	}
+	if (const AMMOZoneGameState* Zone = GetWorld() ? GetWorld()->GetGameState<AMMOZoneGameState>() : nullptr) { Ctx.ZoneName = Zone->ZoneDisplayName; }
 	return Ctx;
 }
 

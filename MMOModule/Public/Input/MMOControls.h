@@ -9,7 +9,7 @@
 enum class EMMOCommand : uint8
 {
 	Forward, Back, TurnLeft, TurnRight, StrafeLeft, StrafeRight, Jump, Sprint, Crouch, ViewMode,
-	NextTarget, Attack, Interact, Ability1, Ability2, Ability3, Ability4, Ability5, Ability6,
+	NextTarget, Attack, Interact, Ability1, Ability2, Ability3, Ability4, Ability5, Ability6, Ability7, Ability8,
 	Inventory, QuestLog, Talents, Achievements, Guild, Store, Menu,
 	PartyInvite, PartyAccept, PartyLeave, Trade, Duel, SwitchBar, Map,
 	Count
@@ -19,7 +19,7 @@ struct FMMOCommandInfo
 {
 	/** Name in the settings file. */
 	const TCHAR* Id;
-	const TCHAR* Label;
+	FText Label;
 	FKey DefaultKey;
 };
 
@@ -31,7 +31,7 @@ public:
 	static const FMMOCommandInfo& Info(EMMOCommand Command);
 
 	FKey GetKey(EMMOCommand Command) const { return Keys[int32(Command)]; }
-	/** "F", "Leertaste" or "-" when unbound. */
+	/** "F", "Space" or "-" when unbound. */
 	FString KeyText(EMMOCommand Command) const;
 
 	/** One key does one thing: whoever had it before loses it. */

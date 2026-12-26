@@ -6,6 +6,7 @@
 #include "Async/TaskGraphInterfaces.h"
 #include "HAL/FileManager.h"
 #include "Instances/MMOInstanceSubsystem.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Persistence/MMOSaveGamePersistence.h"
@@ -135,9 +136,9 @@ bool FMMOSaveAgain::Update()
 	return true;
 }
 
-static bool RunInMap(FAutomationTestBase& Test, const TCHAR* Map, const TCHAR* Command, double Limit)
+static bool RunInMap(FAutomationTestBase& Test, const TCHAR* Map, const TCHAR* Command, double Limit, bool bSaves = false)
 {
-	UMMOPersistenceComponent::SetSwitchedOff(true);
+	UMMOPersistenceComponent::SetSwitchedOff(!bSaves);
 	if (!Test.TestTrue(TEXT("map opens"), AutomationOpenMap(FString(TEXT("/MMOModule/MMOModule/Level/")) + Map))) { UMMOPersistenceComponent::SetSwitchedOff(false); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FMMOPlayTest(&Test, Command, Limit));
 	ADD_LATENT_AUTOMATION_COMMAND(FMMOSaveAgain());
@@ -196,7 +197,30 @@ bool FMMOSaves::RunTest(const FString&)
 	TestEqual(TEXT("not again within the interval"), UMMOSaveGamePersistence::FindBackups(Slot).Num(), 1);
 	TestEqual(TEXT("the newest counts"), Load(), 5);
 
-	AddExpectedError(TEXT("missing or damaged"), EAutomationExpectedErrorFlags::Contains, 2);
+	// Others look into the folder too: the file has to be a SaveGame from its first byte on.
+	{
+		TArray<uint8> Raw;
+		FFileHelper::LoadFileToArray(Raw, *File);
+		TestTrue(TEXT("begins like any SaveGame"), Raw.Num() > 100 && FMemory::Memcmp(Raw.GetData(), "GVAS", 4) == 0);
+		TestTrue(TEXT("the engine can read it"), UGameplayStatics::LoadGameFromMemory(Raw) != nullptr);
+		// The form before: magic and checksum in front.
+		uint32 Tail[2];
+		FMemory::Memcpy(Tail, Raw.GetData() + Raw.Num() - 8, 8);
+		const uint32 Head[2] = { Tail[1], Tail[0] };
+		TArray<uint8> Old(reinterpret_cast<const uint8*>(Head), 8);
+		Old.Append(Raw.GetData(), Raw.Num() - 8);
+		FFileHelper::SaveArrayToFile(Old, *File);
+		TestEqual(TEXT("the old form is read"), Load(), 5);
+		UMMOSaveGamePersistence::ConvertOldFiles();
+		TArray<uint8> Now;
+		FFileHelper::LoadFileToArray(Now, *File);
+		TestTrue(TEXT("and converted without loss"), Now == Raw);
+		AddExpectedError(TEXT("missing or damaged"), EAutomationExpectedErrorFlags::Contains, 3);
+		Now.SetNum(Now.Num() / 2);
+		FFileHelper::SaveArrayToFile(Now, *File);
+		TestEqual(TEXT("half a file: the backup is used"), Load(), 3);
+		FFileHelper::SaveArrayToFile(Raw, *File);
+	}
 	TArray<uint8> Bytes;
 	FFileHelper::LoadFileToArray(Bytes, *File);
 	if (!TestTrue(TEXT("a file is there"), Bytes.Num() > 100)) { return false; }
@@ -246,7 +270,16 @@ MMO_CLASS_TEST(Shield)
 MMO_CLASS_TEST(Dagger)
 MMO_CLASS_TEST(Healer)
 MMO_CLASS_TEST(Rules)
+MMO_CLASS_TEST(Races)
 #undef MMO_CLASS_TEST
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayCharacters, "MMOModule.Play.Characters", Flags)
+bool FMMOPlayCharacters::RunTest(const FString&)
+{
+	// It saves, plays and deletes characters. Never those of the person at this computer.
+	if (!FCString::Strifind(FCommandLine::Get(), TEXT("saveddirsuffix="))) { AddInfo(TEXT("skipped: start the editor with -saveddirsuffix=<name>")); return true; }
+	return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Characters"), 240.0, true);
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMORosterNames, "MMOModule.Persistence.Names", Flags)
 bool FMMORosterNames::RunTest(const FString&)
@@ -265,6 +298,7 @@ bool FMMORosterNames::RunTest(const FString&)
 MMO_WORLD_TEST(Solid)
 MMO_WORLD_TEST(Onto)
 MMO_WORLD_TEST(Mount)
+MMO_WORLD_TEST(Ride)
 MMO_WORLD_TEST(Camps)
 MMO_WORLD_TEST(Inn)
 MMO_WORLD_TEST(Guild)

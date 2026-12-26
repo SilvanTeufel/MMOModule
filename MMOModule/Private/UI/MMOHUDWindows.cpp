@@ -29,6 +29,7 @@
 #include "Talents/MMOTalentComponent.h"
 #include "Trade/MMOTradeComponent.h"
 #include "UI/MMOHUDText.h"
+#include "UI/MMOLanguage.h"
 #include "UI/MMOIcons.h"
 #include "UI/MMOPreviewStage.h"
 
@@ -61,7 +62,7 @@ void AMMOHUD::BagGrid(const UMMOInventoryComponent& Bag, const TCHAR* Prefix, fl
 	{
 		const FMMOItemDef Item = Ids.IsValidIndex(i) ? Bag.GetItemDef(Ids[i]) : FMMOItemDef();
 		ItemSlot(FString::Printf(TEXT("%s%d"), Prefix, i), X + (i % Columns) * (Size + Gap), Y + (i / Columns) * (Size + Gap), Size,
-			Item.IsValid() ? &Item : nullptr, EMMOIcon::Count, Item.RequiredLevel <= Level);
+			Item.IsValid() ? &Item : nullptr, EMMOIcon::Count, Item.RequiredLevel <= Level && Suits(Item));
 	}
 }
 
@@ -72,7 +73,7 @@ void AMMOHUD::DrawInventory(AMMOPlayerCharacter* Player)
 	const UMMOInventoryComponent* Inv = Player->GetInventory();
 	if (!Inv) { return; }
 	const float W = 456.f, H = 792.f, X = ViewW - W - 20.f, Y = 14.f;
-	Window(TEXT("Ausrüstung"), EMMOIcon::Bag, X, Y, W, H, TEXT("close_inventory"));
+	Window(Say(NSLOCTEXT("MMOHUD", "Equipment", "Equipment")), EMMOIcon::Bag, X, Y, W, H, TEXT("close_inventory"));
 
 	// The figure, turned by dragging.
 	const float FigureW = 250.f, FigureH = FigureW * 900.f / 640.f, MidX = X + W * 0.5f, MidY = Y + 54.f + FigureH * 0.5f;
@@ -131,7 +132,7 @@ void AMMOHUD::DrawInventory(AMMOPlayerCharacter* Player)
 		Value(2, EMMOIcon::Sword, FLinearColor(0.8f, 0.82f, 0.88f), FString::Printf(TEXT("%.1f / s"), Damage / FMath::Max(0.1f, Interval)));
 	}
 	RowY += 30.f;
-	Heading(FString::Printf(TEXT("Tasche   %d / %d"), Inv->GetBagCount(), Inv->GetBagCapacity()), X + 14.f, RowY, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "BagNN", "Bag   {0} / {1}"), Inv->GetBagCount(), Inv->GetBagCapacity()), X + 14.f, RowY, W - 28.f);
 	if (Player->GetWeaponComponent()) { Money(Player->GetWeaponComponent()->GetGold(), X + W - 24.f, RowY + 2.f, 12.f, 1.f); }
 	RowY += 30.f;
 	BagGrid(*Inv, TEXT("bag_"), X + 16.f, RowY, W - 32.f, Y + H - 16.f - RowY);
@@ -151,7 +152,7 @@ void AMMOHUD::DrawStore(AMMOPlayerCharacter* Player)
 	Window(Vendor->VendorName.ToString(), EMMOIcon::Coin, X, Y, W, H, TEXT("close_store"));
 	Money(Gold, X + W - 54.f, Y + 18.f, 12.f, 1.f);
 
-	Heading(TEXT("Kaufen"), X + 14.f, Y + 54.f, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "Buy", "Buy")), X + 14.f, Y + 54.f, W - 28.f);
 	const int32 Columns = 6;
 	const float Gap = 8.f, Size = (W - 2.f * Pad - (Columns - 1) * Gap) / Columns, RowH = Size + 24.f;
 	int32 Cell = 0;
@@ -168,7 +169,7 @@ void AMMOHUD::DrawStore(AMMOPlayerCharacter* Player)
 		const FMMOItemDef Item = Inv->GetItemDef(Sale[i]);
 		if (!Item.IsValid()) { continue; }
 		Next(CX, CY);
-		ItemSlot(FString::Printf(TEXT("buy_%d"), i), CX, CY, Size, &Item, EMMOIcon::Count, Gold >= Item.Price && Level >= Item.RequiredLevel);
+		ItemSlot(FString::Printf(TEXT("buy_%d"), i), CX, CY, Size, &Item, EMMOIcon::Count, Gold >= Item.Price && Level >= Item.RequiredLevel && Suits(Item));
 		Money(FMath::Max(0, Item.Price), CX + Size * 0.5f, CY + Size + 3.f, 9.f, 0.5f, Gold >= Item.Price);
 	}
 	auto Potion = [&](int32 Which, int32 Price, int32 Have, const FLinearColor& Color)
@@ -186,11 +187,17 @@ void AMMOHUD::DrawStore(AMMOPlayerCharacter* Player)
 	Potion(1, Vendor->ManaPotionPrice, Wallet->GetManaPotions(), FLinearColor(0.15f, 0.35f, 1.f));
 
 	const float SellY = Y + 90.f + FMath::Max(1, FMath::DivideAndRoundUp(Cell, Columns)) * RowH;
-	Heading(TEXT("Verkaufen   (anklicken)"), X + 14.f, SellY, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "SellClick", "Sell   (click)")), X + 14.f, SellY, W - 28.f);
 	BagGrid(*Inv, TEXT("sell_"), X + 16.f, SellY + 32.f, W - 32.f, Y + H - 16.f - SellY - 32.f);
 }
 
 // ---- Tooltip ----------------------------------------------------------------------------------
+
+bool AMMOHUD::Suits(const FMMOItemDef& Item) const
+{
+	const AMMOPlayerCharacter* Player = GetOwningMMOCharacter();
+	return Item.Slot != EMMOEquipSlot::Weapon || !Player || !Player->GetClasses() || Player->GetClasses()->AllowsWeapon(Item.WeaponStyle);
+}
 
 void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 {
@@ -209,26 +216,32 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		const int32 Level = Player->GetProgression() ? Player->GetProgression()->Level : 1;
 		Title = Item.DisplayName.ToString();
 		TitleColor = MMOGetRarityColor(Item.Rarity);
-		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), Item.Consumable.IsValid() ? TEXT("Vorrat") : SlotLabel(Item.Slot)), Soft, 9.f });
+		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), *(Item.Consumable.IsValid() ? Say(NSLOCTEXT("MMOHUD", "Supplies", "Supplies")) : SlotLabel(Item.Slot))), Soft, 9.f });
 		if (Item.Consumable.IsValid()) { for (const FText& Line : UMMOSupplyComponent::Describe(Item.Consumable)) { Lines.Add({ Line.ToString(), Good, 9.5f }); } }
 		if (Item.Slot == EMMOEquipSlot::Weapon)
 		{
-			Lines.Add({ FString::Printf(TEXT("%.0f Schaden alle %.1f s"), Item.WeaponDamage, Item.WeaponInterval), FLinearColor::White });
-			Lines.Add({ Item.WeaponRange > 400.f ? FString::Printf(TEXT("Reichweite %.0f m"), Item.WeaponRange / 100.f) : FString(TEXT("Nahkampf")), Soft });
+			Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NDamageEveryNS", "{0} damage every {1} s"), FString::Printf(TEXT("%.0f"), Item.WeaponDamage), FString::Printf(TEXT("%.1f"), Item.WeaponInterval)), FLinearColor::White });
+			Lines.Add({ Item.WeaponRange > 400.f ? Say(NSLOCTEXT("MMOHUD", "RangeNM", "Range {0} m"), FString::Printf(TEXT("%.0f"), Item.WeaponRange / 100.f)) : (Say(NSLOCTEXT("MMOHUD", "Melee", "Melee"))), Soft });
 		}
-		if (Item.BonusHealth != 0.f) { Lines.Add({ FString::Printf(TEXT("+%.0f Leben"), Item.BonusHealth), Good }); }
-		if (Item.BonusMana != 0.f) { Lines.Add({ FString::Printf(TEXT("+%.0f Mana"), Item.BonusMana), Good }); }
-		if (Item.ExtraBagSlots != 0) { Lines.Add({ FString::Printf(TEXT("+%d Taschenplätze"), Item.ExtraBagSlots), Good }); }
-		if (Item.RequiredLevel > 1) { Lines.Add({ FString::Printf(TEXT("Benötigt Stufe %d"), Item.RequiredLevel), Level >= Item.RequiredLevel ? Soft : Bad }); }
+		if (Item.BonusHealth != 0.f) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NHealth", "+{0} health"), FString::Printf(TEXT("%.0f"), Item.BonusHealth)), Good }); }
+		if (Item.BonusMana != 0.f) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NMana", "+{0} mana"), FString::Printf(TEXT("%.0f"), Item.BonusMana)), Good }); }
+		if (Item.ExtraBagSlots != 0) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NBagSlots", "+{0} bag slots"), Item.ExtraBagSlots), Good }); }
+		if (Player->GetClasses() && !Suits(Item))
+		{
+			const UMMOClassSet* Set = Player->GetClasses()->ClassSet;
+			const TObjectPtr<UMMOClassData>* Whose = Set ? Set->Classes.FindByPredicate([&Item](const TObjectPtr<UMMOClassData>& One) { return One && One->WeaponStyles.Contains(Item.WeaponStyle); }) : nullptr;
+			Lines.Add({ Whose ? Say(NSLOCTEXT("MMOHUD", "OnlyForN", "Only for: {0}"), *(*Whose)->DisplayName.ToString()) : (Say(NSLOCTEXT("MMOHUD", "NotForYourClass", "Not for your class"))), Bad });
+		}
+		if (Item.RequiredLevel > 1) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresLevelN", "Requires level {0}"), Item.RequiredLevel), Level >= Item.RequiredLevel ? Soft : Bad }); }
 		const FMMOItemDef Worn = Inv.GetItemDef(Inv.GetEquippedId(Item.Slot));
-		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && !Item.Consumable.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ TEXT("Angelegt: ") + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
-		if (bStore) { Lines.Add({ FString::Printf(TEXT("Preis: %d Gold"), FMath::Max(0, Item.Price)), Gold }); }
-		else if (Hovered.StartsWith(TEXT("sell_"))) { Lines.Add({ FString::Printf(TEXT("Verkaufen für %d Gold"), Inv.GetSellValue(FCString::Atoi(*Hovered.RightChop(5)))), Gold }); }
-		else if (Hovered.StartsWith(TEXT("bag_"))) { Lines.Add({ TEXT("Klick: anlegen"), Soft, 9.f }); }
-		else if (Hovered.StartsWith(TEXT("equip_"))) { Lines.Add({ TEXT("Klick: ablegen"), Soft, 9.f }); }
+		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && !Item.Consumable.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "Equipped", "Equipped: ")) + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
+		if (bStore) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "PriceNGold", "Price: {0} gold"), FMath::Max(0, Item.Price)), Gold }); }
+		else if (Hovered.StartsWith(TEXT("sell_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "SellForNGold", "Sell for {0} gold"), Inv.GetSellValue(FCString::Atoi(*Hovered.RightChop(5)))), Gold }); }
+		else if (Hovered.StartsWith(TEXT("bag_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickEquip", "Click: equip")), Soft, 9.f }); }
+		else if (Hovered.StartsWith(TEXT("equip_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickTakeOff", "Click: take off")), Soft, 9.f }); }
 	}
-	else if (Hovered.StartsWith(TEXT("equip_"))) { Title = SlotLabel(EMMOEquipSlot(FCString::Atoi(*Hovered.RightChop(6)))); Lines.Add({ TEXT("Nichts angelegt"), Soft }); }
-	else if (Hovered.StartsWith(TEXT("buypotion_"))) { Title = Hovered.EndsWith(TEXT("0")) ? TEXT("Heiltrank") : TEXT("Manatrank"); Lines.Add({ FString::Printf(TEXT("Gibt %.0f %% zurück. Liegt auf der dritten Leiste (Mausrad)."), Player->GetSupplies()->PotionAmount * 100.f), Good, 9.5f }); Lines.Add({ TEXT("Klick: kaufen"), Soft, 9.f }); }
+	else if (Hovered.StartsWith(TEXT("equip_"))) { Title = SlotLabel(EMMOEquipSlot(FCString::Atoi(*Hovered.RightChop(6)))); Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NothingEquipped", "Nothing equipped")), Soft }); }
+	else if (Hovered.StartsWith(TEXT("buypotion_"))) { Title = Hovered.EndsWith(TEXT("0")) ? Say(NSLOCTEXT("MMOHUD", "HealthPotion", "Health Potion")) : Say(NSLOCTEXT("MMOHUD", "ManaPotion", "Mana Potion")); Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RestoresNItIsOnTheThirdBarMouseWheel", "Restores {0}%. It is on the third bar (mouse wheel)."), FString::Printf(TEXT("%.0f"), Player->GetSupplies()->PotionAmount * 100.f)), Good, 9.5f }); Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickBuy", "Click: buy")), Soft, 9.f }); }
 	else if (Hovered.StartsWith(TEXT("ability_")))
 	{
 		const int32 Slot = FCString::Atoi(*Hovered.RightChop(8));
@@ -239,7 +252,7 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		if (Info.Count >= 0)
 		{
 			for (const FText& Line : Player->GetSupplies()->DescribeSlot(Slot)) { Lines.Add({ Line.ToString(), Good, 9.5f }); }
-			Lines.Add({ Info.Cooldown > 0.f ? FString::Printf(TEXT("Vorrat: %d  ·  %.0f s Abklingzeit"), Info.Count, Info.Cooldown) : FString::Printf(TEXT("Vorrat: %d"), Info.Count), Soft, 9.f });
+			Lines.Add({ Info.Cooldown > 0.f ? Say(NSLOCTEXT("MMOHUD", "SupplyNNSCooldown", "Supply: {0}  ·  {1} s cooldown"), Info.Count, FString::Printf(TEXT("%.0f"), Info.Cooldown)) : Say(NSLOCTEXT("MMOHUD", "SupplyN", "Supply: {0}"), Info.Count), Soft, 9.f });
 		}
 		else
 		{
@@ -247,7 +260,7 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		const FText About = Spell ? Spell->Description : Player->GetAbilityInfo(Slot)->Description;
 		if (!About.IsEmpty()) { Lines.Add({ About.ToString(), FLinearColor(0.88f, 0.88f, 0.92f), 9.5f }); }
 		if (Spell) { for (const FText& Line : MMOSpells::Describe(*Player, *Spell)) { Lines.Add({ Line.ToString(), Good, 9.5f }); } }
-		Lines.Add({ FString::Printf(TEXT("%.0f Mana  ·  %s  ·  %.1f s Abklingzeit"), Info.ManaCost, Info.CastTime > 0.f ? *FString::Printf(TEXT("%.1f s Zauberzeit"), Info.CastTime) : TEXT("Sofort"), Info.Cooldown), Soft, 9.f });
+		Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NManaNNSCooldown", "{0} mana  ·  {1}  ·  {2} s cooldown"), FString::Printf(TEXT("%.0f"), Info.ManaCost), Info.CastTime > 0.f ? Say(NSLOCTEXT("MMOHUD", "NSCastTime", "{0} s cast time"), FString::Printf(TEXT("%.1f"), Info.CastTime)) : Say(NSLOCTEXT("MMOHUD", "Instant", "Instant")), FString::Printf(TEXT("%.1f"), Info.Cooldown)), Soft, 9.f });
 		}
 	}
 	else if (Hovered.StartsWith(TEXT("status_")))
@@ -263,9 +276,9 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 	}
 	else if (Hovered.StartsWith(TEXT("switch_bar_")))
 	{
-		Title = TEXT("Leiste wechseln");
-		Lines.Add({ FString::Printf(TEXT("Mausrad oder %s"), *KeyOf(EMMOCommand::SwitchBar)), Soft, 9.f });
-		Lines.Add({ TEXT("Strg + Mausrad: Kamera näher und weiter"), Soft, 9.f });
+		Title = Say(NSLOCTEXT("MMOHUD", "SwitchBar", "Switch bar"));
+		Lines.Add({ Say(NSLOCTEXT("MMOHUD", "MouseWheelOrN", "Mouse wheel or {0}"), *KeyOf(EMMOCommand::SwitchBar)), Soft, 9.f });
+		Lines.Add({ Say(NSLOCTEXT("MMOHUD", "CtrlMouseWheelCameraCloserAndFurther", "Ctrl + mouse wheel: camera closer and further")), Soft, 9.f });
 	}
 	else if (Hovered.StartsWith(TEXT("tree_node_")) && Player->GetClasses())
 	{
@@ -280,17 +293,17 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		const int32 Rank = Classes.GetRank(Class, Index);
 		Title = Talent->DisplayName.ToString();
 		TitleColor = Data->Branches[Branch].Color;
-		Lines.Add({ FString::Printf(TEXT("Rang %d von %d"), Rank, Talent->MaxRank), Soft, 9.f });
+		Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RankNOfN", "Rank {0} of {1}"), Rank, Talent->MaxRank), Soft, 9.f });
 		if (Rank > 0) { Lines.Add({ Data->DescribeTalent(Index, Rank).ToString(), Good }); }
-		if (Rank < Talent->MaxRank) { Lines.Add({ (Rank > 0 ? TEXT("Nächster Rang  ") : TEXT("")) + Data->DescribeTalent(Index, Rank + 1).ToString(), FLinearColor::White }); }
-		if (Classes.GetSpent(Class, Branch) < Talent->NeedsPoints) { Lines.Add({ FString::Printf(TEXT("Benötigt %d Punkte in %s"), Talent->NeedsPoints, *Data->Branches[Branch].DisplayName.ToString()), Bad, 9.f }); }
-		else if (Classes.CanInvest(Class, Index)) { Lines.Add({ TEXT("Klick: Punkt vergeben"), Soft, 9.f }); }
+		if (Rank < Talent->MaxRank) { Lines.Add({ (Rank > 0 ? Say(NSLOCTEXT("MMOHUD", "NextRank", "Next rank  ")) : FString()) + Data->DescribeTalent(Index, Rank + 1).ToString(), FLinearColor::White }); }
+		if (Classes.GetSpent(Class, Branch) < Talent->NeedsPoints) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresNPointsInN", "Requires {0} points in {1}"), Talent->NeedsPoints, *Data->Branches[Branch].DisplayName.ToString()), Bad, 9.f }); }
+		else if (Classes.CanInvest(Class, Index)) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickSpendAPoint", "Click: spend a point")), Soft, 9.f }); }
 	}
 	else if (Hovered.StartsWith(TEXT("tree_page_")) && Player->GetClasses())
 	{
 		const UMMOClassData* Data = Player->GetClasses()->GetClassData(FCString::Atoi(*Hovered.RightChop(10)));
-		Title = Data ? Data->DisplayName.ToString() : FString(TEXT("Allgemein"));
-		Lines.Add({ Data ? Data->Description.ToString() : FString(TEXT("Gilt für alle Klassen")), Soft, 9.5f });
+		Title = Data ? Data->DisplayName.ToString() : (Say(NSLOCTEXT("MMOHUD", "General", "General")));
+		Lines.Add({ Data ? Data->Description.ToString() : (Say(NSLOCTEXT("MMOHUD", "AppliesToAllClasses", "Applies to all classes"))), Soft, 9.5f });
 	}
 	if (Title.IsEmpty()) { return; }
 
@@ -321,12 +334,12 @@ void AMMOHUD::DrawQuestLog(AMMOPlayerCharacter* Player)
 	const UMMOInventoryComponent* Inv = Player->GetInventory();
 	if (!Q || !Inv) { return; }
 	const float W = 456.f, H = 640.f, X = 20.f, Y = 112.f, RowX = X + 16.f, RowW = W - 32.f, Bottom = Y + H - 14.f;
-	Window(TEXT("Questlog"), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_quests"));
+	Window(Say(NSLOCTEXT("MMOHUD", "QuestLog", "Quest log")), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_quests"));
 	const AMMOVendor* Vendor = Player->GetCurrentVendor();
 
-	Heading(TEXT("Aktiv"), X + 14.f, Y + 54.f, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "Active", "Active")), X + 14.f, Y + 54.f, W - 28.f);
 	float RowY = Y + 84.f;
-	if (Q->GetActiveQuestCount() == 0) { Text(TEXT("Keine aktiven Quests"), RowX + 8.f, RowY + 2.f, 10.f, Soft); RowY += 26.f; }
+	if (Q->GetActiveQuestCount() == 0) { Text(Say(NSLOCTEXT("MMOHUD", "NoActiveQuests", "No active quests")), RowX + 8.f, RowY + 2.f, 10.f, Soft); RowY += 26.f; }
 	for (int32 i = 0; i < Q->GetActiveQuestCount(); ++i)
 	{
 		const FMMOActiveQuest Quest = Q->GetActiveQuestAt(i);
@@ -342,13 +355,13 @@ void AMMOHUD::DrawQuestLog(AMMOPlayerCharacter* Player)
 		Icon(bDone ? EMMOIcon::Check : bReady ? EMMOIcon::Exclamation : Type == EMMOObjectiveType::Kill ? EMMOIcon::Skull : Type == EMMOObjectiveType::Collect ? EMMOIcon::Bag : EMMOIcon::Party,
 			RowX + 9.f, RowY + 10.f, 34.f, bReady ? FLinearColor(1.f, 0.72f, 0.15f) : bDone ? FLinearColor(0.35f, 0.7f, 0.35f) : FLinearColor(0.6f, 0.7f, 0.9f));
 		Text(Fit(Q->GetQuestTitle(Quest.QuestId).ToString(), 11.f, RowW - 170.f, true), RowX + 52.f, RowY + 6.f, 11.f, bDone ? Soft : FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
-		const TCHAR* Verb = Type == EMMOObjectiveType::TalkTo ? TEXT("Aufgesucht") : Type == EMMOObjectiveType::Collect ? TEXT("Gesammelt") : TEXT("Erlegt");
-		if (bDone) { Text(TEXT("Erledigt"), RowX + 52.f, RowY + 28.f, 9.f, FLinearColor(0.45f, 0.8f, 0.45f)); }
-		else { Bar(RowX + 52.f, RowY + 29.f, 180.f, 16.f, float(Quest.Progress) / Goal, bReady ? FLinearColor(0.15f, 0.6f, 0.15f) : FLinearColor(0.75f, 0.5f, 0.1f), FString::Printf(TEXT("%s %d / %d"), Verb, Quest.Progress, Goal)); }
-		if (bReady && Vendor && !bChoose) { Button(TEXT("Abgeben"), RowX + RowW - 104.f, RowY + 14.f, 94.f, 28.f, TEXT("turnin_") + Quest.QuestId.ToString(), Green); }
+		const FString Verb = Type == EMMOObjectiveType::TalkTo ? Say(NSLOCTEXT("MMOHUD", "Visited", "Visited")) : Type == EMMOObjectiveType::Collect ? Say(NSLOCTEXT("MMOHUD", "Collected", "Collected")) : Say(NSLOCTEXT("MMOHUD", "Defeated", "Defeated"));
+		if (bDone) { Text(Say(NSLOCTEXT("MMOHUD", "Done", "Done")), RowX + 52.f, RowY + 28.f, 9.f, FLinearColor(0.45f, 0.8f, 0.45f)); }
+		else { Bar(RowX + 52.f, RowY + 29.f, 180.f, 16.f, float(Quest.Progress) / Goal, bReady ? FLinearColor(0.15f, 0.6f, 0.15f) : FLinearColor(0.75f, 0.5f, 0.1f), FString::Printf(TEXT("%s %d / %d"), *Verb, Quest.Progress, Goal)); }
+		if (bReady && Vendor && !bChoose) { Button(Say(NSLOCTEXT("MMOHUD", "TurnIn", "Turn in")), RowX + RowW - 104.f, RowY + 14.f, 94.f, 28.f, TEXT("turnin_") + Quest.QuestId.ToString(), Green); }
 		if (bChoose)
 		{
-			Text(TEXT("Belohnung wählen:"), RowX + 52.f, RowY + 74.f, 9.5f, Soft);
+			Text(Say(NSLOCTEXT("MMOHUD", "ChooseAReward", "Choose a reward:")), RowX + 52.f, RowY + 74.f, 9.5f, Soft);
 			for (int32 c = 0; c < Def.RewardItemChoices.Num() && c < 4; ++c)
 			{
 				const FMMOItemDef Reward = Inv->GetItemDef(Def.RewardItemChoices[c]);
@@ -361,7 +374,7 @@ void AMMOHUD::DrawQuestLog(AMMOPlayerCharacter* Player)
 	if (!Vendor) { return; }
 	RowY += 4.f;
 	if (RowY + 60.f > Bottom) { return; }
-	Heading(FString::Printf(TEXT("Angeboten von %s"), *Vendor->VendorName.ToString()), X + 14.f, RowY, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "OfferedByN", "Offered by {0}"), *Vendor->VendorName.ToString()), X + 14.f, RowY, W - 28.f);
 	RowY += 30.f;
 	for (const FName Id : Vendor->GetQuestsForOffer())
 	{
@@ -371,7 +384,7 @@ void AMMOHUD::DrawQuestLog(AMMOPlayerCharacter* Player)
 		Tile(PanelMaterial, RowX, RowY, RowW, 38.f, FLinearColor(0.85f, 0.9f, 1.f, 0.85f), 1);
 		Icon(EMMOIcon::Exclamation, RowX + 8.f, RowY + 6.f, 26.f, FLinearColor(1.f, 0.72f, 0.15f));
 		Text(Fit(Q->GetQuestTitle(Id).ToString(), 10.5f, RowW - 160.f, true), RowX + 42.f, RowY + 10.f, 10.5f, FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
-		Button(TEXT("Annehmen"), RowX + RowW - 104.f, RowY + 6.f, 96.f, 26.f, TEXT("accept_") + Id.ToString(), Green);
+		Button(Say(NSLOCTEXT("MMOHUD", "Accept", "Accept")), RowX + RowW - 104.f, RowY + 6.f, 96.f, 26.f, TEXT("accept_") + Id.ToString(), Green);
 		RowY += 42.f;
 	}
 }
@@ -385,23 +398,26 @@ void AMMOHUD::DrawTalents(AMMOPlayerCharacter* Player)
 	if (!T) { return; }
 	const int32 NumClasses = Classes ? Classes->NumClasses() : 0;
 	const int32 Current = NumClasses ? Classes->GetCurrentIndex() : 0;
-	const int32 Page = TalentPage >= 0 && TalentPage <= NumClasses ? TalentPage : Current >= 0 ? Current : NumClasses;
+	// Who has chosen a class has no use for the trees of the others.
+	const bool bFixed = NumClasses && Classes->FindClass(Classes->GetChosenClass()) != INDEX_NONE;
+	const int32 Page = bFixed && TalentPage != NumClasses ? Current : TalentPage >= 0 && TalentPage <= NumClasses ? TalentPage : Current >= 0 ? Current : NumClasses;
 	const bool bGeneral = Page >= NumClasses;
 	const float W = 940.f, H = 690.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.35f);
-	Window(TEXT("Talente"), EMMOIcon::Star, X, Y, W, H, TEXT("close_talents"));
+	Window(Say(NSLOCTEXT("MMOHUD", "Talents", "Talents")), EMMOIcon::Star, X, Y, W, H, TEXT("close_talents"));
 	const int32 Free = bGeneral ? T->GetAvailablePoints() : Classes->GetFreePoints(Page);
-	Text(FString::Printf(TEXT("%d Punkte frei"), Free), X + W - 56.f, Y + 19.f, 11.f, Free > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
+	Text(Say(NSLOCTEXT("MMOHUD", "NPointsAvailable", "{0} points available"), Free), X + W - 56.f, Y + 19.f, 11.f, Free > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
 
-	const float TabW = (W - 32.f) / (NumClasses + 1);
-	for (int32 i = 0; i <= NumClasses; ++i)
+	const float TabW = (W - 32.f) / (bFixed ? 4 : NumClasses + 1);
+	for (int32 i = 0, Tab = 0; i <= NumClasses; ++i)
 	{
+		if (bFixed && i != Current && i != NumClasses) { continue; }
 		const UMMOClassData* Data = i < NumClasses ? Classes->GetClassData(i) : nullptr;
 		const FString Name = FString::Printf(TEXT("tree_page_%d"), i);
-		const float TabX = X + 16.f + i * TabW;
+		const float TabX = X + 16.f + Tab++ * TabW;
 		const FLinearColor Color = Data ? Data->Color : FLinearColor(0.8f, 0.6f, 1.f);
 		Tile(ButtonMaterial, TabX + 2.f, Y + 52.f, TabW - 4.f, 40.f, i == Page ? Color * 0.55f : FLinearColor(0.14f, 0.14f, 0.18f), IsHovered(Name) ? 1 : 0);
 		Icon(Data ? EMMOIcon(Data->Symbol) : EMMOIcon::Star, TabX + 9.f, Y + 57.f, 30.f, Color, i != Page && !IsHovered(Name));
-		Text(Fit(Data ? Data->DisplayName.ToString() : FString(TEXT("Allgemein")), 10.f, TabW - 50.f, true), TabX + 44.f, Y + 63.f, 10.f, i == Page ? FLinearColor::White : Soft, 0.f, true);
+		Text(Fit(Data ? Data->DisplayName.ToString() : (Say(NSLOCTEXT("MMOHUD", "General", "General"))), 10.f, TabW - 50.f, true), TabX + 44.f, Y + 63.f, 10.f, i == Page ? FLinearColor::White : Soft, 0.f, true);
 		if (i == Current && NumClasses) { Icon(EMMOIcon::Dot, TabX + TabW - 20.f, Y + 50.f, 16.f, Green); }
 		Box(Name, TabX, Y + 52.f, TabW, 40.f);
 	}
@@ -436,9 +452,12 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 		Icon(EMMOIcon(Branch.Symbol), CX + 14.f, Top + 10.f, 34.f, Branch.Color);
 		Text(Branch.DisplayName.ToString(), CX + 56.f, Top + 9.f, 13.f, Branch.Color, 0.f, true);
 		Text(Fit(Branch.Description.ToString(), 8.5f, ColumnW - 72.f), CX + 56.f, Top + 31.f, 8.5f, Soft);
+		const bool bActive = Classes.GetMainBranch(Class) == b;
+		if (bActive) { Text(Say(NSLOCTEXT("MMOHUD", "Active", "Active")), CX + ColumnW * 0.5f, Top + ColumnH - 29.f, 11.f, Branch.Color, 0.5f, true); }
+		else { Button(Say(NSLOCTEXT("MMOHUD", "ChooseSubclass", "Choose subclass")), CX + 40.f, Top + ColumnH - 35.f, ColumnW - 80.f, 27.f, FString::Printf(TEXT("tree_branch_%d_%d"), Class, b), Green); }
 		Text(FString::FromInt(Spent), CX + ColumnW - 18.f, Top + 9.f, 13.f, Spent > 0 ? FLinearColor::White : Soft, 1.f, true);
 
-		const float RowH = (ColumnH - 62.f) / FMath::Max(1, Branch.Talents.Num());
+		const float RowH = (ColumnH - 96.f) / FMath::Max(1, Branch.Talents.Num());
 		for (int32 t = 0; t < Branch.Talents.Num(); ++t, ++Index)
 		{
 			const FMMOClassTalent& Talent = Branch.Talents[t];
@@ -462,8 +481,9 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 			Box(Name, NX, NY, ColumnW - 36.f, NodeSize);
 		}
 	}
-	Button(TEXT("Punkte zurücksetzen"), X + 4.f, Y + H - 32.f, 190.f, 28.f, FString::Printf(TEXT("tree_reset_%d"), Class), Red);
-	Text(TEXT("Jede Klasse hat eigene Punkte. Die Klasse richtet sich nach der Waffe."), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
+	Button(Say(NSLOCTEXT("MMOHUD", "ResetPoints", "Reset points")), X + 4.f, Y + H - 32.f, 190.f, 28.f, FString::Printf(TEXT("tree_reset_%d"), Class), Red);
+	const bool bChosen = Classes.FindClass(Classes.GetChosenClass()) != INDEX_NONE;
+	Text(bChosen ? Say(NSLOCTEXT("MMOHUD", "EachSubclassRemembersItsPointsYouCanSwitchOu", "Each subclass remembers its points. You can switch outside of combat.")) : Say(NSLOCTEXT("MMOHUD", "EachSubclassRemembersItsPointsTheClassDepend", "Each subclass remembers its points. The class depends on the weapon.")), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
 }
 
 namespace
@@ -476,7 +496,7 @@ void AMMOHUD::DrawArena(AMMOPlayerCharacter* Player)
 	const UMMOArenaComponent* Arena = Player->GetArena();
 	if (!Arena || Player->GetInstance() || !AMMOPortal::FindNear(*Player, EMMOPortalKind::Arena, 200.f)) { bArenaOpen = false; return; }
 	const float W = 660.f, H = 372.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.35f, CardW = (W - 56.f) / 3.f;
-	Window(TEXT("Arena"), EMMOIcon::Duel, X, Y, W, H, TEXT("close_arena"));
+	Window(Say(NSLOCTEXT("MMOHUD", "Arena", "Arena")), EMMOIcon::Duel, X, Y, W, H, TEXT("close_arena"));
 	for (int32 Size = 1; Size <= UMMOArenaComponent::MaxTeamSize; ++Size)
 	{
 		const FMMOArenaRecord& Record = Arena->GetRecord(Size);
@@ -484,19 +504,19 @@ void AMMOHUD::DrawArena(AMMOPlayerCharacter* Player)
 		const bool bQueued = Arena->GetQueuedSize() == Size;
 		Tile(PanelMaterial, CX, Y + 58.f, CardW, 218.f, bQueued ? FLinearColor(1.f, 0.85f, 0.55f) : FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
 		for (int32 i = 0; i < Size; ++i) { Icon(EMMOIcon::Fist, Middle - Size * 17.f + i * 34.f, Y + 70.f, 32.f, FLinearColor(1.f, 0.7f, 0.35f)); }
-		Text(FString::Printf(TEXT("%d gegen %d"), Size, Size), Middle, Y + 108.f, 15.f, FLinearColor(1.f, 0.92f, 0.75f), 0.5f, true);
-		Text(FString::Printf(TEXT("Wertung %d"), Record.Rating), Middle, Y + 142.f, 12.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true);
-		Text(FString::Printf(TEXT("%d Siege  ·  %d Niederlagen"), Record.Wins, Record.Losses), Middle, Y + 168.f, 9.f, Soft, 0.5f);
+		Text(Say(NSLOCTEXT("MMOHUD", "NVersusN", "{0} versus {1}"), Size, Size), Middle, Y + 108.f, 15.f, FLinearColor(1.f, 0.92f, 0.75f), 0.5f, true);
+		Text(Say(NSLOCTEXT("MMOHUD", "RatingN", "Rating {0}"), Record.Rating), Middle, Y + 142.f, 12.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true);
+		Text(Say(NSLOCTEXT("MMOHUD", "NWinsNLosses", "{0} wins  ·  {1} losses"), Record.Wins, Record.Losses), Middle, Y + 168.f, 9.f, Soft, 0.5f);
 		if (bQueued)
 		{
-			Text(FString::Printf(TEXT("Suche Gegner  %s"), *Clock(Arena->GetQueuedSeconds())), Middle, Y + 200.f, 10.f, FLinearColor(1.f, 0.85f, 0.45f), 0.5f, true);
-			Button(TEXT("Abmelden"), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, TEXT("arena_leave"), Red);
+			Text(Say(NSLOCTEXT("MMOHUD", "LookingForOpponentsN", "Looking for opponents  {0}"), *Clock(Arena->GetQueuedSeconds())), Middle, Y + 200.f, 10.f, FLinearColor(1.f, 0.85f, 0.45f), 0.5f, true);
+			Button(Say(NSLOCTEXT("MMOHUD", "LeaveQueue", "Leave queue")), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, TEXT("arena_leave"), Red);
 		}
-		else { Button(TEXT("Anmelden"), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, FString::Printf(TEXT("arena_join_%d"), Size), Green); }
+		else { Button(Say(NSLOCTEXT("MMOHUD", "JoinQueue", "Join queue")), CX + 16.f, Y + 230.f, CardW - 32.f, 34.f, FString::Printf(TEXT("arena_join_%d"), Size), Green); }
 	}
-	Text(TEXT("Der Gruppenanführer meldet die ganze Gruppe an. Fehlende Mitspieler kommen dazu."), X + 20.f, Y + 288.f, 9.f, Soft);
-	Button(TEXT("Übungskampf"), X + 16.f, Y + H - 52.f, 190.f, 34.f, TEXT("arena_join_0"));
-	Text(TEXT("Allein gegen einen Gegner des Computers, ohne Wertung"), X + 220.f, Y + H - 43.f, 9.f, Soft);
+	Text(Say(NSLOCTEXT("MMOHUD", "ThePartyLeaderSignsUpTheWholePartyMissingPla", "The party leader signs up the whole party. Missing players are added.")), X + 20.f, Y + 288.f, 9.f, Soft);
+	Button(Say(NSLOCTEXT("MMOHUD", "PracticeFight", "Practice fight")), X + 16.f, Y + H - 52.f, 190.f, 34.f, TEXT("arena_join_0"));
+	Text(Say(NSLOCTEXT("MMOHUD", "AloneAgainstAComputerOpponentUnrated", "Alone against a computer opponent, unrated")), X + 220.f, Y + H - 43.f, 9.f, Soft);
 }
 
 void AMMOHUD::DrawContracts(AMMOPlayerCharacter* Player)
@@ -509,12 +529,12 @@ void AMMOHUD::DrawContracts(AMMOPlayerCharacter* Player)
 	const int32 Mine = Player->GetProgression()->Level, Pages = FMath::Max(1, FMath::DivideAndRoundUp(All.Num(), ContractsPerPage));
 	ContractPage = FMath::Clamp(ContractPage, 0, Pages - 1);
 	const float RowH = 62.f, W = 760.f, H = 112.f + ContractsPerPage * RowH, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.3f), RX = X + 16.f, RW = W - 32.f;
-	Window(TEXT("Aufträge der Gilde"), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_contracts"));
+	Window(Say(NSLOCTEXT("MMOHUD", "GuildContracts", "Guild contracts")), EMMOIcon::Scroll, X, Y, W, H, TEXT("close_contracts"));
 	int32 Taken = 0;
 	for (int32 i = 0; i < Quests->GetActiveQuestCount(); ++i) { Taken += UMMOContractSubsystem::IsContract(Quests->GetActiveQuestAt(i).QuestId) ? 1 : 0; }
-	Text(FString::Printf(TEXT("Deine Stufe %d   ·   %d von %d angenommen"), Mine, Taken, UMMOContractSubsystem::MaxActive), X + W - 56.f, Y + 19.f, 10.f, Soft, 1.f);
+	Text(Say(NSLOCTEXT("MMOHUD", "YourLevelNNOfNAccepted", "Your level {0}   ·   {1} of {2} accepted"), Mine, Taken, UMMOContractSubsystem::MaxActive), X + W - 56.f, Y + 19.f, 10.f, Soft, 1.f);
 
-	if (All.IsEmpty()) { Text(TEXT("In dieser Gegend gibt es nichts zu tun."), X + W * 0.5f, Y + 160.f, 11.f, Soft, 0.5f); }
+	if (All.IsEmpty()) { Text(Say(NSLOCTEXT("MMOHUD", "ThereIsNothingToDoInThisArea", "There is nothing to do in this area.")), X + W * 0.5f, Y + 160.f, 11.f, Soft, 0.5f); }
 	for (int32 i = 0; i < ContractsPerPage && ContractPage * ContractsPerPage + i < All.Num(); ++i)
 	{
 		const FMMOContract& One = All[ContractPage * ContractsPerPage + i];
@@ -530,22 +550,22 @@ void AMMOHUD::DrawContracts(AMMOPlayerCharacter* Player)
 		Text(Fit(One.Area.ToString(), 9.5f, 250.f), RX + 64.f, RY + 30.f, 9.5f, Soft);
 		// Green is easy, yellow fits, red is dangerous.
 		const int32 Above = Def.Level - Mine;
-		Text(One.MinLevel == One.MaxLevel ? FString::Printf(TEXT("Stufe %d"), One.MinLevel) : FString::Printf(TEXT("Stufe %d–%d"), One.MinLevel, One.MaxLevel), RX + 330.f, RY + 8.f, 10.5f,
+		Text(One.MinLevel == One.MaxLevel ? Say(NSLOCTEXT("MMOHUD", "LevelN", "Level {0}"), One.MinLevel) : Say(NSLOCTEXT("MMOHUD", "LevelNN", "Level {0}–{1}"), One.MinLevel, One.MaxLevel), RX + 330.f, RY + 8.f, 10.5f,
 			Above > 1 ? FLinearColor(1.f, 0.35f, 0.25f) : Above >= -2 ? FLinearColor(1.f, 0.85f, 0.35f) : FLinearColor(0.45f, 0.85f, 0.45f), 0.f, true);
-		Text(FString::Printf(TEXT("%d erlegen"), Def.Objective.Count), RX + 330.f, RY + 30.f, 9.5f, Soft);
+		Text(Say(NSLOCTEXT("MMOHUD", "DefeatN", "Defeat {0}"), Def.Objective.Count), RX + 330.f, RY + 30.f, 9.5f, Soft);
 		Icon(EMMOIcon::Coin, RX + 452.f, RY + 6.f, 20.f, FLinearColor(1.f, 0.82f, 0.3f));
 		Text(FString::FromInt(Def.RewardGold), RX + 476.f, RY + 8.f, 10.f, FLinearColor(1.f, 0.85f, 0.45f), 0.f, true);
 		Icon(EMMOIcon::Star, RX + 452.f, RY + 28.f, 20.f, FLinearColor(0.65f, 0.55f, 1.f));
-		Text(FString::Printf(TEXT("%d EP"), Def.RewardXP), RX + 476.f, RY + 30.f, 10.f, FLinearColor(0.75f, 0.7f, 1.f), 0.f, true);
+		Text(Say(NSLOCTEXT("MMOHUD", "NXP", "{0} XP"), Def.RewardXP), RX + 476.f, RY + 30.f, 10.f, FLinearColor(0.75f, 0.7f, 1.f), 0.f, true);
 		const float BX = RX + RW - 162.f;
-		if (bReady) { Button(TEXT("Abgeben"), BX, RY + 12.f, 150.f, 32.f, TEXT("turnin_") + One.Id.ToString(), Green); }
+		if (bReady) { Button(Say(NSLOCTEXT("MMOHUD", "TurnIn", "Turn in")), BX, RY + 12.f, 150.f, 32.f, TEXT("turnin_") + One.Id.ToString(), Green); }
 		else if (bHas) { Bar(BX, RY + 18.f, 150.f, 20.f, float(Quests->GetQuestProgress(One.Id)) / FMath::Max(1, Def.Objective.Count), FLinearColor(0.75f, 0.5f, 0.1f), FString::Printf(TEXT("%d / %d"), Quests->GetQuestProgress(One.Id), Def.Objective.Count)); }
-		else if (bTooHigh) { Text(FString::Printf(TEXT("ab Stufe %d"), Def.Level - UMMOContractSubsystem::LevelsAbove), BX + 75.f, RY + 19.f, 10.f, FLinearColor(1.f, 0.4f, 0.3f), 0.5f, true); }
-		else if (Taken >= UMMOContractSubsystem::MaxActive) { Text(TEXT("genug angenommen"), BX + 75.f, RY + 19.f, 9.5f, Soft, 0.5f); }
-		else { Button(TEXT("Annehmen"), BX, RY + 12.f, 150.f, 32.f, TEXT("accept_") + One.Id.ToString(), Green); }
+		else if (bTooHigh) { Text(Say(NSLOCTEXT("MMOHUD", "FromLevelN", "from level {0}"), Def.Level - UMMOContractSubsystem::LevelsAbove), BX + 75.f, RY + 19.f, 10.f, FLinearColor(1.f, 0.4f, 0.3f), 0.5f, true); }
+		else if (Taken >= UMMOContractSubsystem::MaxActive) { Text(Say(NSLOCTEXT("MMOHUD", "EnoughAccepted", "enough accepted")), BX + 75.f, RY + 19.f, 9.5f, Soft, 0.5f); }
+		else { Button(Say(NSLOCTEXT("MMOHUD", "Accept", "Accept")), BX, RY + 12.f, 150.f, 32.f, TEXT("accept_") + One.Id.ToString(), Green); }
 	}
 	const float BY = Y + H - 46.f;
-	Text(TEXT("Nur Gegner aus dem genannten Gebiet zählen. Der Rang richtet sich nach ihrer Stufe."), RX + 4.f, BY + 8.f, 9.f, Soft);
+	Text(Say(NSLOCTEXT("MMOHUD", "OnlyEnemiesFromTheNamedAreaCountTheRankDepen", "Only enemies from the named area count. The rank depends on their level.")), RX + 4.f, BY + 8.f, 9.f, Soft);
 	if (ContractPage > 0) { Button(TEXT("<"), X + W - 190.f, BY, 44.f, 30.f, TEXT("contracts_back")); }
 	Text(FString::Printf(TEXT("%d / %d"), ContractPage + 1, Pages), X + W - 108.f, BY + 7.f, 10.f, Soft, 0.5f, true);
 	if (ContractPage + 1 < Pages) { Button(TEXT(">"), X + W - 66.f, BY, 44.f, 30.f, TEXT("contracts_next")); }
@@ -564,7 +584,7 @@ void AMMOHUD::DrawGroups(AMMOPlayerCharacter* Player)
 	GroupGoal = FMath::Clamp(GroupGoal, 0, Goals.Num() - 1);
 	const FName Goal = Goals[GroupGoal].Key;
 	const float W = 780.f, H = 500.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.35f, Left = 196.f;
-	Window(TEXT("Gruppensuche"), EMMOIcon::Party, X, Y, W, H, TEXT("close_groups"));
+	Window(Say(NSLOCTEXT("MMOHUD", "GroupFinder", "Group finder")), EMMOIcon::Party, X, Y, W, H, TEXT("close_groups"));
 
 	// What for, on the left.
 	for (int32 i = 0; i < Goals.Num(); ++i)
@@ -585,7 +605,7 @@ void AMMOHUD::DrawGroups(AMMOPlayerCharacter* Player)
 		const bool bMine = Player->GetPlayerState() && Entry.Id == Player->GetPlayerState()->GetPlayerId();
 		Tile(PanelMaterial, RX, RY, RW, RowH - 6.f, bMine ? FLinearColor(1.f, 0.85f, 0.55f) : FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
 		const TPair<FName, FText>* What = Goals.FindByPredicate([&Entry](const auto& G) { return G.Key == Entry.Goal; });
-		Text(Fit(FString::Printf(TEXT("%s  (Stufe %d)"), *Entry.Leader, Entry.Level), 10.5f, 190.f, true), RX + 12.f, RY + 8.f, 10.5f, FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
+		Text(Fit(Say(NSLOCTEXT("MMOHUD", "NLevelN", "{0}  (level {1})"), *Entry.Leader, Entry.Level), 10.5f, 190.f, true), RX + 12.f, RY + 8.f, 10.5f, FLinearColor(1.f, 0.92f, 0.75f), 0.f, true);
 		Text(What ? What->Value.ToString() : Entry.Goal.ToString(), RX + 12.f, RY + 27.f, 9.f, Soft);
 		for (int32 i = 0; i < UMMOPartyComponent::MaxMembers; ++i)
 		{
@@ -594,21 +614,21 @@ void AMMOHUD::DrawGroups(AMMOPlayerCharacter* Player)
 			Tile(SlotMaterial, IX, RY + 8.f, 32.f, 32.f, FLinearColor(0.4f, 0.32f, 0.2f), 2);
 			if (Entry.Classes.IsValidIndex(i)) { Icon(Class ? EMMOIcon(Class->Symbol) : EMMOIcon::Person, IX + 4.f, RY + 12.f, 24.f, Class ? Class->Color : Soft); }
 		}
-		if (!bMine && !Party->IsInParty()) { Button(TEXT("Beitreten"), RX + RW - 114.f, RY + 9.f, 102.f, 30.f, FString::Printf(TEXT("group_join_%d"), Entry.Id), Green); }
+		if (!bMine && !Party->IsInParty()) { Button(Say(NSLOCTEXT("MMOHUD", "Join", "Join")), RX + RW - 114.f, RY + 9.f, 102.f, 30.f, FString::Printf(TEXT("group_join_%d"), Entry.Id), Green); }
 	}
-	if (Row == 0) { Text(TEXT("Hier hängt noch kein Zettel. Mach den Anfang!"), RX + RW * 0.5f, Y + 150.f, 11.f, Soft, 0.5f); }
-	if (More > 0) { Text(FString::Printf(TEXT("und %d weitere"), More), RX + RW * 0.5f, Y + 56.f + Fits * RowH, 9.f, Soft, 0.5f); }
+	if (Row == 0) { Text(Say(NSLOCTEXT("MMOHUD", "NoNoteHangsHereYetBeTheFirst", "No note hangs here yet. Be the first!")), RX + RW * 0.5f, Y + 150.f, 11.f, Soft, 0.5f); }
+	if (More > 0) { Text(Say(NSLOCTEXT("MMOHUD", "AndNMore", "and {0} more"), More), RX + RW * 0.5f, Y + 56.f + Fits * RowH, 9.f, Soft, 0.5f); }
 
 	const float BY = Y + H - 82.f;
-	if (!Finder->GetOffer().IsNone()) { Button(TEXT("Zettel abnehmen"), RX, BY, 170.f, 34.f, TEXT("group_withdraw"), Red); }
+	if (!Finder->GetOffer().IsNone()) { Button(Say(NSLOCTEXT("MMOHUD", "TakeDownNote", "Take down note")), RX, BY, 170.f, 34.f, TEXT("group_withdraw"), Red); }
 	else if (!Party->IsInParty() || Party->IsLeader())
 	{
-		if (!Party->IsInParty()) { Button(TEXT("Schnellsuche"), RX, BY, 170.f, 34.f, TEXT("group_search"), Green); }
-		Button(TEXT("Zettel aufhängen"), RX + (Party->IsInParty() ? 0.f : 182.f), BY, 170.f, 34.f, TEXT("group_offer"));
+		if (!Party->IsInParty()) { Button(Say(NSLOCTEXT("MMOHUD", "QuickSearch", "Quick search")), RX, BY, 170.f, 34.f, TEXT("group_search"), Green); }
+		Button(Say(NSLOCTEXT("MMOHUD", "PutUpNote", "Put up note")), RX + (Party->IsInParty() ? 0.f : 182.f), BY, 170.f, 34.f, TEXT("group_offer"));
 	}
-	static const TCHAR* Roles[] = { TEXT("Kämpfer"), TEXT("Beschützer"), TEXT("Heiler") };
-	Text(FString::Printf(TEXT("Deine Aufgabe mit dieser Waffe: %s"), Roles[int32(UMMOGroupFinderComponent::GetRole(Classes->GetCurrentClass()))]), RX, Y + H - 42.f, 9.f, FLinearColor(0.65f, 0.85f, 1.f));
-	Text(TEXT("Der Zettel gilt, bis fünf zusammen sind; du kannst weiterspielen."), RX, Y + H - 26.f, 9.f, Soft);
+	const FString Roles[] = { Say(NSLOCTEXT("MMOHUD", "Fighter", "Fighter")), Say(NSLOCTEXT("MMOHUD", "Protector", "Protector")), Say(NSLOCTEXT("MMOHUD", "Healer", "Healer")) };
+	Text(Say(NSLOCTEXT("MMOHUD", "YourRoleWithThisWeaponN", "Your role with this weapon: {0}"), Roles[int32(UMMOGroupFinderComponent::GetRole(Classes->GetCurrentClass()))]), RX, Y + H - 42.f, 9.f, FLinearColor(0.65f, 0.85f, 1.f));
+	Text(Say(NSLOCTEXT("MMOHUD", "TheNoteStaysUntilFiveHaveGatheredYouCanKeepP", "The note stays until five have gathered; you can keep playing.")), RX, Y + H - 26.f, 9.f, Soft);
 }
 
 void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
@@ -617,12 +637,12 @@ void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
 	if (const UMMOGroupFinderComponent* Finder = Player->GetGroupFinder(); Finder && !Finder->GetOffer().IsNone() && !bGroupsOpen && !Player->GetInstance())
 	{
 		Icon(EMMOIcon::Party, 24.f, 142.f, 22.f, FLinearColor(1.f, 0.8f, 0.4f));
-		Text(TEXT("Suche Mitspieler"), 50.f, 146.f, 9.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
+		Text(Say(NSLOCTEXT("MMOHUD", "LookingForPlayers", "Looking for players")), 50.f, 146.f, 9.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
 	}
 	const UMMOArenaComponent* Record = Player->GetArena();
 	if (Record && Record->GetQueuedSize() > 0 && !bArenaOpen)
 	{
-		const FString Line = FString::Printf(TEXT("Arena %dv%d: suche Gegner  %s"), Record->GetQueuedSize(), Record->GetQueuedSize(), *Clock(Record->GetQueuedSeconds()));
+		const FString Line = Say(NSLOCTEXT("MMOHUD", "ArenaNVNLookingForOpponentsN", "Arena {0}v{1}: looking for opponents  {2}"), Record->GetQueuedSize(), Record->GetQueuedSize(), *Clock(Record->GetQueuedSeconds()));
 		const float W = TextWidth(Line, 10.f, true) + 50.f;
 		Tile(PanelMaterial, Middle - W * 0.5f, 14.f, W, 32.f, FLinearColor(1.f, 1.f, 1.f, 0.85f), 1);
 		Icon(EMMOIcon::Duel, Middle - W * 0.5f + 8.f, 18.f, 24.f, FLinearColor(1.f, 0.7f, 0.35f));
@@ -635,7 +655,7 @@ void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
 		Tile(PanelMaterial, X, Y, W, 72.f, FLinearColor(1.f, 1.f, 1.f, 0.88f), 1);
 		Icon(EMMOIcon::Skull, X + 10.f, Y + 14.f, 42.f, Dungeon->IsWon() ? FLinearColor(0.4f, 0.9f, 0.4f) : FLinearColor(1.f, 0.5f, 0.3f));
 		Text(Fit(Dungeon->DisplayName.ToString(), 12.f, W - 74.f, true), X + 62.f, Y + 11.f, 12.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
-		Text(Dungeon->IsWon() ? FString(TEXT("Geschafft! Zurück durchs Portal")) : Dungeon->GetGroupsLeft() > 0 ? FString::Printf(TEXT("Gruppen: %d   ·   Boss"), Dungeon->GetGroupsLeft()) : FString(TEXT("Besiege den Boss")),
+		Text(Dungeon->IsWon() ? (Say(NSLOCTEXT("MMOHUD", "DoneBackThroughThePortal", "Done! Back through the portal"))) : Dungeon->GetGroupsLeft() > 0 ? Say(NSLOCTEXT("MMOHUD", "GroupsNBoss", "Groups: {0}   ·   Boss"), Dungeon->GetGroupsLeft()) : (Say(NSLOCTEXT("MMOHUD", "DefeatTheBoss", "Defeat the boss"))),
 			X + 62.f, Y + 37.f, 9.5f, FLinearColor(0.88f, 0.88f, 0.92f));
 	}
 	else if (const AMMOArenaInstance* Arena = Cast<AMMOArenaInstance>(Player->GetInstance()))
@@ -643,7 +663,7 @@ void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
 		const EMMOArenaPhase Phase = Arena->GetPhase();
 		const float Left = Arena->GetSecondsLeft();
 		Tile(PanelMaterial, Middle - 60.f, 12.f, 120.f, 44.f, FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
-		Text(Phase == EMMOArenaPhase::Fight ? Clock(Left) : FString(TEXT("Arena")), Middle, 20.f, 15.f, FLinearColor(1.f, 0.88f, 0.6f), 0.5f, true);
+		Text(Phase == EMMOArenaPhase::Fight ? Clock(Left) : (Say(NSLOCTEXT("MMOHUD", "Arena", "Arena"))), Middle, 20.f, 15.f, FLinearColor(1.f, 0.88f, 0.6f), 0.5f, true);
 		float Rows[2] = { 62.f, 62.f };
 		for (const AMMOPlayerCharacter* Member : Arena->GetMembers())
 		{
@@ -658,8 +678,8 @@ void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
 		else if (Phase == EMMOArenaPhase::Over)
 		{
 			const bool bDraw = Arena->GetWinner() < 0, bWon = Arena->GetWinner() == Player->GetInstanceTeam();
-			Text(bDraw ? TEXT("Unentschieden") : bWon ? TEXT("Sieg") : TEXT("Niederlage"), Middle, ViewH * 0.24f, 40.f, bDraw ? Soft : bWon ? FLinearColor(0.5f, 1.f, 0.5f) : FLinearColor(1.f, 0.35f, 0.25f), 0.5f, true);
-			if (!Arena->IsPractice() && Record) { Text(FString::Printf(TEXT("Wertung %+d"), Record->GetLastChange()), Middle, ViewH * 0.24f + 66.f, 15.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true); }
+			Text(bDraw ? Say(NSLOCTEXT("MMOHUD", "Draw", "Draw")) : bWon ? Say(NSLOCTEXT("MMOHUD", "Victory", "Victory")) : Say(NSLOCTEXT("MMOHUD", "Defeat", "Defeat")), Middle, ViewH * 0.24f, 40.f, bDraw ? Soft : bWon ? FLinearColor(0.5f, 1.f, 0.5f) : FLinearColor(1.f, 0.35f, 0.25f), 0.5f, true);
+			if (!Arena->IsPractice() && Record) { Text(Say(NSLOCTEXT("MMOHUD", "RatingN2", "Rating {0}"), FString::Printf(TEXT("%+d"), Record->GetLastChange())), Middle, ViewH * 0.24f + 66.f, 15.f, FLinearColor(0.65f, 0.85f, 1.f), 0.5f, true); }
 		}
 	}
 }
@@ -715,16 +735,16 @@ void AMMOHUD::DrawGeneralTalents(AMMOPlayerCharacter* Player, float X, float Y, 
 		for (int32 r = 0; r < T->MaxRankPerTalent; ++r) { Icon(EMMOIcon::Dot, X + W - 72.f - (T->MaxRankPerTalent - r) * 16.f, RowY + 20.f, 16.f, r < Rank ? FLinearColor(0.75f, 0.4f, 1.f) : FLinearColor(0.12f, 0.12f, 0.15f)); }
 		if (T->CanInvest(Talent)) { IconButton(EMMOIcon::Plus, X + W - 58.f, RowY + 12.f, 32.f, FString::Printf(TEXT("talent_%d"), i), Green); }
 	}
-	Button(TEXT("Punkte zurücksetzen"), X + 16.f, RowY + 2.f, 190.f, 30.f, TEXT("talent_reset"), Red);
+	Button(Say(NSLOCTEXT("MMOHUD", "ResetPoints", "Reset points")), X + 16.f, RowY + 2.f, 190.f, 30.f, TEXT("talent_reset"), Red);
 	RowY += 42.f;
-	Heading(TEXT("Gespeicherte Verteilungen"), X + 14.f, RowY, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "SavedBuilds", "Saved builds")), X + 14.f, RowY, W - 28.f);
 	RowY += 30.f;
 	for (int32 s = 0; s < T->NumSpecSlots; ++s, RowY += 32.f)
 	{
 		const bool bSet = T->IsSpecSlotSet(s);
-		Text(FString::Printf(TEXT("Verteilung %d%s"), s + 1, bSet ? TEXT("") : TEXT("  (leer)")), X + 24.f, RowY + 4.f, 10.f, bSet ? FLinearColor::White : Soft);
-		Button(TEXT("Speichern"), X + W - 224.f, RowY, 100.f, 26.f, FString::Printf(TEXT("spec_save_%d"), s));
-		if (bSet) { Button(TEXT("Anwenden"), X + W - 118.f, RowY, 100.f, 26.f, FString::Printf(TEXT("spec_apply_%d"), s), Green); }
+		Text(Say(NSLOCTEXT("MMOHUD", "BuildNN", "Build {0}{1}"), s + 1, bSet ? FString() : Say(NSLOCTEXT("MMOHUD", "Empty", "  (empty)"))), X + 24.f, RowY + 4.f, 10.f, bSet ? FLinearColor::White : Soft);
+		Button(Say(NSLOCTEXT("MMOHUD", "Save", "Save")), X + W - 224.f, RowY, 100.f, 26.f, FString::Printf(TEXT("spec_save_%d"), s));
+		if (bSet) { Button(Say(NSLOCTEXT("MMOHUD", "Apply", "Apply")), X + W - 118.f, RowY, 100.f, 26.f, FString::Printf(TEXT("spec_apply_%d"), s), Green); }
 	}
 }
 
@@ -736,8 +756,8 @@ void AMMOHUD::DrawAchievements(AMMOPlayerCharacter* Player)
 	if (!A) { return; }
 	const int32 Num = int32(EMMOAchievement::Count);
 	const float W = 540.f, RowH = 60.f, H = 100.f + Num * RowH, X = (ViewW - W) * 0.5f, Y = FMath::Max(14.f, (ViewH - H) * 0.35f);
-	Window(TEXT("Erfolge und Titel"), EMMOIcon::Trophy, X, Y, W, H, TEXT("close_achievements"));
-	Text(FString::Printf(TEXT("Erlegt %d     Quests %d     Duelle %d"), A->GetTotalKills(), A->GetQuestsCompleted(), A->GetDuelsWon()), X + 20.f, Y + 56.f, 10.f, Soft, 0.f, true);
+	Window(Say(NSLOCTEXT("MMOHUD", "AchievementsAndTitles", "Achievements and titles")), EMMOIcon::Trophy, X, Y, W, H, TEXT("close_achievements"));
+	Text(Say(NSLOCTEXT("MMOHUD", "DefeatedNQuestsNDuelsN", "Defeated {0}     Quests {1}     Duels {2}"), A->GetTotalKills(), A->GetQuestsCompleted(), A->GetDuelsWon()), X + 20.f, Y + 56.f, 10.f, Soft, 0.f, true);
 	float RowY = Y + 82.f;
 	for (int32 i = 0; i < Num; ++i, RowY += RowH)
 	{
@@ -749,7 +769,7 @@ void AMMOHUD::DrawAchievements(AMMOPlayerCharacter* Player)
 		Icon(bHave ? EMMOIcon::Trophy : EMMOIcon::Lock, X + 25.f, RowY + 9.f, 36.f, bHave ? FLinearColor(1.f, 0.7f, 0.2f) : FLinearColor(0.4f, 0.4f, 0.45f), !bHave);
 		Text(Name.ToString(), X + 74.f, RowY + 7.f, 11.f, bHave ? FLinearColor(1.f, 0.88f, 0.55f) : Soft, 0.f, true);
 		Text(Desc.ToString(), X + 74.f, RowY + 28.f, 9.f, Soft);
-		if (bHave) { Button(TEXT("Titel tragen"), X + W - 136.f, RowY + 12.f, 110.f, 28.f, FString::Printf(TEXT("title_%d"), i)); }
+		if (bHave) { Button(Say(NSLOCTEXT("MMOHUD", "WearTitle", "Wear title")), X + W - 136.f, RowY + 12.f, 110.f, 28.f, FString::Printf(TEXT("title_%d"), i)); }
 	}
 }
 
@@ -760,16 +780,16 @@ void AMMOHUD::DrawGuild(AMMOPlayerCharacter* Player)
 	const UMMOGuildComponent* G = Player->GetGuild();
 	if (!G) { return; }
 	const float W = 480.f, H = 380.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.35f;
-	auto RankName = [](EMMOGuildRank R) { return R == EMMOGuildRank::Leader ? TEXT("Anführer") : R == EMMOGuildRank::Officer ? TEXT("Offizier") : TEXT("Mitglied"); };
-	Window(G->IsInGuild() ? G->GetGuildName() : FString(TEXT("Gilde")), EMMOIcon::Shield, X, Y, W, H, TEXT("close_guild"));
+	auto RankName = [](EMMOGuildRank R) { return R == EMMOGuildRank::Leader ? Say(NSLOCTEXT("MMOHUD", "Leader", "Leader")) : R == EMMOGuildRank::Officer ? Say(NSLOCTEXT("MMOHUD", "Officer", "Officer")) : Say(NSLOCTEXT("MMOHUD", "Member", "Member")); };
+	Window(G->IsInGuild() ? G->GetGuildName() : (Say(NSLOCTEXT("MMOHUD", "Guild", "Guild"))), EMMOIcon::Shield, X, Y, W, H, TEXT("close_guild"));
 	if (!G->IsInGuild())
 	{
 		Icon(EMMOIcon::Shield, X + W * 0.5f - 50.f, Y + 90.f, 100.f, FLinearColor(0.5f, 0.55f, 0.7f));
-		Text(TEXT("Du bist in keiner Gilde."), X + W * 0.5f, Y + 208.f, 12.f, Soft, 0.5f);
-		Button(TEXT("Gilde gründen"), X + W * 0.5f - 100.f, Y + 244.f, 200.f, 36.f, TEXT("guild_create"), Green);
+		Text(Say(NSLOCTEXT("MMOHUD", "YouAreNotInAGuild", "You are not in a guild.")), X + W * 0.5f, Y + 208.f, 12.f, Soft, 0.5f);
+		Button(Say(NSLOCTEXT("MMOHUD", "FoundAGuild", "Found a guild")), X + W * 0.5f - 100.f, Y + 244.f, 200.f, 36.f, TEXT("guild_create"), Green);
 		return;
 	}
-	Heading(FString::Printf(TEXT("Mitglieder   (dein Rang: %s)"), RankName(G->GetRank())), X + 14.f, Y + 54.f, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "MembersYourRankN", "Members   (your rank: {0})"), RankName(G->GetRank())), X + 14.f, Y + 54.f, W - 28.f);
 	float RowY = Y + 86.f;
 	for (const AMMOPlayerCharacter* Member : G->GetGuildMembers())
 	{
@@ -782,10 +802,10 @@ void AMMOHUD::DrawGuild(AMMOPlayerCharacter* Player)
 	}
 	float BX = X + 16.f;
 	const float BY = Y + H - 48.f;
-	auto Add = [&](const TCHAR* Label, const TCHAR* Name, const FLinearColor& Color) { Button(Label, BX, BY, 140.f, 32.f, Name, Color); BX += 148.f; };
-	if (G->GetRank() != EMMOGuildRank::Member) { Add(TEXT("Einladen"), TEXT("guild_invite"), Green); }
-	if (G->GetRank() == EMMOGuildRank::Leader) { Add(TEXT("Befördern"), TEXT("guild_promote"), FLinearColor(0.05f, 0.11f, 0.2f)); }
-	Add(TEXT("Verlassen"), TEXT("guild_leave"), Red);
+	auto Add = [&](const FString& Label, const TCHAR* Name, const FLinearColor& Color) { Button(Label, BX, BY, 140.f, 32.f, Name, Color); BX += 148.f; };
+	if (G->GetRank() != EMMOGuildRank::Member) { Add(Say(NSLOCTEXT("MMOHUD", "Invite", "Invite")), TEXT("guild_invite"), Green); }
+	if (G->GetRank() == EMMOGuildRank::Leader) { Add(Say(NSLOCTEXT("MMOHUD", "Promote", "Promote")), TEXT("guild_promote"), FLinearColor(0.05f, 0.11f, 0.2f)); }
+	Add(Say(NSLOCTEXT("MMOHUD", "Leave", "Leave")), TEXT("guild_leave"), Red);
 }
 
 // ---- Trade ------------------------------------------------------------------------------------
@@ -797,7 +817,7 @@ void AMMOHUD::DrawTrade(AMMOPlayerCharacter* Player)
 	if (!T || !Inv || !T->IsTrading()) { return; }
 	const UMMOTradeComponent* Other = T->GetPartner() ? T->GetPartner()->GetTrade() : nullptr;
 	const float W = 640.f, H = 640.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.3f, Half = W * 0.5f - 22.f;
-	Window(FString::Printf(TEXT("Handel mit %s"), *UnitLabel(T->GetPartner())), EMMOIcon::Trade, X, Y, W, H, TEXT("trade_cancel"));
+	Window(Say(NSLOCTEXT("MMOHUD", "TradeWithN", "Trade with {0}"), *UnitLabel(T->GetPartner())), EMMOIcon::Trade, X, Y, W, H, TEXT("trade_cancel"));
 
 	auto Offer = [&](float OX, const FString& Title, const UMMOTradeComponent* From, const TCHAR* Prefix)
 	{
@@ -814,18 +834,18 @@ void AMMOHUD::DrawTrade(AMMOPlayerCharacter* Player)
 		if (From->IsConfirmed())
 		{
 			Icon(EMMOIcon::Check, OX + Half - 112.f, Y + 247.f, 24.f, FLinearColor(0.3f, 0.9f, 0.35f));
-			Text(TEXT("Bestätigt"), OX + Half, Y + 250.f, 10.f, FLinearColor(0.45f, 1.f, 0.5f), 1.f, true);
+			Text(Say(NSLOCTEXT("MMOHUD", "Confirmed", "Confirmed")), OX + Half, Y + 250.f, 10.f, FLinearColor(0.45f, 1.f, 0.5f), 1.f, true);
 		}
 	};
-	Offer(X + 16.f, TEXT("Dein Angebot"), T, TEXT("trade_remove_"));
-	Offer(X + W * 0.5f + 6.f, FString::Printf(TEXT("Angebot von %s"), *UnitLabel(T->GetPartner())), Other, TEXT("trade_other_"));
+	Offer(X + 16.f, Say(NSLOCTEXT("MMOHUD", "YourOffer", "Your offer")), T, TEXT("trade_remove_"));
+	Offer(X + W * 0.5f + 6.f, Say(NSLOCTEXT("MMOHUD", "NSOffer", "{0}'s offer"), *UnitLabel(T->GetPartner())), Other, TEXT("trade_other_"));
 	IconButton(EMMOIcon::Minus, X + 130.f, Y + 246.f, 26.f, TEXT("trade_gold_minus"), FLinearColor(0.05f, 0.11f, 0.2f));
 	IconButton(EMMOIcon::Plus, X + 160.f, Y + 246.f, 26.f, TEXT("trade_gold_plus"), FLinearColor(0.05f, 0.11f, 0.2f));
 
-	Heading(TEXT("Deine Tasche   (anklicken zum Anbieten)"), X + 14.f, Y + 282.f, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "YourBagClickToOffer", "Your bag   (click to offer)")), X + 14.f, Y + 282.f, W - 28.f);
 	BagGrid(*Inv, TEXT("trade_add_"), X + 22.f, Y + 314.f, W - 44.f, H - 314.f - 60.f);
-	Button(TEXT("Bestätigen"), X + W - 340.f, Y + H - 46.f, 156.f, 32.f, TEXT("trade_confirm"), Green);
-	Button(TEXT("Abbrechen"), X + W - 176.f, Y + H - 46.f, 156.f, 32.f, TEXT("trade_cancel"), Red);
+	Button(Say(NSLOCTEXT("MMOHUD", "Confirm", "Confirm")), X + W - 340.f, Y + H - 46.f, 156.f, 32.f, TEXT("trade_confirm"), Green);
+	Button(Say(NSLOCTEXT("MMOHUD", "Cancel", "Cancel")), X + W - 176.f, Y + H - 46.f, 156.f, 32.f, TEXT("trade_cancel"), Red);
 }
 
 // ---- Menu -------------------------------------------------------------------------------------
@@ -838,8 +858,8 @@ void AMMOHUD::DrawMenu()
 		{ EMMOCommand::Trade, EMMOIcon::Trade }, { EMMOCommand::Duel, EMMOIcon::Duel }, { EMMOCommand::ViewMode, EMMOIcon::Eye } };
 	const float BW = 250.f, BH = 40.f, Gap = 8.f;
 	const int32 Rows = (UE_ARRAY_COUNT(Entries) + 1) / 2;
-	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 4) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
-	Window(TEXT("Menü"), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_toggle"));
+	const float W = 2.f * BW + Gap + 36.f, H = 62.f + (Rows + 5) * (BH + Gap) + 22.f, X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.38f;
+	Window(Say(NSLOCTEXT("MMOHUD", "Menu", "Menu")), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_toggle"));
 	float RowY = Y + 60.f;
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Entries); ++i)
 	{
@@ -848,16 +868,17 @@ void AMMOHUD::DrawMenu()
 		Tile(ButtonMaterial, BX, RowY, BW, BH, FLinearColor(0.05f, 0.11f, 0.2f), IsHovered(Name) ? 1 : 0);
 		Box(Name, BX, RowY, BW, BH);
 		Icon(Entries[i].Value, BX + 10.f, RowY + 6.f, 28.f, FLinearColor(1.f, 0.74f, 0.36f));
-		Text(FMMOControls::Info(Entries[i].Key).Label, BX + 48.f, RowY + 10.f, 11.f, FLinearColor(1.f, 0.94f, 0.82f), 0.f, true);
+		Text(FMMOControls::Info(Entries[i].Key).Label.ToString(), BX + 48.f, RowY + 10.f, 11.f, FLinearColor(1.f, 0.94f, 0.82f), 0.f, true);
 		Text(KeyOf(Entries[i].Key), BX + BW - 14.f, RowY + 12.f, 9.f, Soft, 1.f, true);
 		if (i % 2) { RowY += BH + Gap; }
 	}
 	RowY += Gap;
 	const float Wide = W - 36.f;
-	Button(TEXT("Charaktere"), X + 18.f, RowY, Wide, BH, TEXT("chars_toggle"), Green); RowY += BH + Gap;
-	Button(TEXT("Steuerung"), X + 18.f, RowY, Wide, BH, TEXT("menu_controls")); RowY += BH + Gap;
-	Button(TEXT("Weiterspielen"), X + 18.f, RowY, Wide, BH, TEXT("menu_toggle")); RowY += BH + Gap;
-	Button(TEXT("Spiel verlassen"), X + 18.f, RowY, Wide, BH, TEXT("menu_quit"), Red);
+	Button(Say(NSLOCTEXT("MMOHUD", "Characters", "Characters")), X + 18.f, RowY, Wide, BH, TEXT("chars_toggle"), Green); RowY += BH + Gap;
+	Button(Say(NSLOCTEXT("MMOHUD", "Controls", "Controls")), X + 18.f, RowY, Wide, BH, TEXT("menu_controls")); RowY += BH + Gap;
+	Button(Say(NSLOCTEXT("MMOHUD", "LanguageN", "Language: {0}"), FMMOLanguage::GetLabel()), X + 18.f, RowY, Wide, BH, TEXT("menu_language")); RowY += BH + Gap;
+	Button(Say(NSLOCTEXT("MMOHUD", "Continue", "Continue")), X + 18.f, RowY, Wide, BH, TEXT("menu_toggle")); RowY += BH + Gap;
+	Button(Say(NSLOCTEXT("MMOHUD", "QuitGame", "Quit game")), X + 18.f, RowY, Wide, BH, TEXT("menu_quit"), Red);
 }
 
 void AMMOHUD::DrawControls()
@@ -868,33 +889,33 @@ void AMMOHUD::DrawControls()
 	constexpr int32 Num = int32(EMMOCommand::Count), Columns = 3, Rows = (Num + Columns - 1) / Columns;
 	const float RowH = 38.f, ColW = 336.f, W = Columns * ColW + 24.f, H = 92.f + Rows * RowH + 150.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.38f);
 	const EMMOCommand Waiting = PC->GetWaitingCommand();
-	Window(TEXT("Steuerung"), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_back"));
-	Text(Waiting != EMMOCommand::Count ? TEXT("Jetzt die neue Taste drücken  (Esc bricht ab)") : TEXT("Taste anklicken, um sie neu zu belegen"),
+	Window(Say(NSLOCTEXT("MMOHUD", "Controls", "Controls")), EMMOIcon::Gear, X, Y, W, H, TEXT("menu_back"));
+	Text(Waiting != EMMOCommand::Count ? Say(NSLOCTEXT("MMOHUD", "PressTheNewKeyNowEscCancels", "Press the new key now  (Esc cancels)")) : Say(NSLOCTEXT("MMOHUD", "ClickAKeyToRebindIt", "Click a key to rebind it")),
 		X + 22.f, Y + 56.f, 10.5f, Waiting != EMMOCommand::Count ? FLinearColor(1.f, 0.8f, 0.3f) : Soft);
 	for (int32 i = 0; i < Num; ++i)
 	{
 		const EMMOCommand Command = EMMOCommand(i);
 		const float CX = X + 22.f + (i / Rows) * ColW, CY = Y + 84.f + (i % Rows) * RowH;
-		Text(FMMOControls::Info(Command).Label, CX, CY + 6.f, 10.f);
+		Text(FMMOControls::Info(Command).Label.ToString(), CX, CY + 6.f, 10.f);
 		const bool bWaiting = Command == Waiting;
 		Button(bWaiting ? FString(TEXT("…")) : KeyOf(Command), CX + 168.f, CY, 142.f, RowH - 7.f, FString::Printf(TEXT("bind_%d"), i),
 			bWaiting ? FLinearColor(0.45f, 0.28f, 0.02f) : !Controls.GetKey(Command).IsValid() ? Red : FLinearColor(0.05f, 0.11f, 0.2f));
 	}
 	float RowY = Y + 92.f + Rows * RowH;
-	Heading(TEXT("Maus"), X + 14.f, RowY, W - 28.f);
+	Heading(Say(NSLOCTEXT("MMOHUD", "Mouse", "Mouse")), X + 14.f, RowY, W - 28.f);
 	RowY += 32.f;
-	auto Check = [&](bool bOn, const TCHAR* Label, float CX, const TCHAR* Name)
+	auto Check = [&](bool bOn, const FString& Label, float CX, const TCHAR* Name)
 	{
 		IconButton(bOn ? EMMOIcon::Check : EMMOIcon::Count, CX, RowY, 28.f, Name, bOn ? Green : FLinearColor(0.05f, 0.11f, 0.2f));
 		Text(Label, CX + 38.f, RowY + 5.f, 10.f);
 	};
-	Check(Controls.bInvertX, TEXT("links/rechts umkehren"), X + 22.f, TEXT("ctl_invertx"));
-	Check(Controls.bInvertY, TEXT("oben/unten umkehren"), X + 250.f, TEXT("ctl_inverty"));
-	Text(FString::Printf(TEXT("Tempo  %.1f"), Controls.Sensitivity), X + 480.f, RowY + 5.f, 10.f);
+	Check(Controls.bInvertX, Say(NSLOCTEXT("MMOHUD", "InvertLeftRight", "invert left/right")), X + 22.f, TEXT("ctl_invertx"));
+	Check(Controls.bInvertY, Say(NSLOCTEXT("MMOHUD", "InvertUpDown", "invert up/down")), X + 250.f, TEXT("ctl_inverty"));
+	Text(Say(NSLOCTEXT("MMOHUD", "SpeedN", "Speed  {0}"), FString::Printf(TEXT("%.1f"), Controls.Sensitivity)), X + 480.f, RowY + 5.f, 10.f);
 	IconButton(EMMOIcon::Minus, X + 570.f, RowY, 28.f, TEXT("ctl_slower"), FLinearColor(0.05f, 0.11f, 0.2f));
 	IconButton(EMMOIcon::Plus, X + 604.f, RowY, 28.f, TEXT("ctl_faster"), FLinearColor(0.05f, 0.11f, 0.2f));
-	Text(TEXT("Links halten: Kamera drehen     Rechts halten: Figur lenken     Beide: laufen"), X + W - 22.f, RowY + 6.f, 8.5f, Soft, 1.f);
+	Text(Say(NSLOCTEXT("MMOHUD", "HoldLeftTurnCameraHoldRightSteerCharacterBot", "Hold left: turn camera     Hold right: steer character     Both: run")), X + W - 22.f, RowY + 6.f, 8.5f, Soft, 1.f);
 	RowY += 44.f;
-	Button(TEXT("Zurück"), X + 18.f, RowY, 220.f, 34.f, TEXT("menu_back"), Green);
-	Button(TEXT("Alles zurücksetzen"), X + W - 238.f, RowY, 220.f, 34.f, TEXT("ctl_reset"), Red);
+	Button(Say(NSLOCTEXT("MMOHUD", "Back", "Back")), X + 18.f, RowY, 220.f, 34.f, TEXT("menu_back"), Green);
+	Button(Say(NSLOCTEXT("MMOHUD", "ResetEverything", "Reset everything")), X + W - 238.f, RowY, 220.f, 34.f, TEXT("ctl_reset"), Red);
 }

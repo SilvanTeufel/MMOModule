@@ -8,6 +8,7 @@
 
 #if !UE_BUILD_SHIPPING
 
+#include "Actors/Pickup.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WeaponComponent.h"
@@ -228,6 +229,23 @@ namespace MMOFeatureTest
 		});
 	}
 
+	static void WeakenAll(UWorld& World, float Share, float Mana)
+	{
+		for (TActorIterator<AMMOPlayerCharacter> P(&World); P; ++P)
+		{
+			if (!P->Attributes) { continue; }
+			if (Share >= 0.f) { P->Attributes->SetAttributeHealth(P->Attributes->GetMaxHealth() * Share); }
+			if (Mana >= 0.f) { P->Attributes->SetAttributeMana(Mana); }
+		}
+	}
+
+	/** Leaves the player a share of the health and some points of mana. Asks the server, a value set here would only be a wish. */
+	static void Weaken(float Share, float Mana)
+	{
+		if (GWorldPtr->GetNetMode() == NM_Client) { PC()->ServerExec(FString::Printf(TEXT("MMO.Test.Weaken %.2f %.1f"), Share, Mana)); return; }
+		WeakenAll(*GWorldPtr, Share, Mana);
+	}
+
 	static void BuildSteps()
 	{
 		Add(TEXT("Spieler bereit"), 40.f, []() { return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
@@ -445,9 +463,12 @@ namespace MMOFeatureTest
 			GNote = FString::Printf(TEXT("%s: Heil %d, Mana %d"), *GetNameSafe(Me()->GetCurrentVendor()), W->GetHealPotions(), W->GetManaPotions());
 			return W->GetHealPotions() == 1 && W->GetManaPotions() == 1;
 		});
-		Add(TEXT("Heiltrank"), 5.f, []()
+		Add(TEXT("Heiltrank"), 10.f, []()
 		{
-			if (GMark == 0.f) { GMark = 1.f; Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth() * 0.3f); GMarkLocation.X = Health(Me()); Me()->ActivateAbilitySlot(UMMOSupplyComponent::FirstSlot); return false; }
+			// Gold picked up on the way flies after the player and heals on arrival.
+			for (TActorIterator<APickup> It(GWorldPtr.Get()); It && GMark == 0.f; ++It) { if (It->FollowTarget && GTime < 5.f) { return false; } }
+			if (GMark == 0.f) { GMark = 1.f; GClock = 0.f; Weaken(0.3f, -1.f); return false; }
+			if (GMark == 1.f) { if (GClock < 0.7f) { return false; } GMark = 2.f; GMarkLocation.X = Health(Me()); Me()->ActivateAbilitySlot(UMMOSupplyComponent::FirstSlot); return false; }
 			FMMOSlotInfo Info; Me()->GetSlotInfo(UMMOSupplyComponent::FirstSlot, Info);
 			GNote = FString::Printf(TEXT("Leben %.0f -> %.0f, noch %d, wieder in %.0f s"), GMarkLocation.X, Health(Me()), Info.Count, Me()->GetAbilityCooldownRemaining(UMMOSupplyComponent::FirstSlot));
 			return Health(Me()) > GMarkLocation.X * 2.f && Info.Count == 0 && Me()->GetAbilityCooldownRemaining(UMMOSupplyComponent::FirstSlot) > 15.f;
@@ -458,7 +479,8 @@ namespace MMOFeatureTest
 			UWeaponComponent* W = Me()->GetWeaponComponent();
 			if (GMark == 0.f) { GMark = 1.f; Me()->GetSupplies()->PotionCooldown = 1.f; Me()->ActivateAbilitySlot(Slot); return false; }
 			if (GTime < 1.f && W->GetManaPotions() != 1) { GNote = TEXT("zu frueh getrunken"); GMark = 3.f; }
-			if (GMark == 1.f && Me()->GetAbilityCooldownRemaining(Slot) <= 0.f) { GMark = 2.f; Me()->Attributes->SetAttributeMana(5.f); Me()->ActivateAbilitySlot(Slot); return false; }
+			if (GMark == 1.f && Me()->GetAbilityCooldownRemaining(Slot) <= 0.f) { GMark = 1.5f; GMarkLocation.X = GTime; Weaken(-1.f, 5.f); return false; }
+			if (GMark == 1.5f) { if (GTime - GMarkLocation.X < 0.7) { return false; } GMark = 2.f; Me()->ActivateAbilitySlot(Slot); return false; }
 			if (GMark == 2.f) { GNote = FString::Printf(TEXT("Mana %.0f, noch %d"), Me()->Attributes->GetMana(), W->GetManaPotions()); }
 			return GMark == 2.f && W->GetManaPotions() == 0 && Me()->Attributes->GetMana() > 0.35f * Me()->Attributes->GetMaxMana();
 		});
@@ -691,6 +713,14 @@ namespace MMOFeatureTest
 			return Tick(Dt);
 		}));
 	}
+
+	/** Only the server can take health and mana away for good. */
+	static FAutoConsoleCommandWithWorldAndArgs GWeaken(TEXT("MMO.Test.Weaken"), TEXT("Server: share of health and points of mana every player is left with; negative = as it is."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (Args.Num() < 2 || !World || World->GetNetMode() == NM_Client) { return; }
+			WeakenAll(*World, FCString::Atof(*Args[0]), FCString::Atof(*Args[1]));
+		}));
 
 	/** What does the server think of the players' health, and who stands next to them? */
 	static FAutoConsoleCommandWithWorld GVitals(TEXT("MMO.Test.Vitals"), TEXT("Server: logs every player's health, position and nearby foes once a second."),

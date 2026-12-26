@@ -167,7 +167,7 @@ bool UMMOPartyComponent::Join(AMMOPlayerCharacter& Leader)
 	if (!Me || !Me->HasAuthority() || !Theirs || Theirs == this) { return false; }
 	if (Theirs->GetPartyMembers().Num() >= MaxMembers)
 	{
-		Me->Client_Notice(NSLOCTEXT("MMO", "PartyFull", "Die Gruppe ist voll"));
+		Me->Client_Notice(NSLOCTEXT("MMO", "PartyFull", "The party is full"));
 		return false;
 	}
 	if (IsInParty()) { LeaveParty(); }

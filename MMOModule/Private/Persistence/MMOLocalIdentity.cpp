@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Persistence/MMOLocalIdentity.h"
+#include "UObject/Package.h"
 #include "Engine/World.h"
 #include "HAL/PlatformProcess.h"
 #include "Kismet/GameplayStatics.h"

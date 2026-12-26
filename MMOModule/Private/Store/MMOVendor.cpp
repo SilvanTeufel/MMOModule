@@ -34,7 +34,7 @@ AMMOVendor::AMMOVendor()
 		Body->SetRelativeScale3D(FVector(1.f, 1.f, 1.8f));
 	}
 
-	VendorName = NSLOCTEXT("MMO", "DefaultVendorName", "Händler");
+	VendorName = NSLOCTEXT("MMO", "DefaultVendorName", "Merchant");
 }
 
 void AMMOVendor::BeginPlay()

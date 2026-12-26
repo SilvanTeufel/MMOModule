@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "UI/MMOHUD.h"
+#include "TextureResource.h"
 #include "UI/MMOBestiary.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"

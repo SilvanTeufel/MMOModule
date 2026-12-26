@@ -2,6 +2,9 @@
 
 #include "Input/MMOControls.h"
 #include "Misc/ConfigCacheIni.h"
+#include "UI/MMOSay.h"
+
+using MMOText::Say;
 
 namespace
 {
@@ -13,39 +16,41 @@ const FMMOCommandInfo& FMMOControls::Info(EMMOCommand Command)
 	// Same order as the enum.
 	static const FMMOCommandInfo Table[] =
 	{
-		{ TEXT("Forward"), TEXT("Vorwärts"), EKeys::W },
-		{ TEXT("Back"), TEXT("Rückwärts"), EKeys::S },
-		{ TEXT("TurnLeft"), TEXT("Links drehen"), EKeys::A },
-		{ TEXT("TurnRight"), TEXT("Rechts drehen"), EKeys::D },
-		{ TEXT("StrafeLeft"), TEXT("Seitwärts links"), EKeys::Q },
-		{ TEXT("StrafeRight"), TEXT("Seitwärts rechts"), EKeys::E },
-		{ TEXT("Jump"), TEXT("Springen / steigen"), EKeys::SpaceBar },
-		{ TEXT("Sprint"), TEXT("Rennen"), EKeys::LeftShift },
-		{ TEXT("Crouch"), TEXT("Langsam / sinken"), EKeys::LeftControl },
-		{ TEXT("ViewMode"), TEXT("Ich-Ansicht"), EKeys::V },
-		{ TEXT("NextTarget"), TEXT("Nächstes Ziel"), EKeys::Tab },
-		{ TEXT("Attack"), TEXT("Ziel angreifen"), EKeys::RightMouseButton },
-		{ TEXT("Interact"), TEXT("Interagieren"), EKeys::F },
-		{ TEXT("Ability1"), TEXT("Fähigkeit 1"), EKeys::One },
-		{ TEXT("Ability2"), TEXT("Fähigkeit 2"), EKeys::Two },
-		{ TEXT("Ability3"), TEXT("Fähigkeit 3"), EKeys::Three },
-		{ TEXT("Ability4"), TEXT("Fähigkeit 4"), EKeys::Four },
-		{ TEXT("Ability5"), TEXT("Fähigkeit 5"), EKeys::Five },
-		{ TEXT("Ability6"), TEXT("Fähigkeit 6"), EKeys::Six },
-		{ TEXT("Inventory"), TEXT("Inventar"), EKeys::I },
-		{ TEXT("QuestLog"), TEXT("Questlog"), EKeys::J },
-		{ TEXT("Talents"), TEXT("Talente"), EKeys::K },
-		{ TEXT("Achievements"), TEXT("Erfolge"), EKeys::N },
-		{ TEXT("Guild"), TEXT("Gilde"), EKeys::O },
-		{ TEXT("Store"), TEXT("Händler"), EKeys::B },
-		{ TEXT("Menu"), TEXT("Menü"), EKeys::F10 },
-		{ TEXT("PartyInvite"), TEXT("Gruppe einladen"), EKeys::P },
-		{ TEXT("PartyAccept"), TEXT("Einladung annehmen"), EKeys::Y },
-		{ TEXT("PartyLeave"), TEXT("Gruppe verlassen"), EKeys::U },
-		{ TEXT("Trade"), TEXT("Handel anfragen"), EKeys::H },
-		{ TEXT("Duel"), TEXT("Duell fordern"), EKeys::G },
-		{ TEXT("SwitchBar"), TEXT("Fähigkeitsleiste wechseln"), EKeys::X },
-		{ TEXT("Map"), TEXT("Karte"), EKeys::M },
+		{ TEXT("Forward"), NSLOCTEXT("MMOHUD", "Forward", "Forward"), EKeys::W },
+		{ TEXT("Back"), NSLOCTEXT("MMOHUD", "Backward", "Backward"), EKeys::S },
+		{ TEXT("TurnLeft"), NSLOCTEXT("MMOHUD", "TurnLeft", "Turn left"), EKeys::A },
+		{ TEXT("TurnRight"), NSLOCTEXT("MMOHUD", "TurnRight", "Turn right"), EKeys::D },
+		{ TEXT("StrafeLeft"), NSLOCTEXT("MMOHUD", "StrafeLeft", "Strafe left"), EKeys::Q },
+		{ TEXT("StrafeRight"), NSLOCTEXT("MMOHUD", "StrafeRight", "Strafe right"), EKeys::E },
+		{ TEXT("Jump"), NSLOCTEXT("MMOHUD", "JumpAscend", "Jump / ascend"), EKeys::SpaceBar },
+		{ TEXT("Sprint"), NSLOCTEXT("MMOHUD", "Sprint", "Sprint"), EKeys::LeftShift },
+		{ TEXT("Crouch"), NSLOCTEXT("MMOHUD", "SlowDescend", "Slow / descend"), EKeys::LeftControl },
+		{ TEXT("ViewMode"), NSLOCTEXT("MMOHUD", "FirstPerson", "First person"), EKeys::V },
+		{ TEXT("NextTarget"), NSLOCTEXT("MMOHUD", "NextTarget", "Next target"), EKeys::Tab },
+		{ TEXT("Attack"), NSLOCTEXT("MMOHUD", "AttackTarget", "Attack target"), EKeys::RightMouseButton },
+		{ TEXT("Interact"), NSLOCTEXT("MMOHUD", "Interact", "Interact"), EKeys::F },
+		{ TEXT("Ability1"), NSLOCTEXT("MMOHUD", "Ability1", "Ability 1"), EKeys::One },
+		{ TEXT("Ability2"), NSLOCTEXT("MMOHUD", "Ability2", "Ability 2"), EKeys::Two },
+		{ TEXT("Ability3"), NSLOCTEXT("MMOHUD", "Ability3", "Ability 3"), EKeys::Three },
+		{ TEXT("Ability4"), NSLOCTEXT("MMOHUD", "Ability4", "Ability 4"), EKeys::Four },
+		{ TEXT("Ability5"), NSLOCTEXT("MMOHUD", "Ability5", "Ability 5"), EKeys::Five },
+		{ TEXT("Ability6"), NSLOCTEXT("MMOHUD", "Ability6", "Ability 6"), EKeys::Six },
+		{ TEXT("Ability7"), NSLOCTEXT("MMOHUD", "Ability7", "Ability 7"), EKeys::Seven },
+		{ TEXT("Ability8"), NSLOCTEXT("MMOHUD", "Ability8", "Ability 8"), EKeys::Eight },
+		{ TEXT("Inventory"), NSLOCTEXT("MMOHUD", "Inventory", "Inventory"), EKeys::I },
+		{ TEXT("QuestLog"), NSLOCTEXT("MMOHUD", "QuestLog", "Quest log"), EKeys::J },
+		{ TEXT("Talents"), NSLOCTEXT("MMOHUD", "Talents", "Talents"), EKeys::K },
+		{ TEXT("Achievements"), NSLOCTEXT("MMOHUD", "Achievements", "Achievements"), EKeys::N },
+		{ TEXT("Guild"), NSLOCTEXT("MMOHUD", "Guild", "Guild"), EKeys::O },
+		{ TEXT("Store"), NSLOCTEXT("MMOHUD", "Merchant", "Merchant"), EKeys::B },
+		{ TEXT("Menu"), NSLOCTEXT("MMOHUD", "Menu", "Menu"), EKeys::F10 },
+		{ TEXT("PartyInvite"), NSLOCTEXT("MMOHUD", "InviteToParty", "Invite to party"), EKeys::P },
+		{ TEXT("PartyAccept"), NSLOCTEXT("MMOHUD", "AcceptInvitation", "Accept invitation"), EKeys::Y },
+		{ TEXT("PartyLeave"), NSLOCTEXT("MMOHUD", "LeaveParty", "Leave party"), EKeys::U },
+		{ TEXT("Trade"), NSLOCTEXT("MMOHUD", "RequestTrade", "Request trade"), EKeys::H },
+		{ TEXT("Duel"), NSLOCTEXT("MMOHUD", "ChallengeToADuel", "Challenge to a duel"), EKeys::G },
+		{ TEXT("SwitchBar"), NSLOCTEXT("MMOHUD", "SwitchAbilityBar", "Switch ability bar"), EKeys::X },
+		{ TEXT("Map"), NSLOCTEXT("MMOHUD", "Map", "Map"), EKeys::M },
 	};
 	static_assert(UE_ARRAY_COUNT(Table) == int32(EMMOCommand::Count));
 	return Table[int32(Command)];
@@ -83,12 +88,12 @@ FString FMMOControls::KeyText(EMMOCommand Command) const
 {
 	const FKey Key = GetKey(Command);
 	if (!Key.IsValid()) { return TEXT("-"); }
-	if (Key == EKeys::SpaceBar) { return TEXT("Leertaste"); }
-	if (Key == EKeys::LeftShift) { return TEXT("Umschalt"); }
-	if (Key == EKeys::LeftControl) { return TEXT("Strg"); }
+	if (Key == EKeys::SpaceBar) { return Say(NSLOCTEXT("MMOHUD", "Space", "Space")); }
+	if (Key == EKeys::LeftShift) { return Say(NSLOCTEXT("MMOHUD", "Shift", "Shift")); }
+	if (Key == EKeys::LeftControl) { return Say(NSLOCTEXT("MMOHUD", "Ctrl", "Ctrl")); }
 	if (Key == EKeys::LeftAlt) { return TEXT("Alt"); }
-	if (Key == EKeys::RightMouseButton) { return TEXT("Rechtsklick"); }
-	if (Key == EKeys::MiddleMouseButton) { return TEXT("Mausrad-Klick"); }
+	if (Key == EKeys::RightMouseButton) { return Say(NSLOCTEXT("MMOHUD", "RightClick", "Right click")); }
+	if (Key == EKeys::MiddleMouseButton) { return Say(NSLOCTEXT("MMOHUD", "WheelClick", "Wheel click")); }
 	return Key.GetDisplayName(false).ToString();
 }
 
