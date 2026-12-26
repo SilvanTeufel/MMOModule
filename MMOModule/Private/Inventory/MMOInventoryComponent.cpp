@@ -2,6 +2,7 @@
 
 #include "Inventory/MMOInventoryComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Classes/MMOClassComponent.h"
 #include "Inventory/MMOSupplyComponent.h"
 #include "Store/MMOVendor.h"
 #include "Progression/MMOProgressionComponent.h"
@@ -13,6 +14,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/DataTable.h"
 #include "Items/MMOEquipSounds.h"
+#include "Misc/PackageName.h"
 #include "Kismet/GameplayStatics.h"
 #include "Settings/MMOModuleSettings.h"
 #include "Sound/SoundBase.h"
@@ -148,6 +150,12 @@ bool UMMOInventoryComponent::EquipItem(const FMMOItemDef& Item)
 				*Item.ItemId.ToString(), Item.RequiredLevel, Lvl);
 			return false;
 		}
+	}
+
+	if (const AMMOPlayerCharacter* P = Cast<AMMOPlayerCharacter>(GetOwner()); Item.Slot == EMMOEquipSlot::Weapon && P && P->GetClasses() && !P->GetClasses()->AllowsWeapon(Item.WeaponStyle))
+	{
+		UE_LOG(LogMMO, Log, TEXT("Equip '%s' refused: not a weapon of the class %s."), *Item.ItemId.ToString(), *P->GetClasses()->GetChosenClass().ToString());
+		return false;
 	}
 
 	// Swap out whatever is in the slot first (its stats come off, it goes back to the bag if room).
@@ -338,7 +346,7 @@ bool UMMOInventoryComponent::BuyItem(FName ItemId)
 
 	if (Item.Consumable.IsValid() ? !Player->GetSupplies()->HasRoomFor(ItemId) : GetBagCount() >= GetBagCapacity())
 	{
-		Player->Client_Notice(Item.Consumable.IsValid() ? NSLOCTEXT("MMO", "SuppliesFull", "Auf der Vorratsleiste ist kein Platz mehr") : NSLOCTEXT("MMO", "BagFull", "Die Tasche ist voll"));
+		Player->Client_Notice(Item.Consumable.IsValid() ? NSLOCTEXT("MMO", "SuppliesFull", "There is no room left on the supply bar") : NSLOCTEXT("MMO", "BagFull", "Your bag is full"));
 		UE_LOG(LogMMO, Log, TEXT("Buy '%s' refused: bag full."), *ItemId.ToString());
 		return false;
 	}
@@ -555,6 +563,7 @@ void UMMOInventoryComponent::RebuildVisuals()
 		}
 	}
 	bVisualsBuilt = true;
+	if (bWeaponSlung) { bWeaponSlung = false; SetWeaponSlung(true); }
 }
 
 void UMMOInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
@@ -581,7 +590,8 @@ void UMMOInventoryComponent::PlayChangeSound(const USceneComponent& Where)
 		if (!EquippedIds[i].IsNone() && (!DressedIds.IsValidIndex(i) || DressedIds[i] != EquippedIds[i])) { Kind = LookupItem(EquippedIds[i]).GetEquipSound(); }
 	}
 	LastSound = Kind;
-	const UMMOEquipSounds* Set = UMMOModuleSettings::Get()->EquipSounds.LoadSynchronous();
+	const TSoftObjectPtr<UMMOEquipSounds>& Wanted = UMMOModuleSettings::Get()->EquipSounds;
+	const UMMOEquipSounds* Set = FPackageName::DoesPackageExist(Wanted.GetLongPackageName()) ? Wanted.LoadSynchronous() : nullptr;
 	if (!Set) { Set = LoadObject<UMMOEquipSounds>(nullptr, TEXT("/MMOModule/MMOModule/Audio/DA_MMO_EquipSounds_Free.DA_MMO_EquipSounds_Free")); } // an edition without the recorded ones
 	const TObjectPtr<USoundBase>* Sound = Set ? Set->Sounds.Find(Kind) : nullptr;
 	if (Sound && *Sound)
@@ -642,6 +652,62 @@ void UMMOInventoryComponent::SetWeaponHidden(bool bHidden)
 	}
 }
 
+void UMMOInventoryComponent::SetWeaponSlung(bool bSlung)
+{
+	if (bWeaponSlung == bSlung) { return; }
+	bWeaponSlung = bSlung;
+	USkeletalMeshComponent* Body = GetCharacterMesh();
+	if (!bSlung || !Body || !Body->GetSkeletalMeshAsset())
+	{
+		for (const FHeldPart& Held : HeldParts)
+		{
+			if (!Held.Part.IsValid() || !Body) { continue; }
+			Held.Part->AttachToComponent(Body, FAttachmentTransformRules::KeepRelativeTransform, Held.Bone);
+			Held.Part->SetRelativeTransform(Held.Offset);
+		}
+		HeldParts.Reset();
+		return;
+	}
+	static const FName Back(TEXT("spine_05"));
+	const FReferenceSkeleton& Skeleton = Body->GetSkeletalMeshAsset()->GetRefSkeleton();
+	const int32 Bone = Skeleton.FindBoneIndex(Back);
+	if (Bone == INDEX_NONE) { return; }
+	FTransform Spine = FTransform::Identity;
+	for (int32 i = Bone; i != INDEX_NONE; i = Skeleton.GetParentIndex(i)) { Spine = Spine * Skeleton.GetRefBonePose()[i]; }
+
+	HeldParts.Reset();
+	TMap<FName, FTransform> Moves; // what one hand holds stays together
+	TArray<USceneComponent*> Parts;
+	for (USceneComponent* Part : VisualComps) { if (Part && Part->ComponentHasTag(TEXT("Weapon"))) { Parts.Add(Part); } }
+	auto Size = [](const USceneComponent* Part) { return Part->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, Part->GetRelativeScale3D())).BoxExtent.GetMax(); };
+	Parts.Sort([&Size](const USceneComponent& A, const USceneComponent& B) { return Size(&A) > Size(&B); });
+	for (USceneComponent* Part : Parts)
+	{
+		const FName Hand = Part->GetAttachSocketName();
+		const FTransform Held = Part->GetRelativeTransform();
+		HeldParts.Add({ Part, Hand, Held });
+		if (!Moves.Contains(Hand))
+		{
+			// The long side goes across the back with the grip at the shoulder, the flat side lies on it.
+			const FBoxSphereBounds Box = Part->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, Held.GetScale3D()));
+			const FVector E = Box.BoxExtent;
+			const int32 Thin = E.X <= E.Y && E.X <= E.Z ? 0 : E.Y <= E.Z ? 1 : 2;
+			int32 Long = (Thin + 1) % 3;
+			if (E[(Thin + 2) % 3] > E[Long]) { Long = (Thin + 2) % 3; }
+			FVector LongAxis = FVector::ZeroVector, ThinAxis = FVector::ZeroVector;
+			LongAxis[Long] = Box.Origin[Long] < 0.0 ? -1.0 : 1.0;
+			ThinAxis[Thin] = 1.0;
+			const double Side = Moves.IsEmpty() ? 1.0 : -1.0;
+			const FVector Down = FVector(0.55 * Side, 0.0, -0.835);
+			const FQuat Turn = FRotationMatrix::MakeFromXZ(Down, FVector(0.0, -1.0, 0.0)).ToQuat() * FRotationMatrix::MakeFromXZ(LongAxis, ThinAxis).ToQuat().Inverse();
+			const FVector Middle(0.0, -17.0 - E[Thin] - 3.0 * Moves.Num(), FMath::Max(124.0, 96.0 + E[Long] * 0.835));
+			Moves.Add(Hand, FTransform(Held.GetRotation(), Held.GetLocation()).Inverse() * FTransform(Turn, Middle - Turn.RotateVector(Box.Origin)) * Spine.Inverse());
+		}
+		Part->AttachToComponent(Body, FAttachmentTransformRules::KeepRelativeTransform, Back);
+		Part->SetRelativeTransform(Held * Moves[Hand]);
+	}
+}
+
 void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const
 {
 	AActor* Wearer = Body.GetOwner();
@@ -696,12 +762,30 @@ void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectP
 	}
 }
 
+FName UMMOInventoryComponent::FindSimplestWeapon() const
+{
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	FName Best;
+	int32 Least = MAX_int32;
+	if (!ItemTable || !Player || !Player->GetClasses()) { return Best; }
+	ItemTable->ForeachRow<FMMOItemDef>(TEXT("FindSimplestWeapon"), [&](const FName& Row, const FMMOItemDef& Item)
+	{
+		const int32 Worth = Item.RequiredLevel * 100000 + int32(Item.Rarity) * 10000 + FMath::Min(9999, Item.Price);
+		if (Item.Slot == EMMOEquipSlot::Weapon && !Item.Consumable.IsValid() && Item.RequiredLevel <= 1 && Worth < Least && Player->GetClasses()->AllowsWeapon(Item.WeaponStyle)) { Best = Row; Least = Worth; }
+	});
+	return Best;
+}
+
 void UMMOInventoryComponent::GiveStartItems()
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || BagItemIds.Num() || EquippedIds.ContainsByPredicate([](FName Id) { return !Id.IsNone(); })) { return; }
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	const UMMOClassComponent* Classes = Player ? Player->GetClasses() : nullptr;
+	if (Classes && Classes->GetClassData(Classes->FindClass(Classes->GetChosenClass()))) { EquipItemById(FindSimplestWeapon()); }
 	for (const FName Id : StartItems)
 	{
 		const FMMOItemDef Item = LookupItem(Id);
+		if (Item.IsValid() && Item.Slot == EMMOEquipSlot::Weapon && Classes && !Classes->AllowsWeapon(Item.WeaponStyle)) { continue; }
 		if (Item.IsValid() && (IsSlotEquipped(Item.Slot) || !EquipItem(Item))) { AddToBagById(Id); }
 	}
 }

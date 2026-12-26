@@ -105,6 +105,7 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 			{
 				SignedAmount *= Tal->GetAbilityDamageMultiplier();
 			}
+			SignedAmount *= 1.f + Caster->GetRaceTrait(EMMORaceTrait::Damage);
 			if (UMMOProgressionComponent* Prog = Caster->GetProgression())
 			{
 				Prog->MarkEngaged(Cast<AUnitBase>(Target)); // before the damage, it may kill
@@ -114,6 +115,10 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 		if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetDamageTakenFactor(); }
 	}
 	else if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetHealingFactor(); }
+	if (const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(Target))
+	{
+		SignedAmount *= SignedAmount < 0.f ? 1.f - Player->GetRaceTrait(EMMORaceTrait::DamageTaken) : 1.f + Player->GetRaceTrait(EMMORaceTrait::Healing);
+	}
 
 	// EffectDamage is RTSUnitTemplate's damage meta-attribute: negative magnitude damages, positive
 	// heals (AttributeSetBase::PostGameplayEffectExecute). One instant GE routes through the whole
@@ -137,8 +142,8 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 
 bool UMMOGameplayAbility::CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy)
 {
-	if (!Target || !IsHostile(&Caster, Target)) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "Kein Gegner ausgewählt"); return false; }
-	if (!IsInRange(&Caster, Target, MaxRange)) { OutWhy = NSLOCTEXT("MMO", "TooFar", "Ziel ist zu weit entfernt"); return false; }
+	if (!Target || !IsHostile(&Caster, Target)) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "No enemy selected"); return false; }
+	if (!IsInRange(&Caster, Target, MaxRange)) { OutWhy = NSLOCTEXT("MMO", "TooFar", "Target is too far away"); return false; }
 	return true;
 }
 

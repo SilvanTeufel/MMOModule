@@ -9,6 +9,7 @@
 
 class UStaticMesh;
 class USkeletalMesh;
+class UTexture2D;
 
 /**
  * Equipment slots. The first three are VISUAL (a mesh attaches to the body); the rest are stat-only.
@@ -101,12 +102,12 @@ FORCEINLINE FText MMOGetRarityName(EMMOItemRarity Rarity)
 {
 	switch (Rarity)
 	{
-	case EMMOItemRarity::Uncommon:  return NSLOCTEXT("MMO", "RarityUncommon", "Ungewöhnlich");
-	case EMMOItemRarity::Rare:      return NSLOCTEXT("MMO", "RarityRare", "Selten");
-	case EMMOItemRarity::Epic:      return NSLOCTEXT("MMO", "RarityEpic", "Episch");
-	case EMMOItemRarity::Legendary: return NSLOCTEXT("MMO", "RarityLegendary", "Legendär");
+	case EMMOItemRarity::Uncommon:  return NSLOCTEXT("MMO", "RarityUncommon", "Uncommon");
+	case EMMOItemRarity::Rare:      return NSLOCTEXT("MMO", "RarityRare", "Rare");
+	case EMMOItemRarity::Epic:      return NSLOCTEXT("MMO", "RarityEpic", "Epic");
+	case EMMOItemRarity::Legendary: return NSLOCTEXT("MMO", "RarityLegendary", "Legendary");
 	case EMMOItemRarity::Common:
-	default:                        return NSLOCTEXT("MMO", "RarityCommon", "Gewöhnlich");
+	default:                        return NSLOCTEXT("MMO", "RarityCommon", "Common");
 	}
 }
 

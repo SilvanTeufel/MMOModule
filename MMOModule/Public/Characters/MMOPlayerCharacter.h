@@ -319,6 +319,16 @@ public:
 	const class UMMOGameplayAbility* GetAbilityInfo(int32 Slot) const;
 	/** The spell on this slot with all talents, or null without a class. */
 	const FMMOSpell* GetSpellInfo(int32 Slot) const;
+
+	/** Server: None is nobody in particular, as tall as a human and without traits. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Classes") void SetRace(FName Id);
+	const struct FMMORace* GetRace() const;
+	/** What the race adds of this, for the weapon in the hands. */
+	float GetRaceTrait(enum class EMMORaceTrait Trait) const;
+	/** Of the body, see FMMORace::Scale. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Classes") float GetBodyScale() const;
+	/** From the middle of the pawn up to a place on the body that is so far above it in a human. */
+	float ScaleHeight(float Height) const { const float Half = GetSimpleCollisionHalfHeight(); return (Height + Half) * GetBodyScale() - Half; }
 	/** Everything the interface needs to draw a slot, wherever its ability comes from. */
 	bool GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const;
 
@@ -594,6 +604,11 @@ private:
 
 	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
 	void RefreshMoveParams();
+	/** Number in UMMOClassSet::Races + 1. */
+	UPROPERTY(ReplicatedUsing = OnRep_Race) uint8 Race = 0;
+	UFUNCTION() void OnRep_Race();
+	/** As the Blueprint has it. */
+	FVector HumanScale = FVector::ZeroVector;
 
 	/** Server: attacks are made on foot. */
 
@@ -768,6 +783,14 @@ private:
 	uint64 PublicFrame = MAX_uint64;
 	TArray<UActorComponent*, TInlineAllocator<24>> PublicComponents; // used in the frame that gathers it
 	float LastFightTime = -100.f;
+
+	/** Blows of the same kind in a row look different. Every client counts for itself. */
+	class UAnimMontage* NextMontage(const class UMMOAbilityVisual& Visual, EMMOWeaponStyle Style);
+	TWeakObjectPtr<const UMMOAbilityVisual> ComboOf;
+	double ComboTime = -100.0;
+	int32 ComboStep = 0;
+	/** Got off an animal, not out of a carriage. */
+	bool bLeftSaddle = false;
 
 	/** Whoever wears no weapon holds the one of the WeaponModule. Off: bare hands, which cast spells. */
 	UPROPERTY(EditAnywhere, Category = "MMO|Combat", meta = (AllowPrivateAccess = "true"))

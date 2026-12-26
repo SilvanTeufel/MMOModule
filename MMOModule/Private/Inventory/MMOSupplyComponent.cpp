@@ -95,7 +95,7 @@ bool UMMOSupplyComponent::GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const
 	if (Index < NumPotions)
 	{
 		const bool bHeal = Index == 0;
-		Out = { bHeal ? LOCTEXT("HealPotion", "Heiltrank") : LOCTEXT("ManaPotion", "Manatrank"), nullptr, uint8(EMMOIcon::Potion),
+		Out = { bHeal ? LOCTEXT("HealPotion", "Health Potion") : LOCTEXT("ManaPotion", "Mana Potion"), nullptr, uint8(EMMOIcon::Potion),
 			bHeal ? FLinearColor(0.95f, 0.12f, 0.1f) : FLinearColor(0.15f, 0.35f, 1.f), 0.f, PotionCooldown, 0.f, bHeal ? Potions->GetHealPotions() : Potions->GetManaPotions() };
 		return true;
 	}
@@ -119,7 +119,7 @@ TArray<FText> UMMOSupplyComponent::DescribeSlot(int32 Slot) const
 	if (Index < 0 || Index >= GetSlotCount()) { return {}; }
 	if (Index < NumPotions)
 	{
-		return { FText::Format(Index == 0 ? LOCTEXT("PotionHealth", "Gibt sofort {0} % Leben zurück") : LOCTEXT("PotionMana", "Gibt sofort {0} % Mana zurück"), FText::AsNumber(FMath::RoundToInt(PotionAmount * 100.f))) };
+		return { FText::Format(Index == 0 ? LOCTEXT("PotionHealth", "Restores {0}% health at once") : LOCTEXT("PotionMana", "Restores {0}% mana at once"), FText::AsNumber(FMath::RoundToInt(PotionAmount * 100.f))) };
 	}
 	return Describe(GetPlayer()->GetInventory()->GetItemDef(Supplies[Index - NumPotions].ItemId).Consumable);
 }
@@ -132,12 +132,12 @@ TArray<FText> UMMOSupplyComponent::Describe(const FMMOConsumable& What)
 	{
 		if (Part <= 0.f) { return; }
 		const FText Percent = FText::AsNumber(FMath::RoundToInt(Part * 100.f));
-		Lines.Add(bMeal ? FText::Format(LOCTEXT("Over", "{0} % {1} in {2} s"), Percent, Name, FText::AsNumber(FMath::RoundToInt(What.Seconds))) : FText::Format(LOCTEXT("AtOnce", "Sofort {0} % {1}"), Percent, Name));
+		Lines.Add(bMeal ? FText::Format(LOCTEXT("Over", "{0}% {1} over {2} s"), Percent, Name, FText::AsNumber(FMath::RoundToInt(What.Seconds))) : FText::Format(LOCTEXT("AtOnce", "{0}% {1} at once"), Percent, Name));
 	};
-	Gives(What.Health, LOCTEXT("Health", "Leben"));
+	Gives(What.Health, LOCTEXT("Health", "Health"));
 	Gives(What.Mana, LOCTEXT("Mana", "Mana"));
 	for (const FMMOStatusApply& Buff : What.Buffs) { Lines.Add(MMODescribeStatus(Buff)); }
-	if (bMeal) { Lines.Add(LOCTEXT("Sits", "Im Sitzen. Wer aufsteht oder getroffen wird, hört auf.")); }
+	if (bMeal) { Lines.Add(LOCTEXT("Sits", "While sitting. Standing up or being hit ends it.")); }
 	return Lines;
 }
 
@@ -160,10 +160,10 @@ void UMMOSupplyComponent::DrinkPotion(bool bHeal)
 	if (!A || !Potions || Now() < PotionReady) { return; }
 	if (bHeal ? A->GetHealth() >= A->GetMaxHealth() - 0.5f : A->GetMana() >= A->GetMaxMana() - 0.5f)
 	{
-		Player->Client_Notice(bHeal ? LOCTEXT("HealthFull", "Du hast volles Leben") : LOCTEXT("ManaFull", "Du hast volles Mana"));
+		Player->Client_Notice(bHeal ? LOCTEXT("HealthFull", "You are at full health") : LOCTEXT("ManaFull", "You are at full mana"));
 		return;
 	}
-	if (!(bHeal ? Potions->ConsumeHealPotion() : Potions->ConsumeManaPotion())) { Player->Client_Notice(LOCTEXT("NoPotion", "Davon ist nichts mehr da. Händler verkaufen es.")); return; }
+	if (!(bHeal ? Potions->ConsumeHealPotion() : Potions->ConsumeManaPotion())) { Player->Client_Notice(LOCTEXT("NoPotion", "You have none left. Merchants sell it.")); return; }
 	Restore(bHeal ? PotionAmount : 0.f, bHeal ? 0.f : PotionAmount);
 	PotionReady = Now() + PotionCooldown;
 	Multicast_Drink(bHeal ? 0 : 1);
@@ -181,10 +181,10 @@ void UMMOSupplyComponent::UseSlot(int32 Slot)
 	const FMMOItemDef Item = Player->GetInventory()->GetItemDef(Supply.ItemId);
 	const FMMOConsumable& What = Item.Consumable;
 	if (!What.IsValid()) { return; }
-	if (Supply.Count <= 0) { Player->Client_Notice(LOCTEXT("NoPotion", "Davon ist nichts mehr da. Händler verkaufen es.")); return; }
+	if (Supply.Count <= 0) { Player->Client_Notice(LOCTEXT("NoPotion", "You have none left. Merchants sell it.")); return; }
 	if (Player->GetProgression() && Player->GetProgression()->Level < Item.RequiredLevel)
 	{
-		Player->Client_Notice(FText::Format(LOCTEXT("Level", "Benötigt Stufe {0}"), FText::AsNumber(Item.RequiredLevel)));
+		Player->Client_Notice(FText::Format(LOCTEXT("Level", "Requires level {0}"), FText::AsNumber(Item.RequiredLevel)));
 		return;
 	}
 	if (What.Kind == EMMOConsumableKind::Elixir)
@@ -199,9 +199,9 @@ void UMMOSupplyComponent::UseSlot(int32 Slot)
 		return;
 	}
 	if (IsEating() || Player->IsCasting()) { return; }
-	if (Player->GetMount()) { Player->Client_Notice(LOCTEXT("Mounted", "Steig dafür ab")); return; }
-	if (FMath::Abs(Player->GetVelocity().Z) > 50.0 || Player->GetVelocity().Size2D() > 50.0) { Player->Client_Notice(LOCTEXT("Moving", "Bleib dafür stehen")); return; }
-	if (Now() - Player->GetLastFightTime() < 4.f) { Player->Client_Notice(LOCTEXT("Fighting", "Nicht mitten im Kampf")); return; }
+	if (Player->GetMount()) { Player->Client_Notice(LOCTEXT("Mounted", "Dismount to do that")); return; }
+	if (FMath::Abs(Player->GetVelocity().Z) > 50.0 || Player->GetVelocity().Size2D() > 50.0) { Player->Client_Notice(LOCTEXT("Moving", "Stand still to do that")); return; }
+	if (Now() - Player->GetLastFightTime() < 4.f) { Player->Client_Notice(LOCTEXT("Fighting", "Not in the middle of a fight")); return; }
 	--Supply.Count;
 	Meal = Supply.ItemId;
 	MealStart = Now();

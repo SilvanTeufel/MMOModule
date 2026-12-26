@@ -17,6 +17,8 @@ void UMMOClassComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(UMMOClassComponent, Ranks, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UMMOClassComponent, ChosenClass, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UMMOClassComponent, ChosenBranches, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UMMOClassComponent, MainBranches, COND_SkipOwner);
 }
 
@@ -34,8 +36,25 @@ int32 UMMOClassComponent::GetCurrentIndex() const
 {
 	const AMMOPlayerCharacter* Player = GetPlayer();
 	if (!Player || !ClassSet) { return INDEX_NONE; }
+	if (const int32 Chosen = FindClass(ChosenClass); Chosen != INDEX_NONE) { return Chosen; }
 	const EMMOWeaponStyle Style = Player->GetWeaponStyle();
 	return ClassSet->Classes.IndexOfByPredicate([Style](const TObjectPtr<UMMOClassData>& Class) { return Class && Class->WeaponStyles.Contains(Style); });
+}
+
+int32 UMMOClassComponent::FindClass(FName Id) const
+{
+	return ClassSet && !Id.IsNone() ? ClassSet->Classes.IndexOfByPredicate([Id](const TObjectPtr<UMMOClassData>& Class) { return Class && Class->Id == Id; }) : INDEX_NONE;
+}
+
+void UMMOClassComponent::ChooseClass(FName Id)
+{
+	if (GetOwner()->HasAuthority()) { ChosenClass = FindClass(Id) != INDEX_NONE ? Id : FName(); }
+}
+
+bool UMMOClassComponent::AllowsWeapon(EMMOWeaponStyle Style) const
+{
+	const UMMOClassData* Data = GetClassData(FindClass(ChosenClass));
+	return !Data || Data->WeaponStyles.Contains(Style);
 }
 
 TConstArrayView<uint8> UMMOClassComponent::RanksOf(int32 Class) const
@@ -46,6 +65,11 @@ TConstArrayView<uint8> UMMOClassComponent::RanksOf(int32 Class) const
 
 const FMMOSpell* UMMOClassComponent::GetSpell(int32 Class, int32 Spell) const
 {
+	if (ClassSet && Class == NumClasses())
+	{
+		const FMMORace* Race = GetPlayer() ? GetPlayer()->GetRace() : nullptr;
+		return Race && Race->Spells.IsValidIndex(Spell) ? &Race->Spells[Spell] : nullptr;
+	}
 	const UMMOClassData* Data = GetClassData(Class);
 	if (!Data || !Data->GetBase(Spell)) { return nullptr; }
 	const int32 Key = Class * 100 + Spell;
@@ -57,6 +81,21 @@ int32 UMMOClassComponent::IndexOfSlot(int32 Class, int32 Slot) const
 {
 	const UMMOClassData* Data = GetClassData(Class);
 	return Data ? Data->IndexOfSlot(Slot, GetMainBranch(Class)) : INDEX_NONE;
+}
+
+bool UMMOClassComponent::FindSlot(int32 Slot, int32& OutClass, int32& OutSpell) const
+{
+	OutClass = GetCurrentIndex();
+	const UMMOClassData* Data = GetClassData(OutClass);
+	if (!Data) { return false; }
+	if (Slot >= Data->Spells.Num() && Slot < UMMOClassData::MaxSpells)
+	{
+		OutSpell = Slot - Data->Spells.Num();
+		OutClass = NumClasses();
+		return GetSpell(OutClass, OutSpell) != nullptr;
+	}
+	OutSpell = IndexOfSlot(OutClass, Slot);
+	return OutSpell != INDEX_NONE;
 }
 
 void UMMOClassComponent::OnRep_Ranks()
@@ -106,6 +145,7 @@ bool UMMOClassComponent::CanInvest(int32 Class, int32 Talent) const
 int32 UMMOClassComponent::GetMainBranch(int32 Class) const
 {
 	if (GetOwnerRole() == ROLE_SimulatedProxy) { return MainBranches.IsValidIndex(Class) ? int32(MainBranches[Class]) - 1 : INDEX_NONE; }
+	if (IsBranchChosen(Class)) { return int32(ChosenBranches[Class]) - 1; }
 	const UMMOClassData* Data = GetClassData(Class);
 	int32 Best = INDEX_NONE, Most = 0;
 	for (int32 b = 0; Data && b < Data->Branches.Num(); ++b)
@@ -126,9 +166,44 @@ bool UMMOClassComponent::Invest(int32 Class, int32 Talent)
 
 void UMMOClassComponent::ResetClass(int32 Class)
 {
-	if (!GetOwner()->HasAuthority() || RanksOf(Class).IsEmpty()) { return; }
-	FMemory::Memzero(&Ranks[Class * MaxTalents], MaxTalents);
+	if (GetOwner()->HasAuthority() && GetClassData(Class)) { SetRanks(Class, {}); }
+}
+
+void UMMOClassComponent::SetRanks(int32 Class, TConstArrayView<uint8> To)
+{
+	if (Ranks.Num() < NumClasses() * MaxTalents) { Ranks.SetNumZeroed(NumClasses() * MaxTalents); }
+	for (int32 t = 0; t < MaxTalents; ++t) { Ranks[Class * MaxTalents + t] = To.IsValidIndex(t) ? To[t] : 0; }
 	OnRep_Ranks();
+}
+
+bool UMMOClassComponent::ChooseBranch(int32 Class, int32 Branch)
+{
+	const UMMOClassData* Data = GetClassData(Class);
+	if (!GetOwner()->HasAuthority() || !Data || !Data->Branches.IsValidIndex(Branch)) { return false; }
+	const int32 Before = GetMainBranch(Class);
+	if (ChosenBranches.Num() < NumClasses()) { ChosenBranches.SetNumZeroed(NumClasses()); }
+	ChosenBranches[Class] = uint8(Branch + 1);
+	if (Before != INDEX_NONE && Before != Branch)
+	{
+		Resting.Add(Class * UMMOClassData::MaxBranches + Before, TArray<uint8>(RanksOf(Class)));
+		TArray<uint8> Own;
+		Resting.RemoveAndCopyValue(Class * UMMOClassData::MaxBranches + Branch, Own);
+		SetRanks(Class, Own);
+	}
+	else { OnRep_Ranks(); }
+	return true;
+}
+
+void UMMOClassComponent::Server_ChooseBranch_Implementation(int32 Class, int32 Branch)
+{
+	AMMOPlayerCharacter* Player = GetPlayer();
+	if (!Player || Branch == GetMainBranch(Class) && IsBranchChosen(Class)) { return; }
+	if (Player->IsMMODead() || Player->IsCasting() || Player->GetSyncedTimeSeconds() - Player->GetLastFightTime() < 6.f)
+	{
+		Player->Client_Notice(NSLOCTEXT("MMO", "BranchFight", "Not during a fight."));
+		return;
+	}
+	ChooseBranch(Class, Branch);
 }
 
 void UMMOClassComponent::Server_Invest_Implementation(int32 Class, int32 Talent) { Invest(Class, Talent); }
@@ -143,26 +218,55 @@ void UMMOClassComponent::Save(TMap<FName, int32>& Out) const
 		for (int32 t = 0; Data && t < Data->NumTalents(); ++t)
 		{
 			if (const int32 Rank = GetRank(c, t)) { Out.Add(*FString::Printf(TEXT("%s.%s"), *Data->Id.ToString(), *Data->GetTalent(t)->Id.ToString()), Rank); }
+			for (int32 b = 0; b < UMMOClassData::MaxBranches; ++b)
+			{
+				const TArray<uint8>* Rests = Resting.Find(c * UMMOClassData::MaxBranches + b);
+				if (Rests && Rests->IsValidIndex(t) && (*Rests)[t]) { Out.Add(*FString::Printf(TEXT("%s#%d.%s"), *Data->Id.ToString(), b, *Data->GetTalent(t)->Id.ToString()), (*Rests)[t]); }
+			}
 		}
+		if (Data && IsBranchChosen(c)) { Out.Add(*(Data->Id.ToString() + TEXT(".#")), ChosenBranches[c]); }
 	}
 }
 
 void UMMOClassComponent::Restore(const TMap<FName, int32>& In)
 {
 	Ranks.Reset();
+	Resting.Reset();
+	ChosenBranches.Reset();
 	OnRep_Ranks();
 	for (int32 c = 0; c < NumClasses(); ++c)
 	{
 		const UMMOClassData* Data = GetClassData(c);
-		// From the top down, as the conditions of the tree demand.
-		for (bool bAny = true; Data && bAny;)
+		if (!Data) { continue; }
+		auto Spend = [&](const FString& Prefix)
 		{
-			bAny = false;
-			for (int32 t = 0; t < Data->NumTalents(); ++t)
+			// From the top down, as the conditions of the tree demand.
+			for (bool bAny = true; bAny;)
 			{
-				const int32* Wanted = In.Find(*FString::Printf(TEXT("%s.%s"), *Data->Id.ToString(), *Data->GetTalent(t)->Id.ToString()));
-				while (Wanted && GetRank(c, t) < *Wanted && Invest(c, t)) { bAny = true; }
+				bAny = false;
+				for (int32 t = 0; t < Data->NumTalents(); ++t)
+				{
+					const int32* Wanted = In.Find(*(Prefix + TEXT(".") + Data->GetTalent(t)->Id.ToString()));
+					while (Wanted && GetRank(c, t) < *Wanted && Invest(c, t)) { bAny = true; }
+				}
 			}
+		};
+		// Those at rest go through the same check, and then make room for the active one.
+		for (int32 b = 0; b < UMMOClassData::MaxBranches; ++b)
+		{
+			Spend(FString::Printf(TEXT("%s#%d"), *Data->Id.ToString(), b));
+			if (GetSpent(c) > 0)
+			{
+				Resting.Add(c * UMMOClassData::MaxBranches + b, TArray<uint8>(RanksOf(c)));
+				SetRanks(c, {});
+			}
+		}
+		Spend(Data->Id.ToString());
+		if (const int32* Chosen = In.Find(*(Data->Id.ToString() + TEXT(".#"))); Chosen && Data->Branches.IsValidIndex(*Chosen - 1))
+		{
+			if (ChosenBranches.Num() < NumClasses()) { ChosenBranches.SetNumZeroed(NumClasses()); }
+			ChosenBranches[c] = uint8(*Chosen);
+			OnRep_Ranks();
 		}
 	}
 }

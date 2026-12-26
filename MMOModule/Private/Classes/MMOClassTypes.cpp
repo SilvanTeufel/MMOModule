@@ -115,38 +115,96 @@ FText UMMOClassData::DescribeTalent(int32 Index, int32 Rank) const
 	const FMMOClassTalent* T = GetTalent(Index);
 	if (!T) { return FText::GetEmpty(); }
 	const float V = T->PerRank * FMath::Max(1, Rank);
-	const FText Whom = Spells.IsValidIndex(T->Spell) ? Spells[T->Spell].DisplayName : LOCTEXT("AllSpells", "Alle Fähigkeiten");
+	const FText Whom = Spells.IsValidIndex(T->Spell) ? Spells[T->Spell].DisplayName : LOCTEXT("AllSpells", "All abilities");
 	const FText Percent = FText::AsNumber(FMath::RoundToInt(V * 100.f)), Number = FText::AsNumber(FMath::RoundToInt(V));
 	FText What;
 	switch (T->Effect)
 	{
-	case EMMOTalentEffect::Damage: What = FText::Format(LOCTEXT("Damage", "+{0} % Schaden"), Percent); break;
-	case EMMOTalentEffect::Heal: What = FText::Format(LOCTEXT("Heal", "+{0} % Heilung"), Percent); break;
-	case EMMOTalentEffect::Radius: What = FText::Format(LOCTEXT("Radius", "+{0} % Radius"), Percent); break;
-	case EMMOTalentEffect::Range: What = FText::Format(LOCTEXT("Range", "+{0} % Reichweite"), Percent); break;
-	case EMMOTalentEffect::StatusDuration: What = FText::Format(LOCTEXT("Duration", "Wirkungen halten {0} % länger"), Percent); break;
-	case EMMOTalentEffect::StatusPower: What = FText::Format(LOCTEXT("Power", "Wirkungen sind {0} % stärker"), Percent); break;
-	case EMMOTalentEffect::Cooldown: What = FText::Format(LOCTEXT("Cooldown", "-{0} % Abklingzeit"), Percent); break;
-	case EMMOTalentEffect::CastTime: What = FText::Format(LOCTEXT("CastTime", "-{0} % Zauberzeit"), Percent); break;
-	case EMMOTalentEffect::ManaCost: What = FText::Format(LOCTEXT("ManaCost", "-{0} % Manakosten"), Percent); break;
-	case EMMOTalentEffect::Targets: What = FText::Format(LOCTEXT("Targets", "+{0} {0}|plural(one=Ziel,other=Ziele)"), FMath::RoundToInt(V)); break;
-	case EMMOTalentEffect::Angle: What = FText::Format(LOCTEXT("Angle", "{0} Grad breiter"), Number); break;
-	case EMMOTalentEffect::Pulses: What = FText::Format(LOCTEXT("Pulses", "+{0} {0}|plural(one=Welle,other=Wellen)"), FMath::RoundToInt(V)); break;
-	case EMMOTalentEffect::Knockback: What = FText::Format(LOCTEXT("Knockback", "Stößt {0} m weiter zurück"), FText::AsNumber(V / 100.f)); break;
-	case EMMOTalentEffect::LifeSteal: What = FText::Format(LOCTEXT("LifeSteal", "{0} % des Schadens heilen dich"), Percent); break;
-	case EMMOTalentEffect::Execute: What = FText::Format(LOCTEXT("Execute", "+{0} % Schaden gegen Ziele unter 35 % Leben"), Percent); break;
-	case EMMOTalentEffect::Behind: What = FText::Format(LOCTEXT("Behind", "+{0} % Schaden von hinten"), Percent); break;
+	case EMMOTalentEffect::Damage: What = FText::Format(LOCTEXT("Damage", "+{0}% damage"), Percent); break;
+	case EMMOTalentEffect::Heal: What = FText::Format(LOCTEXT("Heal", "+{0}% healing"), Percent); break;
+	case EMMOTalentEffect::Radius: What = FText::Format(LOCTEXT("Radius", "+{0}% radius"), Percent); break;
+	case EMMOTalentEffect::Range: What = FText::Format(LOCTEXT("Range", "+{0}% range"), Percent); break;
+	case EMMOTalentEffect::StatusDuration: What = FText::Format(LOCTEXT("Duration", "Effects last {0}% longer"), Percent); break;
+	case EMMOTalentEffect::StatusPower: What = FText::Format(LOCTEXT("Power", "Effects are {0}% stronger"), Percent); break;
+	case EMMOTalentEffect::Cooldown: What = FText::Format(LOCTEXT("Cooldown", "-{0}% cooldown"), Percent); break;
+	case EMMOTalentEffect::CastTime: What = FText::Format(LOCTEXT("CastTime", "-{0}% cast time"), Percent); break;
+	case EMMOTalentEffect::ManaCost: What = FText::Format(LOCTEXT("ManaCost", "-{0}% mana cost"), Percent); break;
+	case EMMOTalentEffect::Targets: What = FText::Format(LOCTEXT("Targets", "+{0} {0}|plural(one=target,other=targets)"), FMath::RoundToInt(V)); break;
+	case EMMOTalentEffect::Angle: What = FText::Format(LOCTEXT("Angle", "{0} degrees wider"), Number); break;
+	case EMMOTalentEffect::Pulses: What = FText::Format(LOCTEXT("Pulses", "+{0} {0}|plural(one=wave,other=waves)"), FMath::RoundToInt(V)); break;
+	case EMMOTalentEffect::Knockback: What = FText::Format(LOCTEXT("Knockback", "Knocks back {0} m further"), FText::AsNumber(V / 100.f)); break;
+	case EMMOTalentEffect::LifeSteal: What = FText::Format(LOCTEXT("LifeSteal", "{0}% of the damage heals you"), Percent); break;
+	case EMMOTalentEffect::Execute: What = FText::Format(LOCTEXT("Execute", "+{0}% damage against targets below 35% health"), Percent); break;
+	case EMMOTalentEffect::Behind: What = FText::Format(LOCTEXT("Behind", "+{0}% damage from behind"), Percent); break;
 	case EMMOTalentEffect::AddStatus:
 	case EMMOTalentEffect::AddSelfStatus:
 	{
 		FMMOStatusApply Status = T->Status;
 		Status.Magnitude = V;
 		What = MMODescribeStatus(Status);
-		if (T->Effect == EMMOTalentEffect::AddSelfStatus) { What = FText::Format(LOCTEXT("OnSelf", "Auf dich: {0}"), What); }
+		if (T->Effect == EMMOTalentEffect::AddSelfStatus) { What = FText::Format(LOCTEXT("OnSelf", "On you: {0}"), What); }
 		break;
 	}
 	}
 	return FText::Format(LOCTEXT("TalentLine", "{0}: {1}"), Whom, What);
+}
+
+namespace
+
+{
+
+	FText NameOfStyle(EMMOWeaponStyle Style)
+
+	{
+
+		switch (Style)
+
+		{
+
+		case EMMOWeaponStyle::Unarmed: return LOCTEXT("StyleUnarmed", "Fists");
+
+		case EMMOWeaponStyle::Sword: return LOCTEXT("StyleSword", "Sword");
+
+		case EMMOWeaponStyle::Staff: return LOCTEXT("StyleStaff", "Staff");
+
+		case EMMOWeaponStyle::Bow: return LOCTEXT("StyleBow", "Bow");
+
+		case EMMOWeaponStyle::Gun: return LOCTEXT("StyleGun", "Gun");
+
+		case EMMOWeaponStyle::Shield: return LOCTEXT("StyleShield", "Shield");
+
+		case EMMOWeaponStyle::Dagger: return LOCTEXT("StyleDagger", "Daggers");
+
+		case EMMOWeaponStyle::Scepter: return LOCTEXT("StyleScepter", "Scepter");
+
+		}
+
+		return FText::GetEmpty();
+
+	}
+
+}
+
+
+
+FText FMMORacePassive::Describe() const
+
+{
+	const FText Percent = FText::AsNumber(FMath::RoundToInt(FMath::Abs(Amount) * 100.f)), Number = FText::AsNumber(Amount);
+	switch (Type)
+	{
+	case EMMORaceTrait::HealthRegen: return FText::Format(LOCTEXT("RaceHealth", "+{0} health per second"), Number);
+	case EMMORaceTrait::ManaRegen: return FText::Format(LOCTEXT("RaceMana", "+{0} mana per second"), Number);
+	case EMMORaceTrait::Healing: return FText::Format(LOCTEXT("RaceHealing", "+{0}% healing received"), Percent);
+	case EMMORaceTrait::Experience: return FText::Format(LOCTEXT("RaceExperience", "+{0}% experience"), Percent);
+	case EMMORaceTrait::DamageTaken: return FText::Format(LOCTEXT("RaceTaken", "-{0}% damage taken"), Percent);
+	case EMMORaceTrait::ControlSeconds: return FText::Format(LOCTEXT("RaceControl", "Stuns and roots {0}% shorter"), Percent);
+	case EMMORaceTrait::Damage: break;
+	}
+	if (Weapons.IsEmpty()) { return FText::Format(LOCTEXT("RaceDamage", "+{0}% damage"), Percent); }
+	TArray<FText> Names;
+	for (const EMMOWeaponStyle Weapon : Weapons) { Names.Add(NameOfStyle(Weapon)); }
+	return FText::Format(LOCTEXT("RaceWeapon", "+{0}% damage: {1}"), Percent, FText::Join(LOCTEXT("ListComma", ", "), Names));
 }
 
 FText MMOFormatSeconds(float Seconds)
@@ -166,16 +224,16 @@ FText MMODescribeStatus(const FMMOStatusApply& S)
 	switch (S.Type)
 	{
 	case EMMOStatus::Bleed: case EMMOStatus::Burn: case EMMOStatus::Poison:
-		return FText::Format(LOCTEXT("Dot", "{0}: {1} Schaden/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
+		return FText::Format(LOCTEXT("Dot", "{0}: {1} damage/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
 	case EMMOStatus::Insight:
-		return FText::Format(LOCTEXT("ManaOverTime", "{0}: {1} Mana/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
+		return FText::Format(LOCTEXT("ManaOverTime", "{0}: {1} mana/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
 	case EMMOStatus::Regen:
-		return FText::Format(LOCTEXT("Hot", "{0}: {1} Leben/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
+		return FText::Format(LOCTEXT("Hot", "{0}: {1} health/s, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
 	case EMMOStatus::Shield:
-		return FText::Format(LOCTEXT("Absorb", "{0}: fängt {1} Schaden ab, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
+		return FText::Format(LOCTEXT("Absorb", "{0}: absorbs {1} damage, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude)), Seconds);
 	case EMMOStatus::Slow: case EMMOStatus::Might: case EMMOStatus::Swift: case EMMOStatus::Weak: case EMMOStatus::Thorns:
 	case EMMOStatus::Guard: case EMMOStatus::Vigor: case EMMOStatus::Haste: case EMMOStatus::Feeble: case EMMOStatus::Wound:
-		return FText::Format(LOCTEXT("Part", "{0}: {1} %, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude * 100.f)), Seconds);
+		return FText::Format(LOCTEXT("Part", "{0}: {1}%, {2}"), Name, FText::AsNumber(FMath::RoundToInt(S.Magnitude * 100.f)), Seconds);
 	default:
 		return FText::Format(LOCTEXT("Plain", "{0}: {1}"), Name, Seconds);
 	}

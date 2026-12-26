@@ -202,7 +202,57 @@ public:
 	FText DescribeTalent(int32 Index, int32 Rank) const;
 };
 
-/** All classes of a game. */
+/** What a race is better or worse at, all the time. */
+UENUM(BlueprintType)
+enum class EMMORaceTrait : uint8
+{
+	/** Per second. */
+	HealthRegen, ManaRegen,
+	/** An additional part, 0.1 = 10 %. Damage counts with the weapons listed, or with all if there are none. */
+	Damage, Healing, Experience,
+	/** A part less. */
+	DamageTaken, ControlSeconds
+};
+
+USTRUCT(BlueprintType)
+struct MMOMODULE_API FMMORacePassive
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") FText DisplayName;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") EMMORaceTrait Type = EMMORaceTrait::HealthRegen;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") float Amount = 1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") TArray<EMMOWeaponStyle> Weapons;
+
+	/** The numbers in words. */
+	FText Describe() const;
+};
+
+/** A people: how tall somebody is, what they begin with, what they are good at, and two abilities of their own. */
+USTRUCT(BlueprintType)
+struct MMOMODULE_API FMMORace
+{
+	GENERATED_BODY()
+
+	/** For savegames. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") FName Id;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") FText DisplayName;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") FText Description;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") uint8 Symbol = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") FLinearColor Color = FLinearColor::White;
+	/** Of the body. How somebody collides and how far they reach stays the same, so nobody is harder to hit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race", meta = (ClampMin = "0.2", ClampMax = "2")) float Scale = 1.f;
+	/** Added to what everybody begins with. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") float Health = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") float Mana = 0.f;
+	/** An additional part of the speed on foot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") float Speed = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") TArray<FMMORacePassive> Passives;
+	/** On the first bar, behind the spells of the class. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") TArray<FMMOSpell> Spells;
+};
+
+/** All classes and races of a game. */
 UCLASS(BlueprintType)
 class MMOMODULE_API UMMOClassSet : public UPrimaryDataAsset
 {
@@ -210,4 +260,5 @@ class MMOMODULE_API UMMOClassSet : public UPrimaryDataAsset
 
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Classes") TArray<TObjectPtr<UMMOClassData>> Classes;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Races") TArray<FMMORace> Races;
 };

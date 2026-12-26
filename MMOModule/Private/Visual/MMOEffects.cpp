@@ -1,6 +1,10 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Visual/MMOEffects.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/Engine.h"
+#include "IXRTrackingSystem.h"
+#include "Characters/MMOPlayerCharacter.h"
 #include "Components/DecalComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -19,6 +23,14 @@ namespace
 	/** With hundreds of players around, what is far away or too much is left out. */
 	constexpr double ViewDistance = 9000.0;
 	constexpr int32 MaxLive = 260;
+
+	void KeepClean(AActor* Actor)
+	{
+		// What is painted on the ground is not painted on whoever stands there.
+		const ACharacter* Body = Cast<ACharacter>(Actor);
+		USkeletalMeshComponent* Mesh = Body ? Body->GetMesh() : nullptr;
+		if (Mesh && Mesh->bReceivesDecals) { Mesh->SetReceivesDecals(false); }
+	}
 
 	FVector FeetOf(const AActor& Actor)
 	{
@@ -125,6 +137,14 @@ void UMMOEffectSubsystem::PlayRelease(const UMMOAbilityVisual* Visual, AActor* C
 	Flight->To = Location;
 	Flight->Start = GetWorld()->GetTimeSeconds() + Delay;
 	Flight->Seconds = FlightSeconds;
+	if (Visual->FallSeconds > 0.f)
+	{
+		Flight->Seconds = FMath::Min(Visual->FallSeconds, Delay + FlightSeconds);
+		Flight->Start = GetWorld()->GetTimeSeconds() + Delay + FlightSeconds - Flight->Seconds;
+		const FVector Back = (Caster->GetActorLocation() - Location).GetSafeNormal2D();
+		Flight->From = Location + FVector(0.0, 0.0, 2600.0) + (Back.IsZero() ? -Caster->GetActorForwardVector() : Back).RotateAngleAxis(55.0, FVector::UpVector) * 1500.0;
+		Flight->bFromGiven = true;
+	}
 	Flight->Radius = Radius;
 	Flight->bArea = bWithArea;
 	Flights.Add(Flight);
@@ -155,6 +175,9 @@ void UMMOEffectSubsystem::PlayShot(const UMMOAbilityVisual* Visual, AActor* Cast
 void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase Phase, AActor* Anchor, const FVector& Location, const FRotator& Facing,
 	float Seconds, float Radius, const TSharedPtr<FFlight>& Flight, FName Key, const FLinearColor& Tint)
 {
+	KeepClean(Anchor);
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(Anchor);
+	const float Body = Player ? Player->GetBodyScale() : 1.f;
 	for (const FMMOEffectLayer& Layer : Visual.Layers)
 	{
 		if (Layer.Phase != Phase || Live.Num() >= MaxLive) { continue; }
@@ -170,6 +193,15 @@ void UMMOEffectSubsystem::Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase P
 		Item.Seconds = FMath::Max(0.02f, Seconds > 0.f ? Seconds - Layer.Delay : Layer.Duration);
 		Item.Radius = Layer.bAbilityRadius && Radius > 0.f ? Radius : Layer.DecalRadius;
 		Item.Key = Key;
+		if (Body != 1.f && Layer.Mesh && Layer.EndScale.GetMax() < 4.0)
+		{
+			// Drawn for a human. What goes far beyond the body keeps its size.
+			const float Size = FMath::Max(0.5f, Body);
+			Item.Layer.StartScale *= Size;
+			Item.Layer.EndScale *= Size;
+			if (Layer.Socket.IsNone()) { Item.Layer.Offset = FVector(Layer.Offset.X * Size, Layer.Offset.Y * Size, Player->ScaleHeight(Layer.Offset.Z)); }
+		}
+		if (Layer.bRandomTurn) { Item.Layer.Rotation.Yaw += FMath::FRandRange(0.f, 360.f); }
 		if (Layer.bAbilityRadius && Radius > 0.f && Layer.Mesh)
 		{
 			Item.Layer.StartScale *= Radius / 50.f;
@@ -275,6 +307,7 @@ void UMMOEffectSubsystem::Show(FLive& Item)
 			Item.Niagara = Niagara;
 		}
 	}
+	if (Layer.Shake > 0.f) { UMMOCameraShake::Hit(*GetWorld(), At.GetLocation(), Layer.Shake); }
 	if (Layer.Sound) { UGameplayStatics::PlaySoundAtLocation(this, Layer.Sound, At.GetLocation()); }
 }
 
@@ -330,19 +363,48 @@ void UMMOEffectSubsystem::Place(FLive& Item, float Age)
 	}
 	if (Item.Decal.IsValid())
 	{
-		Item.Decal->SetWorldTransform(FTransform(FRotator(-90.f, Item.Facing.Yaw + Layer.Spin.Yaw * Alive, 0.f), Location));
+		Item.Decal->SetWorldTransform(FTransform(FRotator(-90.f, Item.Facing.Yaw + Layer.Rotation.Yaw + Layer.Spin.Yaw * Alive, 0.f), Location));
 	}
 	if (Item.Light.IsValid())
 	{
 		Item.Light->SetWorldLocation(Location);
 		const bool bSteady = Layer.Phase == EMMOEffectPhase::Cast || Layer.Phase == EMMOEffectPhase::Flight;
-		Item.Light->SetIntensity(Layer.LightIntensity * (bSteady ? FMath::Min(1.f, Alive * 5.f) : FMath::Square(1.f - Age)));
+		const float Flicker = 1.f + 0.14f * FMath::Sin(Alive * 41.f) * FMath::Sin(Alive * 17.f + 1.f);
+		Item.Light->SetIntensity(Layer.LightIntensity * Flicker * (bSteady ? FMath::Min(1.f, Alive * 5.f) : FMath::Square(1.f - Age)));
 	}
 	if (Item.Niagara.IsValid()) { Item.Niagara->SetWorldLocationAndRotation(Location, Rotation); }
 	for (const TWeakObjectPtr<UMaterialInstanceDynamic>& Material : Item.Materials)
 	{
 		if (Material.IsValid()) { Material->SetScalarParameterValue(TEXT("Age"), Age); }
 	}
+}
+
+static TAutoConsoleVariable<float> CVarCameraShake(TEXT("MMO.CameraShake"), 1.f, TEXT("How strongly impacts shake the camera. 0 turns it off."));
+
+void UMMOCameraShake::Hit(const UWorld& World, const FVector& Location, float NewStrength)
+{
+	APlayerController* PC = World.GetFirstPlayerController();
+	APlayerCameraManager* Camera = PC && PC->IsLocalController() ? PC->PlayerCameraManager.Get() : nullptr;
+	if (!Camera || (GEngine->XRSystem.IsValid() && GEngine->XRSystem->IsHeadTrackingAllowed())) { return; }
+	const APawn* Pawn = PC->GetPawn();
+	const double Away = FVector::Dist(Pawn ? Pawn->GetActorLocation() : Camera->GetCameraLocation(), Location);
+	const float Felt = NewStrength * CVarCameraShake.GetValueOnGameThread() * FMath::Square(1.f - FMath::Clamp(float(Away) / 2500.f, 0.f, 1.f));
+	if (Felt < 0.2f) { return; }
+	UMMOCameraShake* Shake = Cast<UMMOCameraShake>(Camera->FindCameraModifierByClass(StaticClass()));
+	if (!Shake) { Shake = Cast<UMMOCameraShake>(Camera->AddNewCameraModifier(StaticClass())); }
+	if (Shake) { Shake->Strength = FMath::Min(30.f, FMath::Max(Shake->Strength, Felt)); }
+}
+
+bool UMMOCameraShake::ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV)
+{
+	if (Strength < 0.05f) { Strength = 0.f; return false; }
+	Time += DeltaTime;
+	const FVector Off(0.0, FMath::PerlinNoise1D(Time * 17.f) * Strength, FMath::PerlinNoise1D(Time * 19.f + 50.f) * Strength);
+	InOutPOV.Location += InOutPOV.Rotation.RotateVector(Off);
+	InOutPOV.Rotation.Roll += FMath::PerlinNoise1D(Time * 13.f + 90.f) * Strength * 0.07f;
+	InOutPOV.Rotation.Pitch += FMath::PerlinNoise1D(Time * 15.f + 130.f) * Strength * 0.05f;
+	Strength *= FMath::Exp(-7.f * DeltaTime);
+	return false;
 }
 
 void UMMOEffectSubsystem::Tick(float DeltaTime)

@@ -42,26 +42,26 @@ const FMMOStatusInfo& MMOGetStatusInfo(EMMOStatus Status)
 {
 	static const FMMOStatusInfo Infos[int32(EMMOStatus::Count)] =
 	{
-		{ NSLOCTEXT("MMO", "StatusStun", "Betäubt"), uint8(EMMOIcon::Stun), FLinearColor(1.f, 0.85f, 0.2f), true },
-		{ NSLOCTEXT("MMO", "StatusSleep", "Schläft"), uint8(EMMOIcon::Sleep), FLinearColor(0.6f, 0.55f, 1.f), true },
-		{ NSLOCTEXT("MMO", "StatusRoot", "Festgehalten"), uint8(EMMOIcon::Root), FLinearColor(0.45f, 0.75f, 1.f), true },
-		{ NSLOCTEXT("MMO", "StatusSlow", "Verlangsamt"), uint8(EMMOIcon::Slow), FLinearColor(0.4f, 0.65f, 0.9f), true },
-		{ NSLOCTEXT("MMO", "StatusBleed", "Blutet"), uint8(EMMOIcon::Blood), FLinearColor(0.95f, 0.05f, 0.05f), true },
-		{ NSLOCTEXT("MMO", "StatusBurn", "Brennt"), uint8(EMMOIcon::Flame), FLinearColor(1.f, 0.4f, 0.05f), true },
-		{ NSLOCTEXT("MMO", "StatusPoison", "Vergiftet"), uint8(EMMOIcon::Poison), FLinearColor(0.35f, 0.9f, 0.1f), true },
-		{ NSLOCTEXT("MMO", "StatusRegen", "Erneuerung"), uint8(EMMOIcon::Leaf), FLinearColor(0.3f, 1.f, 0.45f), false },
-		{ NSLOCTEXT("MMO", "StatusShield", "Schutzschild"), uint8(EMMOIcon::Bubble), FLinearColor(0.5f, 0.8f, 1.f), false },
-		{ NSLOCTEXT("MMO", "StatusMight", "Gestärkt"), uint8(EMMOIcon::Might), FLinearColor(1.f, 0.55f, 0.15f), false },
-		{ NSLOCTEXT("MMO", "StatusSwift", "Beschleunigt"), uint8(EMMOIcon::Swift), FLinearColor(0.7f, 1.f, 0.9f), false },
-		{ NSLOCTEXT("MMO", "StatusWeak", "Verwundbar"), uint8(EMMOIcon::Mark), FLinearColor(0.85f, 0.35f, 0.75f), true },
-		{ NSLOCTEXT("MMO", "StatusThorns", "Dornen"), uint8(EMMOIcon::Thorns), FLinearColor(0.8f, 0.7f, 0.45f), false },
-		{ NSLOCTEXT("MMO", "StatusTaunt", "Verspottet"), uint8(EMMOIcon::Shout), FLinearColor(1.f, 0.5f, 0.2f), true },
-		{ NSLOCTEXT("MMO", "StatusGuard", "Gepanzert"), uint8(EMMOIcon::Guard), FLinearColor(0.45f, 0.65f, 1.f), false },
-		{ NSLOCTEXT("MMO", "StatusVigor", "Lebenskraft"), uint8(EMMOIcon::Vigor), FLinearColor(1.f, 0.25f, 0.3f), false },
-		{ NSLOCTEXT("MMO", "StatusInsight", "Klarheit"), uint8(EMMOIcon::Insight), FLinearColor(0.35f, 0.6f, 1.f), false },
-		{ NSLOCTEXT("MMO", "StatusHaste", "Eile"), uint8(EMMOIcon::Haste), FLinearColor(1.f, 0.9f, 0.35f), false },
-		{ NSLOCTEXT("MMO", "StatusFeeble", "Geschwächt"), uint8(EMMOIcon::Feeble), FLinearColor(0.75f, 0.5f, 0.35f), true },
-		{ NSLOCTEXT("MMO", "StatusWound", "Wunde"), uint8(EMMOIcon::Wound), FLinearColor(0.8f, 0.1f, 0.25f), true },
+		{ NSLOCTEXT("MMO", "StatusStun", "Stunned"), uint8(EMMOIcon::Stun), FLinearColor(1.f, 0.85f, 0.2f), true },
+		{ NSLOCTEXT("MMO", "StatusSleep", "Asleep"), uint8(EMMOIcon::Sleep), FLinearColor(0.6f, 0.55f, 1.f), true },
+		{ NSLOCTEXT("MMO", "StatusRoot", "Rooted"), uint8(EMMOIcon::Root), FLinearColor(0.45f, 0.75f, 1.f), true },
+		{ NSLOCTEXT("MMO", "StatusSlow", "Slowed"), uint8(EMMOIcon::Slow), FLinearColor(0.4f, 0.65f, 0.9f), true },
+		{ NSLOCTEXT("MMO", "StatusBleed", "Bleeding"), uint8(EMMOIcon::Blood), FLinearColor(0.95f, 0.05f, 0.05f), true },
+		{ NSLOCTEXT("MMO", "StatusBurn", "Burning"), uint8(EMMOIcon::Flame), FLinearColor(1.f, 0.4f, 0.05f), true },
+		{ NSLOCTEXT("MMO", "StatusPoison", "Poisoned"), uint8(EMMOIcon::Poison), FLinearColor(0.35f, 0.9f, 0.1f), true },
+		{ NSLOCTEXT("MMO", "StatusRegen", "Renewal"), uint8(EMMOIcon::Leaf), FLinearColor(0.3f, 1.f, 0.45f), false },
+		{ NSLOCTEXT("MMO", "StatusShield", "Shielded"), uint8(EMMOIcon::Bubble), FLinearColor(0.5f, 0.8f, 1.f), false },
+		{ NSLOCTEXT("MMO", "StatusMight", "Strengthened"), uint8(EMMOIcon::Might), FLinearColor(1.f, 0.55f, 0.15f), false },
+		{ NSLOCTEXT("MMO", "StatusSwift", "Swift"), uint8(EMMOIcon::Swift), FLinearColor(0.7f, 1.f, 0.9f), false },
+		{ NSLOCTEXT("MMO", "StatusWeak", "Vulnerable"), uint8(EMMOIcon::Mark), FLinearColor(0.85f, 0.35f, 0.75f), true },
+		{ NSLOCTEXT("MMO", "StatusThorns", "Thorns"), uint8(EMMOIcon::Thorns), FLinearColor(0.8f, 0.7f, 0.45f), false },
+		{ NSLOCTEXT("MMO", "StatusTaunt", "Taunted"), uint8(EMMOIcon::Shout), FLinearColor(1.f, 0.5f, 0.2f), true },
+		{ NSLOCTEXT("MMO", "StatusGuard", "Armored"), uint8(EMMOIcon::Guard), FLinearColor(0.45f, 0.65f, 1.f), false },
+		{ NSLOCTEXT("MMO", "StatusVigor", "Vigor"), uint8(EMMOIcon::Vigor), FLinearColor(1.f, 0.25f, 0.3f), false },
+		{ NSLOCTEXT("MMO", "StatusInsight", "Clarity"), uint8(EMMOIcon::Insight), FLinearColor(0.35f, 0.6f, 1.f), false },
+		{ NSLOCTEXT("MMO", "StatusHaste", "Haste"), uint8(EMMOIcon::Haste), FLinearColor(1.f, 0.9f, 0.35f), false },
+		{ NSLOCTEXT("MMO", "StatusFeeble", "Enfeebled"), uint8(EMMOIcon::Feeble), FLinearColor(0.75f, 0.5f, 0.35f), true },
+		{ NSLOCTEXT("MMO", "StatusWound", "Wounded"), uint8(EMMOIcon::Wound), FLinearColor(0.8f, 0.1f, 0.25f), true },
 	};
 	return Infos[FMath::Clamp(int32(Status), 0, int32(EMMOStatus::Count) - 1)];
 }
@@ -165,6 +165,7 @@ bool UMMOStatusComponent::Add(const FMMOStatusApply& Status, AActor* Instigator)
 		if (bImmuneToControl) { return false; }
 		const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(Unit);
 		if (Player && Status.Type == EMMOStatus::Taunt) { return false; } // nobody takes a player's will away
+		if (Player) { Seconds *= 1.f - FMath::Clamp(Player->GetRaceTrait(EMMORaceTrait::ControlSeconds), 0.f, 0.9f); }
 		if (Player && DiminishingSeconds > 0.f)
 		{
 			FFatigue& Tired = Fatigue.FindOrAdd(Status.Type);

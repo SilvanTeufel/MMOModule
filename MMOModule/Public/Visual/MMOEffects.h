@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "Camera/CameraModifier.h"
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Items/MMOItemTypes.h"
@@ -62,6 +63,9 @@ struct MMOMODULE_API FMMOEffectLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Light", meta = (ClampMin = "0")) float LightIntensity = 0.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Light", meta = (Units = "cm")) float LightRadius = 400.f;
 
+	/** How far the camera is thrown about when this happens right beside it, in cm. Fades within 25 m. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Camera", meta = (ClampMin = "0", Units = "cm")) float Shake = 0.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Sound") TObjectPtr<USoundBase> Sound;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FLinearColor Color = FLinearColor::White;
@@ -71,6 +75,8 @@ struct MMOMODULE_API FMMOEffectLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FRotator Rotation = FRotator::ZeroRotator;
 	/** Degrees per second. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FRotator Spin = FRotator::ZeroRotator;
+	/** Turned to a different side every time, so that no two look the same. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bRandomTurn = false;
 	/** Bone or socket for Cast and Release. Empty: the middle of the body. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FName Socket;
 	/** Keep following caster, missile or target. Otherwise it stays where it began. */
@@ -89,6 +95,8 @@ class MMOMODULE_API UMMOAbilityVisual : public UDataAsset
 public:
 	/** Played when the ability goes off. A weapon that is not listed uses the entry for Unarmed. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Montage") TMap<EMMOWeaponStyle, TObjectPtr<UAnimMontage>> Montages;
+	/** Follow one after the other when the same ability goes off several times in a row, after the one in Montages. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Montage") TArray<TObjectPtr<UAnimMontage>> Combo;
 	/** Loops while the ability is being cast. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Montage") TMap<EMMOWeaponStyle, TObjectPtr<UAnimMontage>> CastMontages;
 
@@ -98,8 +106,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Effects") FName MuzzleSocket = TEXT("hand_r");
 	/** How high the missile rises above the straight line, as a part of the distance. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Effects") float Arc = 0.f;
+	/** Comes down from the sky within this many seconds before it strikes, instead of flying from the caster. 0 = flies. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effects", meta = (ClampMin = "0", Units = "s")) float FallSeconds = 0.f;
 
 	static UAnimMontage* Find(const TMap<EMMOWeaponStyle, TObjectPtr<UAnimMontage>>& Map, EMMOWeaponStyle Style);
+};
+
+/** Throws the camera about for a moment. Never in a headset, and not at all with MMO.CameraShake 0. */
+UCLASS()
+class MMOMODULE_API UMMOCameraShake : public UCameraModifier
+{
+	GENERATED_BODY()
+
+public:
+	static void Hit(const UWorld& World, const FVector& Location, float Strength);
+	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
+	float GetStrength() const { return Strength; }
+
+private:
+	float Strength = 0.f;
+	float Time = 0.f;
 };
 
 /** Shows UMMOAbilityVisual layers on clients. Components are reused, and nothing here has any effect on the game. */

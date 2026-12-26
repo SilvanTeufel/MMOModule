@@ -52,7 +52,7 @@ void UMMOProgressionComponent::GrantXP(int32 Amount)
 	}
 
 	AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
-	CurrentXP += Amount;
+	CurrentXP += Player ? FMath::RoundToInt(Amount * (1.f + Player->GetRaceTrait(EMMORaceTrait::Experience))) : Amount;
 
 	int32 Guard = 0;
 	while (CurrentXP >= XPToNext && Guard++ < 100)
