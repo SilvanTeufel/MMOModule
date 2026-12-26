@@ -273,6 +273,23 @@ MMO_CLASS_TEST(Rules)
 MMO_CLASS_TEST(Races)
 #undef MMO_CLASS_TEST
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayBody, "MMOModule.Play.Body", Flags)
+bool FMMOPlayBody::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Body"), 120.0); }
+
+/** Level 1 against every kind of mob, and whether every attack hits. */
+#define MMO_FIGHT_TEST(Name) \
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayFight##Name, "MMOModule.Play.Fight." #Name, Flags) \
+	bool FMMOPlayFight##Name::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Fight balance hits " #Name), 420.0); }
+MMO_FIGHT_TEST(Sword)
+MMO_FIGHT_TEST(Mage)
+MMO_FIGHT_TEST(Bow)
+MMO_FIGHT_TEST(Gun)
+MMO_FIGHT_TEST(Shield)
+MMO_FIGHT_TEST(Dagger)
+MMO_FIGHT_TEST(Healer)
+MMO_FIGHT_TEST(Values)
+#undef MMO_FIGHT_TEST
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayCharacters, "MMOModule.Play.Characters", Flags)
 bool FMMOPlayCharacters::RunTest(const FString&)
 {
