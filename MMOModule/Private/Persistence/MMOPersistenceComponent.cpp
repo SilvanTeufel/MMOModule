@@ -94,7 +94,7 @@ void UMMOPersistenceComponent::TakeOver()
 		Other->bReplaced = true;
 		AGameModeBase* Mode = GetWorld()->GetAuthGameMode();
 		APlayerController* Old = Cast<APlayerController>(It->GetController());
-		if (Mode && Mode->GameSession && Old && !Old->IsLocalController()) { Mode->GameSession->KickPlayer(Old, NSLOCTEXT("MMO", "LoggedInElsewhere", "Dein Charakter wurde woanders angemeldet.")); }
+		if (Mode && Mode->GameSession && Old && !Old->IsLocalController()) { Mode->GameSession->KickPlayer(Old, NSLOCTEXT("MMO", "LoggedInElsewhere", "Your character was logged in elsewhere.")); }
 	}
 }
 
@@ -278,7 +278,8 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 		Out.TalentRanks = Tal->GetRanksSnapshot();
 		Out.TalentSpecs = Tal->GetSpecsSnapshot();
 	}
-	if (const UMMOClassComponent* Classes = Character->GetClasses()) { Classes->Save(Out.ClassTalents); }
+	if (const UMMOClassComponent* Classes = Character->GetClasses()) { Classes->Save(Out.ClassTalents); Out.ClassId = Classes->GetChosenClass(); }
+	Out.RaceId = Character->GetRace() ? Character->GetRace()->Id : FName();
 	if (const UMMOStatusComponent* Status = Character->GetStatus()) { Status->SaveLong(Out.Buffs); }
 	if (const UWeaponComponent* Wallet = Character->GetWeaponComponent())
 	{
@@ -309,6 +310,8 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 	{
 		Prog->RestoreState(State.Attributes.Level, State.Attributes.Experience);
 	}
+	Character->SetRace(State.RaceId);
+	if (UMMOClassComponent* Classes = Character->GetClasses()) { Classes->ChooseClass(State.ClassId); } // before the weapon, which has to suit it
 	if (UMMOInventoryComponent* Inv = Character->GetInventory())
 	{
 		Inv->RestoreState(State.EquippedItemIds, State.BagItemIds);
@@ -438,6 +441,8 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 	else
 	{
 		UE_LOG(LogMMO, Log, TEXT("Persistence: no prior save — starting a fresh character."));
+		const FMMOCharacterEntry* Fresh = Roster.Find(CharacterId);
+		if (Fresh && Character && Character->GetClasses()) { Character->GetClasses()->ChooseClass(Fresh->ClassId); Character->SetRace(Fresh->RaceId); }
 		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); }
 	}
 
@@ -532,6 +537,8 @@ void UMMOPersistenceComponent::UpdateRoster(bool bWrite)
 	if (State) { Entry->Name = State->CharacterName.IsEmpty() ? State->GetPlayerName().Left(16) : State->CharacterName; }
 	Entry->Level = Character->GetProgression() ? Character->GetProgression()->Level : 1;
 	Entry->ClassIndex = Character->GetClasses() ? Character->GetClasses()->GetCurrentIndex() : INDEX_NONE;
+	Entry->ClassId = Character->GetClasses() ? Character->GetClasses()->GetChosenClass() : FName();
+	Entry->RaceId = Character->GetRace() ? Character->GetRace()->Id : FName();
 	Entry->MapName = MapOf(this);
 	Entry->PlayedAt = FDateTime::UtcNow();
 	Roster.Chosen = CharacterId;
@@ -548,10 +555,10 @@ void UMMOPersistenceComponent::UpdateRoster(bool bWrite)
 
 FText UMMOPersistenceComponent::WhyStay() const
 {
-	if (!Character || IsSwitchedOff() || !PlayingId.IsValid() || Roster.Characters.IsEmpty()) { return NSLOCTEXT("MMO", "RosterOff", "Hier werden keine Charaktere gespeichert."); }
-	if (Character->GetInstance()) { return NSLOCTEXT("MMO", "RosterInstance", "Verlasse zuerst den Dungeon oder die Arena."); }
-	if (Character->GetSyncedTimeSeconds() - Character->GetLastFightTime() < 6.f || (Character->GetDuel() && Character->GetDuel()->IsDueling())) { return NSLOCTEXT("MMO", "RosterFight", "Nicht während eines Kampfes."); }
-	if (Character->GetTrade() && Character->GetTrade()->IsTrading()) { return NSLOCTEXT("MMO", "RosterTrade", "Beende zuerst den Handel."); }
+	if (!Character || IsSwitchedOff() || !PlayingId.IsValid() || Roster.Characters.IsEmpty()) { return NSLOCTEXT("MMO", "RosterOff", "No characters are saved here."); }
+	if (Character->GetInstance()) { return NSLOCTEXT("MMO", "RosterInstance", "Leave the dungeon or arena first."); }
+	if (Character->GetSyncedTimeSeconds() - Character->GetLastFightTime() < 6.f || (Character->GetDuel() && Character->GetDuel()->IsDueling())) { return NSLOCTEXT("MMO", "RosterFight", "Not during a fight."); }
+	if (Character->GetTrade() && Character->GetTrade()->IsTrading()) { return NSLOCTEXT("MMO", "RosterTrade", "Finish the trade first."); }
 	return FText();
 }
 
@@ -590,18 +597,24 @@ void UMMOPersistenceComponent::Server_PlayCharacter_Implementation(const FGuid& 
 	if (bLoaded && !bReplaced && Id != CharacterId && Roster.Find(Id)) { Reenter(Id); }
 }
 
-void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString& Name)
+void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString& Name, FName ClassId, FName RaceId)
 {
 	const FString Clean = FMMORoster::CleanName(Name);
 	FText Why = WhyStay();
-	if (Why.IsEmpty() && Clean.IsEmpty()) { Why = NSLOCTEXT("MMO", "RosterName", "Ein Name hat 3 bis 16 Buchstaben."); }
-	if (Why.IsEmpty() && Roster.IsNameTaken(Clean)) { Why = NSLOCTEXT("MMO", "RosterTaken", "So heißt schon einer deiner Charaktere."); }
-	if (Why.IsEmpty() && Roster.Characters.Num() >= FMMORoster::MaxCharacters) { Why = NSLOCTEXT("MMO", "RosterFull", "Mehr Charaktere passen nicht."); }
+	if (Why.IsEmpty() && Clean.IsEmpty()) { Why = NSLOCTEXT("MMO", "RosterName", "A name has 3 to 16 letters."); }
+	if (Why.IsEmpty() && Roster.IsNameTaken(Clean)) { Why = NSLOCTEXT("MMO", "RosterTaken", "One of your characters already has this name."); }
+	if (Why.IsEmpty() && Roster.Characters.Num() >= FMMORoster::MaxCharacters) { Why = NSLOCTEXT("MMO", "RosterFull", "You cannot have more characters."); }
+	const UMMOClassComponent* Classes = Character ? Character->GetClasses() : nullptr;
+	const int32 Class = Classes ? Classes->FindClass(ClassId) : INDEX_NONE;
+	if (Why.IsEmpty() && Classes && Classes->NumClasses() > 0 && Class == INDEX_NONE) { Why = NSLOCTEXT("MMO", "RosterClass", "Choose a class first."); }
 	if (!Why.IsEmpty()) { Client_Refused(Why); return; }
 	if (!bLoaded || bReplaced) { return; }
 	FMMOCharacterEntry& Entry = Roster.Characters.AddDefaulted_GetRef();
 	Entry.Id = FGuid::NewGuid();
 	Entry.Name = Clean;
+	Entry.ClassId = Class != INDEX_NONE ? ClassId : FName();
+	Entry.ClassIndex = Class;
+	Entry.RaceId = Classes && Classes->ClassSet && Classes->ClassSet->Races.ContainsByPredicate([RaceId](const FMMORace& One) { return One.Id == RaceId; }) ? RaceId : FName();
 	Entry.MapName = MapOf(this);
 	Entry.PlayedAt = FDateTime::UtcNow();
 	Reenter(FGuid(Entry.Id));
@@ -620,7 +633,7 @@ void UMMOPersistenceComponent::Server_RenameCharacter_Implementation(const FStri
 	const FString Clean = FMMORoster::CleanName(Name);
 	FMMOCharacterEntry* Entry = Roster.Find(CharacterId);
 	if (!bLoaded || bReplaced || !Entry) { return; }
-	if (Clean.IsEmpty() || (Roster.IsNameTaken(Clean) && !Entry->Name.Equals(Clean, ESearchCase::IgnoreCase))) { Client_Refused(NSLOCTEXT("MMO", "RosterBadName", "Dieser Name geht nicht.")); return; }
+	if (Clean.IsEmpty() || (Roster.IsNameTaken(Clean) && !Entry->Name.Equals(Clean, ESearchCase::IgnoreCase))) { Client_Refused(NSLOCTEXT("MMO", "RosterBadName", "This name is not allowed.")); return; }
 	ShowName(Clean);
 	SaveNow();
 }

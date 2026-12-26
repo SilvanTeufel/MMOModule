@@ -17,6 +17,9 @@ struct MMOMODULE_API FMMOCharacterEntry
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") int32 Level = 1;
 	/** Index of the class, -1 = none. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") int32 ClassIndex = INDEX_NONE;
+	/** Chosen at creation, see UMMOClassComponent::ChooseClass. None in characters from before there was a choice. */
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName ClassId;
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName RaceId;
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName MapName;
 	/** UTC. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FDateTime PlayedAt;

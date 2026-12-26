@@ -43,6 +43,8 @@ public:
 	static TArray<FString> FindBackups(const FString& Slot);
 	/** Puts a backup in the place of the current file, which becomes a backup itself. The character must not be online. */
 	static bool RestoreBackup(const FString& Slot, const FString& File);
+	/** Files written before the checksum moved to the end. Must run before a map opens: RTSUnitTemplate reads every .sav then. */
+	static void ConvertOldFiles();
 	/** Waits until everything is on disk. */
 	static void Flush();
 };

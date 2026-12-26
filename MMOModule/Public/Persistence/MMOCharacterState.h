@@ -72,6 +72,10 @@ struct MMOMODULE_API FMMOCharacterState
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<uint8> TalentRanks;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOTalentSpec> TalentSpecs;
 
+	/** Chosen at creation. None: the weapon decides. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName ClassId;
+	/** See FMMORace. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName RaceId;
 	/** Points in the classes, "Mage.Embers" -> rank. See UMMOClassComponent::Save. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TMap<FName, int32> ClassTalents;
 

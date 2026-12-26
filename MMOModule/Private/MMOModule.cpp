@@ -9,6 +9,9 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "Mass/UnitMassTag.h"
+#include "Engine/World.h"
+#include "GameStates/MMOZoneGameState.h"
+#include "TimerManager.h"
 
 #define LOCTEXT_NAMESPACE "FMMOModule"
 
@@ -54,12 +57,27 @@ void FMMOModule::OnMassArchetypeBuilding(AActor* Owner, TArray<const UScriptStru
 	UE_LOG(LogMMO, Log, TEXT("Extended Mass archetype for %s: added MMO locomotion, removed FUnitMassTag."), *Owner->GetName());
 }
 
+namespace
+{
+	/**
+	 * The timers live in the game instance and outlast a level. AUnitBase::ScheduleDelayedNavigationUpdate of the
+	 * RTSUnitTemplate asks for the next tick with nothing but a raw pointer to the unit: if the level changes in
+	 * between, that call goes to a unit that no longer exists. While everything is still there, whatever is due is done.
+	 */
+	void FinishTimersOfLevel(UWorld* World)
+	{
+		if (World && World->IsGameWorld() && World->GetGameState<AMMOZoneGameState>()) { World->GetTimerManager().Tick(0.001f); }
+	}
+}
+
 void FMMOModule::StartupModule()
 {
+	TearDownHandle = FWorldDelegates::OnWorldBeginTearDown.AddStatic(&FinishTimersOfLevel);
 	ArchetypeBuildingHandle =
 		UMassActorBindingComponent::OnMassArchetypeBuilding.AddStatic(&FMMOModule::OnMassArchetypeBuilding);
 
 	UMMOReplicationGraph::RegisterFactory();
+	UMMOSaveGamePersistence::ConvertOldFiles();
 	FCoreDelegates::OnEnginePreExit.AddStatic(&UMMOSaveGamePersistence::Flush); // the last saves are written on another thread
 
 	UE_LOG(LogMMO, Log, TEXT("MMOModule started."));
@@ -68,6 +86,7 @@ void FMMOModule::StartupModule()
 void FMMOModule::ShutdownModule()
 {
 	UMMOReplicationGraph::UnregisterFactory();
+	FWorldDelegates::OnWorldBeginTearDown.Remove(TearDownHandle);
 	if (ArchetypeBuildingHandle.IsValid())
 	{
 		UMassActorBindingComponent::OnMassArchetypeBuilding.Remove(ArchetypeBuildingHandle);
