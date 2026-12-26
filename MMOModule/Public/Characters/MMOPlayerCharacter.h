@@ -173,6 +173,10 @@ public:
 	class UMMOGroupFinderComponent* GetGroupFinder() const { return GroupFinder; }
 	/** Potions, food and elixirs. */
 	class UMMOSupplyComponent* GetSupplies() const { return Supplies; }
+	class UMMOProfessionComponent* GetProfessions() const { return Professions; }
+	class UMMOAuctionComponent* GetAuction() const { return Auction; }
+	/** Of the character, or of the actor while there is none. */
+	FString GetShownName() const;
 	/** The server's clock, on every machine. */
 	float GetSyncedTimeSeconds() const;
 	/** Server time of the last blow given or taken. Only the server knows it. */
@@ -801,9 +805,11 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOGroupFinderComponent> GroupFinder;
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOSupplyComponent> Supplies;
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOOrbComponent> Orbs;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOProfessionComponent> Professions;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOAuctionComponent> Auction;
 
 	void GatherPublicComponents();
-	static constexpr int32 NumQuietComponents = 9;
+	static constexpr int32 NumQuietComponents = 10;
 	double ShownUntil[NumQuietComponents] = {};
 	uint64 PublicFrame = MAX_uint64;
 	TArray<UActorComponent*, TInlineAllocator<24>> PublicComponents; // used in the frame that gathers it

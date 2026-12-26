@@ -184,6 +184,8 @@ private:
 
 	/** Where the character faces. The camera looks along it, plus the orbit while the mouse turns it. */
 	float Heading = 0.f;
+	/** Turns the body, not the camera. */
+	void FaceTo(const FVector& Where);
 	float Orbit = 0.f;
 	float ViewPitch = -14.f;
 	FRotator LastView = FRotator(-1000.f, 0.f, 0.f);

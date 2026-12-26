@@ -148,7 +148,7 @@ void AMMOHUD::DrawMapView(AMMOPlayerCharacter* Player, const FMMOMapView& View, 
 	}
 	for (TActorIterator<AMMOPortal> It(GetWorld()); It; ++It)
 	{
-		Mark(It->GetActorLocation(), It->Kind == EMMOPortalKind::Arena ? EMMOIcon::Duel : It->Kind == EMMOPortalKind::Exit ? EMMOIcon::Quit : It->Kind == EMMOPortalKind::Guild ? EMMOIcon::Shield : It->Kind == EMMOPortalKind::GroupBoard ? EMMOIcon::Party : EMMOIcon::Skull, Big, FLinearColor(0.75f, 0.5f, 1.f), It->DisplayName.ToString(), false, 1);
+		Mark(It->GetActorLocation(), It->Kind == EMMOPortalKind::Arena ? EMMOIcon::Duel : It->Kind == EMMOPortalKind::Exit ? EMMOIcon::Quit : It->Kind == EMMOPortalKind::Guild ? EMMOIcon::Shield : It->Kind == EMMOPortalKind::GroupBoard ? EMMOIcon::Party : It->Kind == EMMOPortalKind::Auction ? EMMOIcon::Coin : It->Kind == EMMOPortalKind::Trainer ? EMMOIcon::Gear : EMMOIcon::Skull, Big, FLinearColor(0.75f, 0.5f, 1.f), It->DisplayName.ToString(), false, 1);
 	}
 	for (TActorIterator<AMMOVendor> It(GetWorld()); It; ++It) { Mark(It->GetActorLocation(), It->bContractBoard ? EMMOIcon::Scroll : EMMOIcon::Coin, Big * 0.8f, FLinearColor(1.f, 0.82f, 0.3f), FString()); }
 

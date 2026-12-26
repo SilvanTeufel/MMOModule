@@ -50,6 +50,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
 	TObjectPtr<UDataTable> ItemTable;
 
+	/** FMMOItemSet, for FMMOItemDef::SetId. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
+	TObjectPtr<UDataTable> SetTable;
+
 	/** Bag slots before any belt bonus. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Inventory")
 	int32 BaseBagSlots = 30;
@@ -138,6 +142,23 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MMO|Inventory")
 	int32 CountInBag(FName ItemId) const;
 
+	/** Server: all of it or nothing, into the bag, onto the supply bar or to the materials. */
+	bool Give(FName ItemId, int32 Count, FText& OutWhy);
+	/** Server: the one at this place, if it still is what the client saw there. */
+	bool TakeFromBag(int32 BagIndex, FName ItemId);
+
+	/** Whether class and level allow to wear it. */
+	bool SuitsClass(const FMMOItemDef& Item) const;
+	int32 GetNeededLevel(const FMMOItemDef& Item) const;
+
+	const struct FMMOItemSet* FindSet(FName SetId) const;
+	/** How many pieces of a set are worn. */
+	int32 CountWorn(FName SetId) const;
+	/** Share of additional damage and healing from the sets that are worn. */
+	float GetSetPower() const { return SetPower; }
+	/** Server: every set of the class of this player into the bag, to try them out. */
+	void GiveClassSets();
+
 	/** Server: remove up to Count of ItemId from the bag; returns how many were removed. */
 	int32 RemoveFromBag(FName ItemId, int32 Count);
 
@@ -224,6 +245,9 @@ private:
 	FMMOItemDef LookupItem(FName ItemId) const;
 	void ApplyStats(const FMMOItemDef& Item, bool bAdd);
 	void RebuildVisuals();
+	/** Server: health and mana of the sets follow what is worn. */
+	void RefreshSetBonus();
+	float SetHealth = 0.f, SetMana = 0.f, SetPower = 0.f;
 	USkeletalMeshComponent* GetCharacterMesh() const;
 
 	/** Ensure EquippedIds is sized to hold every slot. */

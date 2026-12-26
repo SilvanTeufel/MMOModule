@@ -51,6 +51,7 @@ const FMMOCommandInfo& FMMOControls::Info(EMMOCommand Command)
 		{ TEXT("Duel"), NSLOCTEXT("MMOHUD", "ChallengeToADuel", "Challenge to a duel"), EKeys::G },
 		{ TEXT("SwitchBar"), NSLOCTEXT("MMOHUD", "SwitchAbilityBar", "Switch ability bar"), EKeys::X },
 		{ TEXT("Map"), NSLOCTEXT("MMOHUD", "Map", "Map"), EKeys::M },
+		{ TEXT("Professions"), NSLOCTEXT("MMOHUD", "Profession", "Profession"), EKeys::L },
 	};
 	static_assert(UE_ARRAY_COUNT(Table) == int32(EMMOCommand::Count));
 	static const FMMOCommandInfo Nothing = { TEXT("None"), FText(), FKey() };

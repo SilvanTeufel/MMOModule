@@ -13,6 +13,7 @@ using namespace MMOHUDText;
 
 void AMMOHUD::OnTyped(const FKey& Key, bool bShift)
 {
+	if (Typing == ETyping::Price) { OnPriceTyped(Key); return; }
 	if (Key == EKeys::BackSpace) { Typed.LeftChopInline(1); return; }
 	if (Key == EKeys::Enter) { OnCharactersClick(GetOwningMMOCharacter(), TEXT("chars_done")); return; }
 	// What is printed on the key, whatever the layout of the keyboard is.

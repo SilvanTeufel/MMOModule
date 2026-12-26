@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Items/MMOItemTypes.h"
+#include "Professions/MMOProfessionTypes.h"
 #include "MMOAnimInstance.generated.h"
 
 class UAnimMontage;
@@ -38,6 +39,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") float ReadySeconds = 6.f;
 	/** Lies down once and stays there. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Sleep;
+	/** Felling, mining, picking herbs, at the workbench. One round of the first two is one blow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TMap<EMMOWork, TObjectPtr<UAnimSequence>> Work;
 	/** Cross-legged on the ground, the right hand goes to the mouth. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Move") TObjectPtr<UAnimSequence> Eat;
 
@@ -115,6 +118,7 @@ private:
 	EMMOAction Action = EMMOAction::None;
 	float BaseTime = 0.f;
 	bool bBaseLoops = true;
+	bool bWorks = false, bWorked = false;
 	int32 BaseChanges = 0;
 	/** How long the change to the current base takes. */
 	float FadeSeconds = 0.16f;

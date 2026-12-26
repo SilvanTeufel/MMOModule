@@ -7,6 +7,7 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Inventory/MMOInventoryComponent.h"
+#include "Professions/MMOProfessionComponent.h"
 #include "Quests/MMOQuestComponent.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Achievements/MMOAchievementComponent.h"
@@ -133,13 +134,8 @@ void UMMOPersistenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-IMMOPersistenceProvider* UMMOPersistenceComponent::GetProvider()
+UObject* UMMOPersistenceComponent::MakeProvider(UObject* Outer)
 {
-	if (ProviderObject)
-	{
-		return Cast<IMMOPersistenceProvider>(ProviderObject);
-	}
-
 	UClass* ProviderClass = nullptr;
 	if (const UMMOModuleSettings* Settings = UMMOModuleSettings::Get())
 	{
@@ -153,7 +149,17 @@ IMMOPersistenceProvider* UMMOPersistenceComponent::GetProvider()
 		ProviderClass = UMMOSaveGamePersistence::StaticClass(); // development default
 	}
 
-	ProviderObject = NewObject<UObject>(this, ProviderClass);
+	return NewObject<UObject>(Outer, ProviderClass);
+}
+
+IMMOPersistenceProvider* UMMOPersistenceComponent::GetProvider()
+{
+	if (ProviderObject)
+	{
+		return Cast<IMMOPersistenceProvider>(ProviderObject);
+	}
+
+	ProviderObject = MakeProvider(this);
 	return Cast<IMMOPersistenceProvider>(ProviderObject);
 }
 
@@ -203,6 +209,8 @@ void UMMOPersistenceComponent::ResolveKey()
 	AccountGuid = CharacterId;
 	bKeyResolved = true;
 }
+
+bool UMMOPersistenceComponent::AreSavesOff() { return IsSwitchedOff(); }
 
 bool UMMOPersistenceComponent::ShouldPersist() const
 {
@@ -268,6 +276,9 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 		Out.BagItemIds = Inv->GetBagItemIds();
 	}
 	Out.Supplies = Character->GetSupplies()->GetSupplies();
+	Out.Profession = uint8(Character->GetProfessions()->GetProfession());
+	Out.ProfessionSkill = Character->GetProfessions()->GetSkill();
+	Out.Materials = Character->GetProfessions()->GetMaterials();
 	if (const UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Out.Quests = Q->GetActiveQuestsSnapshot();
@@ -347,6 +358,8 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 		}
 	}
 	if (State.SaveVersion < 3) { GiveStartPotions(); }
+	Character->GetProfessions()->Restore(EMMOProfession(State.Profession), State.ProfessionSkill, State.Materials);
+	if (State.SaveVersion < 4) { Character->GetInventory()->GiveClassSets(); }
 	if (UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Q->RestoreQuests(State.Quests); // after inventory so Collect progress recomputes correctly
@@ -452,7 +465,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		UE_LOG(LogMMO, Log, TEXT("Persistence: no prior save — starting a fresh character."));
 		const FMMOCharacterEntry* Fresh = Roster.Find(CharacterId);
 		if (Fresh && Character && Character->GetClasses()) { Character->GetClasses()->ChooseClass(Fresh->ClassId); Character->SetRace(Fresh->RaceId); }
-		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); }
+		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); Character->GetInventory()->GiveClassSets(); }
 		GiveStartPotions();
 	}
 

@@ -31,6 +31,8 @@ public:
 	virtual void SaveCharacter(const FMMOCharacterState& State, FOnMMOSaved OnSaved) override;
 	virtual void LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded) override;
 	virtual void SaveRoster(const FMMOCharacterKey& Account, const FMMORoster& Roster) override;
+	virtual void LoadAuctions(FOnMMOAuctionsLoaded OnLoaded) override;
+	virtual void SaveAuctions(const FMMOAuctionBook& Book) override;
 	virtual void RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady) override;
 	virtual void RedeemTicket(const FGuid& Ticket, FOnMMOTicketRedeemed OnRedeemed) override;
 	virtual void ReportPopulation(FName ZoneId, int32 LayerIndex, int32 PlayerCount) override;

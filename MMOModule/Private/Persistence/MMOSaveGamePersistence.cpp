@@ -2,6 +2,7 @@
 
 #include "Persistence/MMOSaveGamePersistence.h"
 #include "Async/Async.h"
+#include "Economy/MMOAuctionTypes.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -258,6 +259,27 @@ void UMMOSaveGamePersistence::SaveRoster(const FMMOCharacterKey& Account, const 
 	WriteSlot(RosterSlot(Account), Save, FOnMMOSaved());
 }
 
+static const TCHAR* AuctionSlot = TEXT("MMO_AuctionHouse");
+
+void UMMOSaveGamePersistence::LoadAuctions(FOnMMOAuctionsLoaded OnLoaded)
+{
+	ReadSlot(AuctionSlot, [OnLoaded](USaveGame* Read)
+	{
+		const UMMOAuctionSave* Save = Cast<UMMOAuctionSave>(Read);
+		if (Save) { OnLoaded.ExecuteIfBound(true, Save->Book); }
+		else if (!Read) { OnLoaded.ExecuteIfBound(!IFileManager::Get().FileExists(*FileOf(AuctionSlot)), FMMOAuctionBook()); }
+		return Save != nullptr;
+	});
+}
+
+void UMMOSaveGamePersistence::SaveAuctions(const FMMOAuctionBook& Book)
+{
+	UMMOAuctionSave* Save = NewObject<UMMOAuctionSave>();
+	Save->Book = Book;
+	WriteSlot(AuctionSlot, Save, FOnMMOSaved());
+}
+
+void IMMOPersistenceProvider::LoadAuctions(FOnMMOAuctionsLoaded OnLoaded) { OnLoaded.ExecuteIfBound(true, FMMOAuctionBook()); }
 void IMMOPersistenceProvider::LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded) { OnLoaded.ExecuteIfBound(FMMORoster()); }
 
 void UMMOSaveGamePersistence::RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady)

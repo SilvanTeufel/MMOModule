@@ -88,6 +88,25 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
 	int32 StartManaPotions = 5;
 
+	/**
+	 * For trying things out: every character gets the crafted sets of its class once, and their level does not matter.
+	 * Switch it off for a real game, where they have to be made.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Players")
+	bool bTryOutSets = true;
+
+	// ---- Professions and auction house -------------------------------------------------------
+
+	/** Class of AMMOResourceNode that lists the trees of the scenery and takes their place when one is felled. */
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (MetaClass = "/Script/MMOModule.MMOResourceNode"))
+	TSoftClassPtr<class AMMOResourceNode> TreeClass = TSoftClassPtr<class AMMOResourceNode>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Blueprints/Resources/BP_MMOTree.BP_MMOTree_C")));
+
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (ClampMin = "1", ClampMax = "240", Units = "Hours"))
+	float AuctionHours = 48.f;
+	/** Share of the price the house keeps. */
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (ClampMin = "0", ClampMax = "1"))
+	float AuctionFee = 0.05f;
+
 	/** Health and damage of the mobs at level 1. A class that is not listed keeps what its own effects say. */
 	UPROPERTY(config, EditAnywhere, Category = "Mobs")
 	TMap<FSoftClassPath, FMMOMobValues> MobValues;

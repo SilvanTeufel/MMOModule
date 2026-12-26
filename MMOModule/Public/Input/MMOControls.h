@@ -11,7 +11,7 @@ enum class EMMOCommand : uint8
 	Forward, Back, TurnLeft, TurnRight, StrafeLeft, StrafeRight, Jump, Sprint, Crouch, ViewMode,
 	NextTarget, Attack, Interact, Ability1, Ability2, Ability3, Ability4, Ability5, Ability6, Ability7, Ability8,
 	Inventory, QuestLog, Talents, Achievements, Guild, Store, Menu,
-	PartyInvite, PartyAccept, PartyLeave, Trade, Duel, SwitchBar, Map,
+	PartyInvite, PartyAccept, PartyLeave, Trade, Duel, SwitchBar, Map, Professions,
 	Count
 };
 

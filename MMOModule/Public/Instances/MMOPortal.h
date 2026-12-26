@@ -18,7 +18,11 @@ enum class EMMOPortalKind : uint8
 	/** Not a gate but a board, for instance in an inn: opens the search for a group. */
 	GroupBoard,
 	/** The guild master: opens the guild window. */
-	Guild
+	Guild,
+	/** The counter of the auction house. */
+	Auction,
+	/** The craft master: teaches the professions. */
+	Trainer
 };
 
 /** A gate that the interact key uses. */

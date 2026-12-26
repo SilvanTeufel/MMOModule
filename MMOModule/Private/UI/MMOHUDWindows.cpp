@@ -23,6 +23,7 @@
 #include "Inventory/MMOInventoryComponent.h"
 #include "Items/MMOItemTypes.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Professions/MMOProfessionComponent.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Quests/MMOQuestComponent.h"
 #include "Store/MMOVendor.h"
@@ -43,10 +44,16 @@ namespace
 	const FLinearColor Red(0.3f, 0.04f, 0.03f);
 }
 
-void AMMOHUD::BagGrid(const UMMOInventoryComponent& Bag, const TCHAR* Prefix, float X, float Y, float W, float H)
+void AMMOHUD::BagGrid(const UMMOInventoryComponent& Bag, const TCHAR* Prefix, float X, float Y, float W, float H, const TCHAR* Materials, const TCHAR* Supplies)
 {
 	const TArray<FName> Ids = Bag.GetBagItemIds();
-	const int32 Slots = FMath::Max3(1, Bag.GetBagCapacity(), Ids.Num());
+	const AMMOPlayerCharacter* Player = GetOwningMMOCharacter();
+	// Stacks come first, they are few.
+	struct FStack { FString Box; FMMOSupply What; };
+	TArray<FStack> Stacks;
+	auto Add = [&Stacks](const TCHAR* Name, const TArray<FMMOSupply>& All) { for (int32 i = 0; Name && i < All.Num(); ++i) { Stacks.Add({ FString::Printf(TEXT("%s%d"), Name, i), All[i] }); } };
+	if (Player) { Add(Materials, Player->GetProfessions()->GetMaterials()); Add(Supplies, Player->GetSupplies()->GetSupplies()); }
+	const int32 Slots = FMath::Max3(1, Bag.GetBagCapacity(), Ids.Num()) + Stacks.Num();
 	const float Gap = 5.f;
 	int32 Columns = 6;
 	float Size = 0.f;
@@ -57,13 +64,21 @@ void AMMOHUD::BagGrid(const UMMOInventoryComponent& Bag, const TCHAR* Prefix, fl
 		if (Fits > Size) { Size = Fits; Columns = Try; }
 	}
 	X += (W - Columns * (Size + Gap) + Gap) * 0.5f;
-	const AMMOPlayerCharacter* Player = GetOwningMMOCharacter();
 	const int32 Level = Player && Player->GetProgression() ? Player->GetProgression()->Level : 1;
-	for (int32 i = 0; i < Slots; ++i)
+	for (int32 Cell = 0; Cell < Slots; ++Cell)
 	{
+		const float CX = X + (Cell % Columns) * (Size + Gap), CY = Y + (Cell / Columns) * (Size + Gap);
+		if (Stacks.IsValidIndex(Cell))
+		{
+			const FMMOItemDef Stuff = Bag.GetItemDef(Stacks[Cell].What.ItemId);
+			ItemSlot(Stacks[Cell].Box, CX, CY, Size, &Stuff, EMMOIcon::Count);
+			Text(FString::FromInt(Stacks[Cell].What.Count), CX + Size - 4.f, CY + Size - 15.f, FMath::Min(10.f, Size * 0.24f), FLinearColor::White, 1.f, true);
+			continue;
+		}
+		const int32 i = Cell - Stacks.Num();
 		const FMMOItemDef Item = Ids.IsValidIndex(i) ? Bag.GetItemDef(Ids[i]) : FMMOItemDef();
-		ItemSlot(FString::Printf(TEXT("%s%d"), Prefix, i), X + (i % Columns) * (Size + Gap), Y + (i / Columns) * (Size + Gap), Size,
-			Item.IsValid() ? &Item : nullptr, EMMOIcon::Count, Item.RequiredLevel <= Level && Suits(Item));
+		ItemSlot(FString::Printf(TEXT("%s%d"), Prefix, i), CX, CY, Size,
+			Item.IsValid() ? &Item : nullptr, EMMOIcon::Count, Bag.GetNeededLevel(Item) <= Level && Suits(Item));
 	}
 }
 
@@ -136,7 +151,7 @@ void AMMOHUD::DrawInventory(AMMOPlayerCharacter* Player)
 	Heading(Say(NSLOCTEXT("MMOHUD", "BagNN", "Bag   {0} / {1}"), Inv->GetBagCount(), Inv->GetBagCapacity()), X + 14.f, RowY, W - 28.f);
 	if (Player->GetWeaponComponent()) { Money(Player->GetWeaponComponent()->GetGold(), X + W - 24.f, RowY + 2.f, 12.f, 1.f); }
 	RowY += 30.f;
-	BagGrid(*Inv, TEXT("bag_"), X + 16.f, RowY, W - 32.f, Y + H - 16.f - RowY);
+	BagGrid(*Inv, TEXT("bag_"), X + 16.f, RowY, W - 32.f, Y + H - 16.f - RowY, TEXT("mat_"));
 }
 
 // ---- Store ------------------------------------------------------------------------------------
@@ -189,7 +204,7 @@ void AMMOHUD::DrawStore(AMMOPlayerCharacter* Player)
 
 	const float SellY = Y + 90.f + FMath::Max(1, FMath::DivideAndRoundUp(Cell, Columns)) * RowH;
 	Heading(Say(NSLOCTEXT("MMOHUD", "SellClick", "Sell   (click)")), X + 14.f, SellY, W - 28.f);
-	BagGrid(*Inv, TEXT("sell_"), X + 16.f, SellY + 32.f, W - 32.f, Y + H - 16.f - SellY - 32.f);
+	BagGrid(*Inv, TEXT("sell_"), X + 16.f, SellY + 32.f, W - 32.f, Y + H - 16.f - SellY - 32.f, TEXT("matsell_"));
 }
 
 // ---- Tooltip ----------------------------------------------------------------------------------
@@ -197,7 +212,7 @@ void AMMOHUD::DrawStore(AMMOPlayerCharacter* Player)
 bool AMMOHUD::Suits(const FMMOItemDef& Item) const
 {
 	const AMMOPlayerCharacter* Player = GetOwningMMOCharacter();
-	return Item.Slot != EMMOEquipSlot::Weapon || !Player || !Player->GetClasses() || Player->GetClasses()->AllowsWeapon(Item.WeaponStyle);
+	return Item.bMaterial || !Player || !Player->GetInventory() || Player->GetInventory()->SuitsClass(Item);
 }
 
 void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
@@ -217,9 +232,9 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		const int32 Level = Player->GetProgression() ? Player->GetProgression()->Level : 1;
 		Title = Item.DisplayName.ToString();
 		TitleColor = MMOGetRarityColor(Item.Rarity);
-		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), *(Item.Consumable.IsValid() ? Say(NSLOCTEXT("MMOHUD", "Supplies", "Supplies")) : SlotLabel(Item.Slot))), Soft, 9.f });
+		Lines.Add({ FString::Printf(TEXT("%s  ·  %s"), *MMOGetRarityName(Item.Rarity).ToString(), *(Item.bMaterial ? Say(NSLOCTEXT("MMOHUD", "Material", "Material")) : Item.Consumable.IsValid() ? Say(NSLOCTEXT("MMOHUD", "Supplies", "Supplies")) : SlotLabel(Item.Slot))), Soft, 9.f });
 		if (Item.Consumable.IsValid()) { for (const FText& Line : UMMOSupplyComponent::Describe(Item.Consumable)) { Lines.Add({ Line.ToString(), Good, 9.5f }); } }
-		if (Item.Slot == EMMOEquipSlot::Weapon)
+		if (Item.Slot == EMMOEquipSlot::Weapon && !Item.bMaterial && !Item.Consumable.IsValid())
 		{
 			Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NDamageEveryNS", "{0} damage every {1} s"), FString::Printf(TEXT("%.0f"), Item.WeaponDamage), FString::Printf(TEXT("%.1f"), Item.WeaponInterval)), FLinearColor::White });
 			Lines.Add({ Item.WeaponRange > 400.f ? Say(NSLOCTEXT("MMOHUD", "RangeNM", "Range {0} m"), FString::Printf(TEXT("%.0f"), Item.WeaponRange / 100.f)) : (Say(NSLOCTEXT("MMOHUD", "Melee", "Melee"))), Soft });
@@ -230,13 +245,28 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		if (Player->GetClasses() && !Suits(Item))
 		{
 			const UMMOClassSet* Set = Player->GetClasses()->ClassSet;
-			const TObjectPtr<UMMOClassData>* Whose = Set ? Set->Classes.FindByPredicate([&Item](const TObjectPtr<UMMOClassData>& One) { return One && One->WeaponStyles.Contains(Item.WeaponStyle); }) : nullptr;
+			const TObjectPtr<UMMOClassData>* Whose = Set ? Set->Classes.FindByPredicate([&Item](const TObjectPtr<UMMOClassData>& One) { return One && (Item.ForClass.IsNone() ? One->WeaponStyles.Contains(Item.WeaponStyle) : One->Id == Item.ForClass); }) : nullptr;
 			Lines.Add({ Whose ? Say(NSLOCTEXT("MMOHUD", "OnlyForN", "Only for: {0}"), *(*Whose)->DisplayName.ToString()) : (Say(NSLOCTEXT("MMOHUD", "NotForYourClass", "Not for your class"))), Bad });
 		}
-		if (Item.RequiredLevel > 1) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresLevelN", "Requires level {0}"), Item.RequiredLevel), Level >= Item.RequiredLevel ? Soft : Bad }); }
+		if (const int32 Needed = Inv.GetNeededLevel(Item); Needed > 1) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresLevelN", "Requires level {0}"), Needed), Level >= Needed ? Soft : Bad }); }
+		if (const FMMOItemSet* Set = Inv.FindSet(Item.SetId))
+		{
+			const int32 Worn = Inv.CountWorn(Item.SetId);
+			Lines.Add({ Say(NSLOCTEXT("MMOHUD", "SetNWornN", "Set: {0}  ({1} / 8)"), *Set->DisplayName.ToString(), Worn), Gold, 9.5f });
+			for (const FMMOSetBonus& Bonus : Set->Bonuses)
+			{
+				FString What;
+				auto And = [&What](const FString& More) { What += (What.IsEmpty() ? TEXT("") : TEXT(", ")) + More; };
+				if (Bonus.Health > 0.f) { And(Say(NSLOCTEXT("MMOHUD", "NHealth", "+{0} health"), FString::Printf(TEXT("%.0f"), Bonus.Health))); }
+				if (Bonus.Mana > 0.f) { And(Say(NSLOCTEXT("MMOHUD", "NMana", "+{0} mana"), FString::Printf(TEXT("%.0f"), Bonus.Mana))); }
+				if (Bonus.Power > 0.f) { And(Say(NSLOCTEXT("MMOHUD", "NPower", "+{0}% damage and healing"), FString::Printf(TEXT("%.0f"), Bonus.Power * 100.f))); }
+				Lines.Add({ Say(NSLOCTEXT("MMOHUD", "NPiecesN", "{0} pieces: {1}"), Bonus.Pieces, *What), Worn >= Bonus.Pieces ? Good : Soft, 9.f });
+			}
+		}
 		const FMMOItemDef Worn = Inv.GetItemDef(Inv.GetEquippedId(Item.Slot));
-		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && !Item.Consumable.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "Equipped", "Equipped: ")) + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
+		if (!Hovered.StartsWith(TEXT("equip_")) && Worn.IsValid() && !Item.bMaterial && !Item.Consumable.IsValid() && Worn.ItemId != Item.ItemId) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "Equipped", "Equipped: ")) + Worn.DisplayName.ToString(), MMOGetRarityColor(Worn.Rarity) * 0.8f, 9.f }); }
 		if (bStore) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "PriceNGold", "Price: {0} gold"), FMath::Max(0, Item.Price)), Gold }); }
+		else if (Hovered.StartsWith(TEXT("matsell_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "SellEachForN", "Sell one for {0} gold, with Shift all of them"), FMath::Max(1, FMath::RoundToInt(Item.Price * Inv.SellPriceFraction))), Gold }); }
 		else if (Hovered.StartsWith(TEXT("sell_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "SellForNGold", "Sell for {0} gold"), Inv.GetSellValue(FCString::Atoi(*Hovered.RightChop(5)))), Gold }); }
 		else if (Hovered.StartsWith(TEXT("bag_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickEquip", "Click: equip")), Soft, 9.f }); }
 		else if (Hovered.StartsWith(TEXT("equip_"))) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickTakeOff", "Click: take off")), Soft, 9.f }); }

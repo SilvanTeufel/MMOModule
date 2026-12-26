@@ -312,6 +312,29 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Consumable")
 	FMMOConsumable Consumable;
 
+	// --- Professions ---
+	/** Something to make things of. It stacks in UMMOProfessionComponent and takes no room in the bag. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession")
+	bool bMaterial = false;
+
+	/** Of a material: how likely a killed mob leaves one behind, and from which level on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession", meta = (ClampMin = "0", ClampMax = "1", EditCondition = "bMaterial"))
+	float DropChance = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession", meta = (ClampMin = "0", EditCondition = "bMaterial"))
+	int32 DropLevel = 0;
+
+	/** Only made by players: mobs never drop it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession")
+	bool bCrafted = false;
+
+	/** Row of the table of sets. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession")
+	FName SetId;
+
+	/** Only for this class, see UMMOClassData. None = for all. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Profession")
+	FName ForClass;
+
 	// --- Stats ---
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Stats")
 	float BonusHealth = 0.f;

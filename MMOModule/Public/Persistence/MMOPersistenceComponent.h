@@ -50,6 +50,8 @@ public:
 	/** Force an immediate save of the current character state (server). */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Persistence")
 	void SaveNow();
+	/** Of the class in the project settings. */
+	static UObject* MakeProvider(UObject* Outer);
 
 	/** Force an immediate load + apply (server). Normally runs automatically at spawn. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Persistence")
@@ -68,6 +70,7 @@ public:
 
 	/** While a test plays: every character is new and nothing is written. Same as -MMONoSave. */
 	static void SetSwitchedOff(bool bOff);
+	static bool AreSavesOff();
 
 	/** Saves this character, and comes back into the world with the other one. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_PlayCharacter(const FGuid& Id);

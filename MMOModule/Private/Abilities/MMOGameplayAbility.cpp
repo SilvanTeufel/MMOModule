@@ -7,6 +7,7 @@
 #include "Talents/MMOTalentComponent.h"
 #include "Combat/MMODuelComponent.h"
 #include "Instances/MMOInstance.h"
+#include "Inventory/MMOInventoryComponent.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
@@ -169,7 +170,7 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 			{
 				SignedAmount *= Tal->GetAbilityDamageMultiplier();
 			}
-			SignedAmount *= 1.f + Caster->GetRaceTrait(EMMORaceTrait::Damage);
+			SignedAmount *= (1.f + Caster->GetRaceTrait(EMMORaceTrait::Damage)) * (1.f + Caster->GetInventory()->GetSetPower());
 			if (UMMOProgressionComponent* Prog = Caster->GetProgression())
 			{
 				Prog->MarkEngaged(Cast<AUnitBase>(Target)); // before the damage, it may kill
@@ -178,7 +179,11 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 		if (const UMMOStatusComponent* Own = UMMOStatusComponent::Find(Instigator)) { SignedAmount *= Own->GetDamageDealtFactor(); }
 		if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetDamageTakenFactor(); }
 	}
-	else if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetHealingFactor(); }
+	else
+	{
+		if (const AMMOPlayerCharacter* Healer = Cast<AMMOPlayerCharacter>(Instigator)) { SignedAmount *= 1.f + Healer->GetInventory()->GetSetPower(); }
+		if (const UMMOStatusComponent* Theirs = UMMOStatusComponent::Find(Target)) { SignedAmount *= Theirs->GetHealingFactor(); }
+	}
 	if (const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(Target))
 	{
 		SignedAmount *= SignedAmount < 0.f ? 1.f - Player->GetRaceTrait(EMMORaceTrait::DamageTaken) : 1.f + Player->GetRaceTrait(EMMORaceTrait::Healing);
