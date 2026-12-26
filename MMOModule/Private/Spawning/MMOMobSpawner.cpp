@@ -169,7 +169,9 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	}
 	Unit->SetLevelData(0, FMath::Max(1, Level), 0, 0, 0, 0);
 	GameMode->AddUnitIndexAndAssignToAllUnitsArray(Unit); // assigns replicated UnitIndex + registers
-	Unit->ScheduleDelayedNavigationUpdate();
+	// Not AUnitBase::ScheduleDelayedNavigationUpdate: its timer does not notice when the unit is gone by then.
+	if (UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Unit->GetWorld())) { Nav->UpdateActorInNavOctree(*Unit); }
+	Unit->GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Unit, [Unit]() { Unit->UpdateNavigationRelevance(); }));
 	MMOServerUnit::Reduce(*Unit);
 	if (LeashRadius > 0.f)
 	{

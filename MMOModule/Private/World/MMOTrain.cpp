@@ -17,7 +17,7 @@ AMMOTrain::AMMOTrain()
 {
 	// One per map, seen from far away, and nothing to send unless somebody gets on or off.
 	bAlwaysRelevant = true;
-	DisplayName = NSLOCTEXT("MMO", "TrainName", "Eisenbahn");
+	DisplayName = NSLOCTEXT("MMO", "TrainName", "Railway");
 	Seats.Reset();
 	InteractRadius = 350.f;
 	ExtraCameraDistance = 500.f;

@@ -41,6 +41,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Dungeon") int32 RewardGold = 200;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Dungeon") int32 RewardXP = 250;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Dungeon") FName RewardItemId;
+	/** After a victory nobody starts it again for this long, in seconds. Without it a step across the edge brings back the first wave at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Dungeon", meta = (ClampMin = "0")) float RestSeconds = 15.f;
 
 	/** Server: begin the run (no-op if already running). Auto-called when a player enters. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Dungeon") void StartDungeon(AMMOPlayerCharacter* Starter);
@@ -65,6 +67,7 @@ private:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UPROPERTY(Transient) TWeakObjectPtr<AMMOPlayerCharacter> Starter;
+	double RestUntil = 0.0;
 
 	/** True once the current phase's mobs have been seen alive; a phase only completes after that + they're gone. */
 	bool bPhaseEngaged = false;

@@ -75,7 +75,7 @@ void AMMODungeon::OnTriggerBegin(UPrimitiveComponent*, AActor* OtherActor, UPrim
 
 void AMMODungeon::StartDungeon(AMMOPlayerCharacter* InStarter)
 {
-	if (!HasAuthority() || bActive || !InStarter)
+	if (!HasAuthority() || bActive || !InStarter || GetWorld()->GetTimeSeconds() < RestUntil)
 	{
 		return;
 	}
@@ -191,6 +191,7 @@ void AMMODungeon::Complete()
 		if (!RewardItemId.IsNone() && R->GetInventory()) { R->GetInventory()->AddToBagById(RewardItemId); }
 	}
 	ResetDungeon();
+	RestUntil = GetWorld()->GetTimeSeconds() + RestSeconds;
 }
 
 void AMMODungeon::ResetDungeon()
