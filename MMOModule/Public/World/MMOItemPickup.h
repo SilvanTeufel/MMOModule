@@ -26,6 +26,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Pickup")
 	FName ItemId;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Pickup", meta = (ClampMin = "1"))
+	int32 Count = 1;
+
+	/** Server: nobody else may take it for so long. */
+	void Reserve(AMMOPlayerCharacter* For, float Seconds);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup", meta = (ClampMin = "50"))
 	float InteractRadius = 250.f;
 
@@ -59,6 +65,8 @@ private:
 
 	void Restore();
 
+	TWeakObjectPtr<AMMOPlayerCharacter> ReservedFor;
+	double ReservedUntil = 0.0;
 	bool bColoured = false;
 	FTimerHandle RespawnTimer;
 };

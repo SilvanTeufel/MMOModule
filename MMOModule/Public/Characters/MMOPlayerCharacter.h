@@ -173,6 +173,10 @@ public:
 	class UMMOGroupFinderComponent* GetGroupFinder() const { return GroupFinder; }
 	/** Potions, food and elixirs. */
 	class UMMOSupplyComponent* GetSupplies() const { return Supplies; }
+	class UMMOProfessionComponent* GetProfessions() const { return Professions; }
+	class UMMOAuctionComponent* GetAuction() const { return Auction; }
+	/** Of the character, or of the actor while there is none. */
+	FString GetShownName() const;
 	/** The server's clock, on every machine. */
 	float GetSyncedTimeSeconds() const;
 	/** Server time of the last blow given or taken. Only the server knows it. */
@@ -609,6 +613,13 @@ private:
 	bool bClimbs = false, bClimbShown = false;
 	double SteppedOffAt = -1.0;
 	void UpdateClimb();
+	/**
+	 * The height a pawn walks at comes from the navmesh, and that lies up to a hand's breadth above the ground. Only the
+	 * body that is shown goes down to what is really there; the pawn stays where client and server agree it is.
+	 */
+	void StandOnGround(float DeltaSeconds);
+	float ShownDrop = 0.f, WantedDrop = 0.f;
+	FVector DropFrom = FVector(UE_BIG_NUMBER);
 
 	/** Writes walking or riding speeds into the movement simulation. Retried until the Mass entity exists. */
 	void RefreshMoveParams();
@@ -794,9 +805,11 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOGroupFinderComponent> GroupFinder;
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOSupplyComponent> Supplies;
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOOrbComponent> Orbs;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOProfessionComponent> Professions;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<class UMMOAuctionComponent> Auction;
 
 	void GatherPublicComponents();
-	static constexpr int32 NumQuietComponents = 9;
+	static constexpr int32 NumQuietComponents = 10;
 	double ShownUntil[NumQuietComponents] = {};
 	uint64 PublicFrame = MAX_uint64;
 	TArray<UActorComponent*, TInlineAllocator<24>> PublicComponents; // used in the frame that gathers it

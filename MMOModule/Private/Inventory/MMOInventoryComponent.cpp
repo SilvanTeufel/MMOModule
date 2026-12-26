@@ -4,6 +4,7 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Classes/MMOClassComponent.h"
 #include "Inventory/MMOSupplyComponent.h"
+#include "Professions/MMOProfessionComponent.h"
 #include "Store/MMOVendor.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Components/WeaponComponent.h"
@@ -138,9 +139,11 @@ bool UMMOInventoryComponent::EquipItem(const FMMOItemDef& Item)
 		return false;
 	}
 
+	if (Item.bMaterial) { return false; }
+
 	// Level gate: refuse if the character is below the item's RequiredLevel. Persistence restores level
 	// BEFORE re-equipping, so a legitimately-earned item still equips on load.
-	if (Item.RequiredLevel > 1)
+	if (GetNeededLevel(Item) > 1)
 	{
 		const AMMOPlayerCharacter* P = Cast<AMMOPlayerCharacter>(GetOwner());
 		const int32 Lvl = (P && P->GetProgression()) ? P->GetProgression()->Level : 1;
@@ -152,9 +155,9 @@ bool UMMOInventoryComponent::EquipItem(const FMMOItemDef& Item)
 		}
 	}
 
-	if (const AMMOPlayerCharacter* P = Cast<AMMOPlayerCharacter>(GetOwner()); Item.Slot == EMMOEquipSlot::Weapon && P && P->GetClasses() && !P->GetClasses()->AllowsWeapon(Item.WeaponStyle))
+	if (const AMMOPlayerCharacter* P = Cast<AMMOPlayerCharacter>(GetOwner()); P && P->GetClasses() && !SuitsClass(Item))
 	{
-		UE_LOG(LogMMO, Log, TEXT("Equip '%s' refused: not a weapon of the class %s."), *Item.ItemId.ToString(), *P->GetClasses()->GetChosenClass().ToString());
+		UE_LOG(LogMMO, Log, TEXT("Equip '%s' refused: not for the class %s."), *Item.ItemId.ToString(), *P->GetClasses()->GetChosenClass().ToString());
 		return false;
 	}
 
@@ -166,6 +169,7 @@ bool UMMOInventoryComponent::EquipItem(const FMMOItemDef& Item)
 
 	EquippedIds[Idx] = Item.ItemId;
 	ApplyStats(Item, /*bAdd*/true);
+	RefreshSetBonus();
 	RebuildVisuals();
 	UE_LOG(LogMMO, Log, TEXT("Equipped %s in slot %d (maxHP now %s)."), *Item.ItemId.ToString(), Idx,
 		Cast<AMMOPlayerCharacter>(GetOwner()) && Cast<AMMOPlayerCharacter>(GetOwner())->Attributes
@@ -204,6 +208,7 @@ bool UMMOInventoryComponent::UnequipSlot(EMMOEquipSlot Slot)
 	ApplyStats(Item, /*bAdd*/false);
 	EquippedIds[Idx] = NAME_None;
 	BagItemIds.Add(Id);
+	RefreshSetBonus();
 	RebuildVisuals();
 	OnBagChanged.Broadcast();
 	return true;
@@ -220,6 +225,12 @@ bool UMMOInventoryComponent::AddToBagById(FName ItemId)
 		const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
 		return Player && Player->GetSupplies()->Add(ItemId);
 	}
+	if (LookupItem(ItemId).bMaterial)
+	{
+		const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+		if (Player) { Player->GetProfessions()->AddMaterial(ItemId, 1); }
+		return Player != nullptr;
+	}
 	if (GetBagCount() >= GetBagCapacity())
 	{
 		return false; // full
@@ -229,9 +240,119 @@ bool UMMOInventoryComponent::AddToBagById(FName ItemId)
 	return true;
 }
 
+bool UMMOInventoryComponent::Give(FName ItemId, int32 Count, FText& OutWhy)
+{
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	const FMMOItemDef Item = LookupItem(ItemId);
+	if (!Player || !Player->HasAuthority() || !Item.IsValid() || Count < 1) { return false; }
+	if (Item.bMaterial)
+	{
+		// What is beyond the stack would be lost, and it may have been paid for.
+		if (Player->GetProfessions()->GetMaterialCount(ItemId) + Count > UMMOProfessionComponent::MaxStack) { OutWhy = NSLOCTEXT("MMO", "BagFull", "Your bag is full"); return false; }
+		Player->GetProfessions()->AddMaterial(ItemId, Count);
+		return true;
+	}
+	if (Item.Consumable.IsValid())
+	{
+		if (Player->GetSupplies()->HasRoomFor(ItemId) && Player->GetSupplies()->GetCount(ItemId) + Count <= UMMOSupplyComponent::MaxCount) { return Player->GetSupplies()->Add(ItemId, Count); }
+		OutWhy = NSLOCTEXT("MMO", "SuppliesFull", "There is no room left on the supply bar");
+		return false;
+	}
+	if (GetBagCount() + Count > GetBagCapacity()) { OutWhy = NSLOCTEXT("MMO", "BagFull", "Your bag is full"); return false; }
+	for (int32 i = 0; i < Count; ++i) { BagItemIds.Add(ItemId); }
+	OnBagChanged.Broadcast();
+	return true;
+}
+
+bool UMMOInventoryComponent::TakeFromBag(int32 BagIndex, FName ItemId)
+{
+	if (!GetOwner()->HasAuthority() || !BagItemIds.IsValidIndex(BagIndex) || BagItemIds[BagIndex] != ItemId) { return false; }
+	BagItemIds.RemoveAt(BagIndex);
+	OnBagChanged.Broadcast();
+	return true;
+}
+
+// ---- Sets ----
+
+const FMMOItemSet* UMMOInventoryComponent::FindSet(FName SetId) const
+{
+	return SetTable && !SetId.IsNone() ? SetTable->FindRow<FMMOItemSet>(SetId, TEXT("MMOSets"), false) : nullptr;
+}
+
+int32 UMMOInventoryComponent::CountWorn(FName SetId) const
+{
+	int32 Num = 0;
+	for (const FName Id : EquippedIds) { Num += !Id.IsNone() && !SetId.IsNone() && LookupItem(Id).SetId == SetId; }
+	return Num;
+}
+
+void UMMOInventoryComponent::RefreshSetBonus()
+{
+	AMMOPlayerCharacter* P = Cast<AMMOPlayerCharacter>(GetOwner());
+	if (!P || !P->Attributes || !P->HasAuthority()) { return; }
+	TSet<FName> Sets;
+	for (const FName Id : EquippedIds) { if (const FName Set = Id.IsNone() ? NAME_None : LookupItem(Id).SetId; !Set.IsNone()) { Sets.Add(Set); } }
+	float Health = 0.f, Mana = 0.f, Power = 0.f;
+	for (const FName Id : Sets)
+	{
+		const FMMOItemSet* Set = FindSet(Id);
+		const int32 Worn = Set ? CountWorn(Id) : 0;
+		if (!Set) { continue; }
+		for (const FMMOSetBonus& Bonus : Set->Bonuses)
+		{
+			if (Worn < Bonus.Pieces) { continue; }
+			Health += Bonus.Health;
+			Mana += Bonus.Mana;
+			Power += Bonus.Power;
+		}
+	}
+	SetPower = Power;
+	if (Health == SetHealth && Mana == SetMana) { return; }
+	FMMOItemDef Change;
+	Change.BonusHealth = Health - SetHealth;
+	Change.BonusMana = Mana - SetMana;
+	SetHealth = Health;
+	SetMana = Mana;
+	ApplyStats(Change, true);
+}
+
+bool UMMOInventoryComponent::SuitsClass(const FMMOItemDef& Item) const
+{
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	const UMMOClassComponent* Classes = Player ? Player->GetClasses() : nullptr;
+	if (!Classes) { return true; }
+	const FName Chosen = Classes->GetChosenClass();
+	if (!Item.ForClass.IsNone() && !Chosen.IsNone() && Item.ForClass != Chosen) { return false; }
+	return Item.Slot != EMMOEquipSlot::Weapon || Classes->AllowsWeapon(Item.WeaponStyle);
+}
+
+int32 UMMOInventoryComponent::GetNeededLevel(const FMMOItemDef& Item) const
+{
+	return !Item.SetId.IsNone() && UMMOModuleSettings::Get()->bTryOutSets ? 1 : Item.RequiredLevel;
+}
+
+void UMMOInventoryComponent::GiveClassSets()
+{
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	if (!Player || !Player->HasAuthority() || !ItemTable || !UMMOModuleSettings::Get()->bTryOutSets) { return; }
+	const UMMOClassComponent* Classes = Player->GetClasses();
+	const UMMOClassData* Class = Classes ? Classes->GetCurrentClass() : nullptr;
+	const FName Mine = Classes && !Classes->GetChosenClass().IsNone() ? Classes->GetChosenClass() : Class ? Class->Id : NAME_None;
+	int32 Num = 0;
+	ItemTable->ForeachRow<FMMOItemDef>(TEXT("MMOSets"), [&](const FName& Id, const FMMOItemDef& Item)
+	{
+		if (Item.SetId.IsNone() || Item.ForClass != Mine || EquippedIds.Contains(Id) || BagItemIds.Contains(Id)) { return; }
+		BagItemIds.Add(Id); // also beyond the size of the bag
+		++Num;
+	});
+	OnBagChanged.Broadcast();
+	UE_LOG(LogMMO, Log, TEXT("%d set pieces for the class %s to try out."), Num, *Mine.ToString());
+}
+
 int32 UMMOInventoryComponent::CountInBag(FName ItemId) const
 {
 	int32 N = 0;
+	if (const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner()); Player && Player->GetProfessions()) { N = Player->GetProfessions()->GetMaterialCount(ItemId); }
 	for (const FName& Id : BagItemIds) { if (Id == ItemId) { ++N; } }
 	return N;
 }
@@ -241,6 +362,12 @@ int32 UMMOInventoryComponent::RemoveFromBag(FName ItemId, int32 Count)
 	if (!GetOwner() || !GetOwner()->HasAuthority() || ItemId.IsNone() || Count <= 0)
 	{
 		return 0;
+	}
+	if (LookupItem(ItemId).bMaterial)
+	{
+		UMMOProfessionComponent* Materials = Cast<AMMOPlayerCharacter>(GetOwner())->GetProfessions();
+		const int32 Num = FMath::Min(Count, Materials->GetMaterialCount(ItemId));
+		return Materials->TakeMaterial(ItemId, Num) ? Num : 0;
 	}
 	int32 Removed = 0;
 	for (int32 i = BagItemIds.Num() - 1; i >= 0 && Removed < Count; --i)
@@ -296,6 +423,7 @@ void UMMOInventoryComponent::RestoreState(const TArray<FName>& InEquipped, const
 			EquippedIds[i] = NAME_None;
 		}
 	}
+	RefreshSetBonus();
 	BagItemIds.Reset();
 
 	// Re-equip each saved id: EquipItem folds the stat bonus and (for visual slots) rebuilds the mesh.
@@ -344,7 +472,7 @@ bool UMMOInventoryComponent::BuyItem(FName ItemId)
 		return false;
 	}
 
-	if (Item.Consumable.IsValid() ? !Player->GetSupplies()->HasRoomFor(ItemId) : GetBagCount() >= GetBagCapacity())
+	if (Item.Consumable.IsValid() ? !Player->GetSupplies()->HasRoomFor(ItemId) : !Item.bMaterial && GetBagCount() >= GetBagCapacity())
 	{
 		Player->Client_Notice(Item.Consumable.IsValid() ? NSLOCTEXT("MMO", "SuppliesFull", "There is no room left on the supply bar") : NSLOCTEXT("MMO", "BagFull", "Your bag is full"));
 		UE_LOG(LogMMO, Log, TEXT("Buy '%s' refused: bag full."), *ItemId.ToString());
@@ -511,7 +639,8 @@ FName UMMOInventoryComponent::RollLootId()
 	Weights.Reserve(Rows.Num());
 	for (const FName& Row : Rows)
 	{
-		const float Wt = RarityWeight(LookupItem(Row).Rarity);
+		const FMMOItemDef Item = LookupItem(Row);
+		const float Wt = Item.bMaterial || Item.bCrafted ? 0.f : RarityWeight(Item.Rarity);
 		Weights.Add(Wt);
 		Total += Wt;
 	}
@@ -522,7 +651,7 @@ FName UMMOInventoryComponent::RollLootId()
 		for (int32 i = 0; i < Rows.Num(); ++i)
 		{
 			Roll -= Weights[i];
-			if (Roll <= 0.f)
+			if (Roll <= 0.f && Weights[i] > 0.f)
 			{
 				Pick = Rows[i];
 				break;

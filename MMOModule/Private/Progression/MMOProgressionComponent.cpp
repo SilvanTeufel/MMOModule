@@ -4,6 +4,7 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Inventory/MMOInventoryComponent.h"
+#include "Professions/MMOProfessionComponent.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Party/MMOPartyComponent.h"
 #include "Quests/MMOQuestComponent.h"
@@ -225,6 +226,8 @@ void UMMOProgressionComponent::CreditKill(const AUnitBase* Victim)
 	{
 		Wallet->AddGold(FMath::RoundToInt(GoldPerKill * (1.f + 0.1f * Above)));
 	}
+
+	Player->GetProfessions()->RollMaterials(Victim ? FMath::Max(1, Victim->GetCharacterLevel()) : 1);
 
 	// One drop per kill and party, however many of its members fought the victim.
 	UMMOPartyComponent* Party = Player->GetParty();

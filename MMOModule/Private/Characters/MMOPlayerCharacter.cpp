@@ -29,6 +29,10 @@
 #include "GameFramework/PlayerStart.h"
 #include "Instances/MMOArenaComponent.h"
 #include "Inventory/MMOSupplyComponent.h"
+#include "Economy/MMOAuctionComponent.h"
+#include "Professions/MMOProfessionComponent.h"
+#include "Professions/MMOResourceNode.h"
+#include "GameFramework/PlayerState.h"
 #include "Party/MMOGroupFinder.h"
 #include "Instances/MMOInstance.h"
 #include "Instances/MMOInstanceSubsystem.h"
@@ -144,6 +148,8 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Arena = CreateDefaultSubobject<UMMOArenaComponent>(TEXT("Arena"));
 	GroupFinder = CreateDefaultSubobject<UMMOGroupFinderComponent>(TEXT("GroupFinder"));
 	Supplies = CreateDefaultSubobject<UMMOSupplyComponent>(TEXT("Supplies"));
+	Professions = CreateDefaultSubobject<UMMOProfessionComponent>(TEXT("Professions"));
+	Auction = CreateDefaultSubobject<UMMOAuctionComponent>(TEXT("Auction"));
 
 	// Default quest table so quests work without BP wiring (referencing MMOModule's own content).
 	static ConstructorHelpers::FObjectFinder<UDataTable> QuestDT(TEXT("/MMOModule/MMOModule/Quests/DT_MMOQuests.DT_MMOQuests"));
@@ -307,6 +313,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateClimb();
+	StandOnGround(DeltaSeconds);
 	if (bMoveParamsDirty) { RefreshMoveParams(); }
 
 	// Role-gated, matching IsPredictingPawn: an AutonomousProxy predicts and sends; a SimulatedProxy
@@ -397,7 +404,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			AUnitBase* TargetUnit = Cast<AUnitBase>(CurrentTarget);
 			if (TargetUnit) { GetAttackStats(Damage, Interval, Range); }
 			// Neither from the saddle nor in the middle of a cast.
-			if (TargetUnit && AutoAttackTimer >= Interval && !Mount && ActiveCastSlot < 0 && !IsIncapacitated() && !Supplies->IsEating() && UMMOGameplayAbility::IsHostile(this, TargetUnit)
+			if (TargetUnit && AutoAttackTimer >= Interval && !Mount && ActiveCastSlot < 0 && !IsIncapacitated() && !Supplies->IsEating() && !Professions->IsWorking() && UMMOGameplayAbility::IsHostile(this, TargetUnit)
 				&& UMMOGameplayAbility::IsInRange(this, TargetUnit, Range))
 			{
 				if (bUseWeaponModuleShot && GetWeaponStyle() == EMMOWeaponStyle::Gun)
@@ -815,7 +822,7 @@ void AMMOPlayerCharacter::Multicast_Spell_Implementation(uint8 Class, uint8 Inde
 			Shown = Look.Shots;
 		}
 	}
-	if (Shown == 0) { Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay, Flight(Location), Look.Radius); }
+	if (Shown == 0) { Effects->PlayRelease(Visual, this, nullptr, Location, Spell.HitDelay, Flight(Location), Look.Radius, true, true, Spell.FlightSpeed <= 0.f); }
 	if (Anim) { Anim->PlayBodyMontage(NextMontage(*Visual, Style), false); }
 }
 
@@ -840,7 +847,8 @@ void AMMOPlayerCharacter::Multicast_Ability_Implementation(int8 Slot, EMMOAbilit
 		break;
 	case EMMOAbilityEvent::Release:
 		Effects->StopCast(this);
-		Effects->PlayRelease(Visual, this, Target, Location, Ability ? Ability->HitDelay : BasicHitDelay, Seconds, Ability ? Ability->GetEffectRadius() : 0.f);
+		Effects->PlayRelease(Visual, this, Target, Location, Ability ? Ability->HitDelay : BasicHitDelay, Seconds, Ability ? Ability->GetEffectRadius() : 0.f,
+			true, true, !Target && Seconds <= 0.f && Slot >= 0 && Ability && Ability->FlightSpeed <= 0.f);
 		if (Anim)
 		{
 			Anim->StopLoop();
@@ -965,6 +973,7 @@ void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot, 
 	// Goes with everything, even while casting or riding.
 	if (Slot >= UMMOSupplyComponent::FirstSlot) { Supplies->UseSlot(Slot); return; }
 	Supplies->StopMeal();
+	Professions->StopWork();
 	if (bIsDeadMMO || Mount || !AbilitySystemComponent || ActiveCastSlot >= 0 || IsIncapacitated())
 	{
 		return; // nobody fights from the saddle, or casts two things at once
@@ -1892,15 +1901,15 @@ void AMMOPlayerCharacter::GatherPublicComponents()
 	constexpr double Afterwards = 20.0; // longer than the slowest updates are apart
 	const double Now = GetWorld()->GetTimeSeconds();
 	const bool bShows[] = { Status->GetShown().Num() > 0, Orbs->GetCount() > 0, Supplies->IsEating(), Classes->HasBranches(), Duel->GetOpponent() != nullptr,
-		Trade->IsTrading(), Guild->IsInGuild(), Party->IsInParty(), !Achievements->GetActiveTitle().IsEmpty() };
-	const UActorComponent* const Quiet[] = { Status, Orbs, Supplies, Classes, Duel, Trade, Guild, Party, Achievements };
+		Trade->IsTrading(), Guild->IsInGuild(), Party->IsInParty(), !Achievements->GetActiveTitle().IsEmpty(), Professions->IsWorking() };
+	const UActorComponent* const Quiet[] = { Status, Orbs, Supplies, Classes, Duel, Trade, Guild, Party, Achievements, Professions };
 	static_assert(UE_ARRAY_COUNT(bShows) == UE_ARRAY_COUNT(Quiet) && UE_ARRAY_COUNT(Quiet) == NumQuietComponents);
 	for (int32 i = 0; i < NumQuietComponents; ++i) { if (bShows[i]) { ShownUntil[i] = Now + Afterwards; } }
 
 	PublicComponents.Reset();
 	for (UActorComponent* Component : GetReplicatedComponents())
 	{
-		if (!Component || Component == WeaponComp || Component == Talents || Component == Quests || Component == Arena || Component == GroupFinder
+		if (!Component || Component == WeaponComp || Component == Talents || Component == Quests || Component == Arena || Component == GroupFinder || Component == Auction
 			|| Component == Persistence || Component->GetReplicationCondition() == COND_Never)
 		{
 			continue;
@@ -2082,6 +2091,32 @@ void AMMOPlayerCharacter::UpdateClimb()
 	}
 }
 
+void AMMOPlayerCharacter::StandOnGround(float DeltaSeconds)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	if (GetNetMode() == NM_DedicatedServer || !Body || Mount || SteppedOffAt >= 0.0) { ShownDrop = 0.f; return; }
+	if (!bStandingKnown) { StandingMesh = Body->GetRelativeTransform(); bStandingKnown = true; }
+	const FVector At = GetActorLocation(), Speed = GetVelocity();
+	const bool bRises = FMath::Abs(Speed.Z) > 100.0 + 0.8 * Speed.Size2D(); // jumps or falls
+	if (bRises || !At.Equals(DropFrom, 0.5))
+	{
+		DropFrom = At;
+		WantedDrop = 0.f;
+		const FVector Feet = At - FVector(0.0, 0.0, GetSimpleCollisionHalfHeight());
+		TArray<FHitResult> Hits;
+		if (!bRises) { GetWorld()->LineTraceMultiByObjectType(Hits, Feet + FVector(0.0, 0.0, 30.0), Feet - FVector(0.0, 0.0, 30.0), FCollisionObjectQueryParams(ECC_WorldStatic)); }
+		for (const FHitResult& Hit : Hits)
+		{
+			if (Hit.bStartPenetrating || !Hit.GetComponent() || Hit.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block) { continue; }
+			WantedDrop = float(Hit.ImpactPoint.Z - Feet.Z);
+			break;
+		}
+	}
+	if (FMath::IsNearlyEqual(ShownDrop, WantedDrop, 0.05f)) { return; }
+	ShownDrop = FMath::FInterpTo(ShownDrop, WantedDrop, DeltaSeconds, 14.f);
+	Body->SetRelativeLocation(StandingMesh.GetLocation() + FVector(0.0, 0.0, ShownDrop));
+}
+
 bool AMMOPlayerCharacter::IsPassenger() const
 {
 	return Mount && (MountSeat > 0 || !Mount->HasDriver());
@@ -2227,7 +2262,16 @@ AActor* AMMOPlayerCharacter::FindInteractable() const
 	{
 		if (It->IsAvailable()) { Consider(*It, It->InteractRadius, FVector::Dist2D(It->GetActorLocation(), GetActorLocation())); }
 	}
+	for (TActorIterator<AMMOResourceNode> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsGone() && !Professions->IsWorking()) { Consider(*It, It->InteractRadius, FVector::Dist2D(It->GetActorLocation(), GetActorLocation())); }
+	}
 	return Best;
+}
+
+FString AMMOPlayerCharacter::GetShownName() const
+{
+	return GetPlayerState() && !GetPlayerState()->GetPlayerName().IsEmpty() ? GetPlayerState()->GetPlayerName() : GetName();
 }
 
 void AMMOPlayerCharacter::Server_Interact_Implementation(AActor* Thing)
@@ -2260,6 +2304,7 @@ void AMMOPlayerCharacter::Server_Interact_Implementation(AActor* Thing)
 	{
 		Pickup->Collect(this);
 	}
+	else if (AMMOResourceNode* Node = Cast<AMMOResourceNode>(Thing)) { Professions->StartGather(Node); }
 }
 
 void AMMOPlayerCharacter::SetCrowdBody(bool bCrowd)

@@ -82,6 +82,51 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (ClampMin = "0", Units = "cm"))
 	float MobSleepRadius = 10000.f;
 
+	/**
+	 * Every group of mobs gets a waypoint and wanders around it, with pauses (PatrolRandom and PatrolIdle of RTSUnitTemplate).
+	 * How far, is rolled for each group between these two. A waypoint set at the spawner itself keeps its place, not its radius.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "100", Units = "cm"))
+	float PatrolRadiusMin = 2000.f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "100", Units = "cm"))
+	float PatrolRadiusMax = 5000.f;
+	/** How long they stand between two walks, about. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "s"))
+	float PatrolIdleMin = 4.f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "s"))
+	float PatrolIdleMax = 12.f;
+	/** Patrols keep this far away from vendors and player starts, by a smaller radius and if need be by moving the waypoint. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "cm"))
+	float PatrolKeepAway = 1500.f;
+	/** On patrol the mobs of different teams meet, wolves and bandits for example. True: they fight it out, and the zone empties itself. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs")
+	bool bMobsFightEachOther = false;
+
+	/** What everybody has with them at first. Characters from before this existed get it once as well. */
+	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
+	int32 StartHealPotions = 5;
+	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
+	int32 StartManaPotions = 5;
+
+	/**
+	 * For trying things out: every character gets the crafted sets of its class once, and their level does not matter.
+	 * Switch it off for a real game, where they have to be made.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Players")
+	bool bTryOutSets = true;
+
+	// ---- Professions and auction house -------------------------------------------------------
+
+	/** Class of AMMOResourceNode that lists the trees of the scenery and takes their place when one is felled. */
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (MetaClass = "/Script/MMOModule.MMOResourceNode"))
+	TSoftClassPtr<class AMMOResourceNode> TreeClass = TSoftClassPtr<class AMMOResourceNode>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Blueprints/Resources/BP_MMOTree.BP_MMOTree_C")));
+
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (ClampMin = "1", ClampMax = "240", Units = "Hours"))
+	float AuctionHours = 48.f;
+	/** Share of the price the house keeps. */
+	UPROPERTY(config, EditAnywhere, Category = "Economy", meta = (ClampMin = "0", ClampMax = "1"))
+	float AuctionFee = 0.05f;
+
 	/** Health and damage of the mobs at level 1. A class that is not listed keeps what its own effects say. */
 	UPROPERTY(config, EditAnywhere, Category = "Mobs")
 	TMap<FSoftClassPath, FMMOMobValues> MobValues;
@@ -136,6 +181,10 @@ public:
 	/** And never more than this many skeletal ones, however close they stand. */
 	UPROPERTY(config, EditAnywhere, Category = "Rendering", meta = (ClampMin = "0", ClampMax = "200"))
 	int32 MaxSkeletalPlayers = 25;
+
+	/** Post process that draws the world like an anime. Everybody can turn it off in the menu. */
+	UPROPERTY(config, EditAnywhere, Category = "Rendering")
+	TSoftObjectPtr<class UMaterialInterface> AnimeMaterial = TSoftObjectPtr<class UMaterialInterface>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Effects/M_MMO_Anime.M_MMO_Anime")));
 
 	// ---- Persistence ----------------------------------------------------------------------
 

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Input/MMOControls.h"
 #include "GameFramework/HUD.h"
+#include "Economy/MMOAuctionTypes.h"
 #include "MMOHUD.generated.h"
 
 class AMMOPlayerCharacter;
@@ -85,8 +86,15 @@ public:
 	void ToggleCharacters();
 	bool IsCharactersOpen() const { return bCharactersOpen; }
 	/** A name is being typed: every key goes to it. */
-	bool IsTyping() const { return bCharactersOpen && Typing != ETyping::Nothing; }
+	bool IsTyping() const { return Typing != ETyping::Nothing && (Typing == ETyping::Price ? bAuctionOpen : bCharactersOpen); }
 	void OnTyped(const FKey& Key, bool bShift);
+
+	/** What the player can make, and at the craft master what can be learned. */
+	void ToggleProfessions();
+	bool IsProfessionsOpen() const { return bProfessionsOpen; }
+	/** Only at the counter of an auction house. */
+	void ToggleAuction();
+	bool IsAuctionOpen() const { return bAuctionOpen; }
 
 	void ToggleMap();
 	bool IsMapOpen() const { return bMapOpen; }
@@ -104,9 +112,11 @@ public:
 	void ToggleMenu();
 	bool IsMenuOpen() const { return Menu != EMenu::None; }
 	bool IsControlsOpen() const { return Menu == EMenu::Controls; }
-	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen || bArenaOpen || bMapOpen || bGroupsOpen || bContractsOpen || bCharactersOpen; }
+	bool IsAnyWindowOpen() const { return bInventoryOpen || bStoreOpen || bQuestLogOpen || bTalentsOpen || bAchievementsOpen || bGuildOpen || bArenaOpen || bMapOpen || bGroupsOpen || bContractsOpen || bCharactersOpen || bProfessionsOpen || bAuctionOpen; }
 
 	/** The pointer is over a window or a button, so a click is not meant for the world. */
+	/** Everything that can be clicked in the last picture. */
+	TArray<FName> GetBoxNames() const { TArray<FName> Names; for (const FHUDHitBox& Each : HitBoxMap) { Names.AddUnique(Each.GetName()); } return Names; }
 	bool IsPointerOnUI() const { return bOverPanel || !HoveredBox.IsNone(); }
 
 	/** A short message in the middle of the screen, e.g. why an ability did not work. */
@@ -161,7 +171,7 @@ private:
 
 	// --- Drawing, all in interface units (MMOHUDDraw.cpp) ---
 	void Tile(UMaterialInterface* Material, float X, float Y, float W, float H, const FLinearColor& Color, int32 U = 0, int32 V = -1);
-	void Picture(class UTexture* Texture, float X, float Y, float W, float H);
+	void Picture(class UTexture* Texture, float X, float Y, float W, float H, const FLinearColor& Color = FLinearColor::White);
 	/** Align: 0 left, 0.5 centred, 1 right. Returns the width. */
 	float Text(const FString& String, float X, float Y, float Size, const FLinearColor& Color = FLinearColor::White, float Align = 0.f, bool bBold = false);
 	float TextWidth(const FString& String, float Size, bool bBold = false) const;
@@ -170,6 +180,8 @@ private:
 	void Box(const FString& Name, float X, float Y, float W, float H, int32 Priority = 1);
 	bool IsHovered(const FString& Name) const { return HoveredBox == FName(*Name); }
 	void Icon(EMMOIcon Symbol, float X, float Y, float Size, const FLinearColor& Color = FLinearColor::White, bool bGrey = false);
+	/** The picture of an ability, or its symbol while it has none. */
+	void AbilityIcon(class UTexture2D* Texture, uint8 Symbol, float X, float Y, float Size, const FLinearColor& Color, bool bGrey = false);
 	void ItemIcon(const FMMOItemDef& Item, float X, float Y, float Size);
 	void Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Color, const FString& Label = FString());
 	/** Background of a window. It keeps clicks from reaching the world and carries title and close button. */
@@ -233,7 +245,31 @@ private:
 	void DrawMapView(AMMOPlayerCharacter* Player, const struct FMMOMapView& View, bool bNames);
 	void DrawArrow(const FVector2D& At, float Yaw, float Size, const FLinearColor& Color);
 	/** The bag as a grid of square slots, as large as the space allows. */
-	void BagGrid(const class UMMOInventoryComponent& Bag, const TCHAR* Prefix, float X, float Y, float W, float H);
+	void BagGrid(const class UMMOInventoryComponent& Bag, const TCHAR* Prefix, float X, float Y, float W, float H, const TCHAR* Materials = nullptr, const TCHAR* Supplies = nullptr);
+
+	// --- Professions and auction house (MMOHUDEconomy.cpp) ---
+	void DrawProfessions(AMMOPlayerCharacter* Player);
+	void OnProfessionsClick(AMMOPlayerCharacter* Player, const FString& Name);
+	void DrawAuction(AMMOPlayerCharacter* Player);
+	void OnAuctionClick(AMMOPlayerCharacter* Player, const FString& Name);
+	void OnPriceTyped(const FKey& Key);
+	/** What has just been gathered or made. */
+	void DrawGains(AMMOPlayerCharacter* Player);
+	TArray<FName> ShownRecipes(const class UMMOProfessionComponent& Work) const;
+	/** The item behind a box of these windows, or none. */
+	FName EconomyItem(const FString& Name, const AMMOPlayerCharacter& Player) const;
+	int32 HaveToSell(const AMMOPlayerCharacter& Player) const;
+	bool bProfessionsOpen = false, bAuctionOpen = false, bForgetAsk = false, bPriceFresh = false;
+	int32 RecipeTier = 0;
+	FName PickedRecipe;
+	EMMOAuctionPage AuctionPage = EMMOAuctionPage::All;
+	int32 AuctionIndex = 0;
+	double AuctionRead = 0.0;
+	/** Buying asks once more. */
+	FGuid BuyAsk;
+	EMMOAuctionSource SellFrom = EMMOAuctionSource::Bag;
+	FName SellItem;
+	int32 SellIndex = 0, SellCount = 1, SellPrice = 1;
 
 	/** Resolve the item id + whether it's a store entry for a hovered/clicked box name. */
 	bool ResolveBoxItem(FName BoxName, AMMOPlayerCharacter* Player, FMMOItemDef& OutItem, bool& bOutIsStore) const;
@@ -255,7 +291,7 @@ private:
 	bool bGroupsOpen = false;
 	bool bContractsOpen = false;
 	bool bCharactersOpen = false;
-	enum class ETyping : uint8 { Nothing, NewName, Rename };
+	enum class ETyping : uint8 { Nothing, NewName, Rename, Price };
 	ETyping Typing = ETyping::Nothing;
 	/** Whether the class of the player may use it. */
 	bool Suits(const FMMOItemDef& Item) const;

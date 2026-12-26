@@ -59,6 +59,7 @@ public:
 	void UseSlot(int32 Slot);
 	/** Server: false if there is no room for another kind. */
 	bool Add(FName ItemId, int32 Count = 1);
+	bool Take(FName ItemId, int32 Count);
 	bool HasRoomFor(FName ItemId) const;
 	int32 GetCount(FName ItemId) const;
 	const TArray<FMMOSupply>& GetSupplies() const { return Supplies; }

@@ -77,6 +77,8 @@ struct MMOMODULE_API FMMOEffectLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FRotator Spin = FRotator::ZeroRotator;
 	/** Turned to a different side every time, so that no two look the same. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bRandomTurn = false;
+	/** Only where somebody was really hit: blood. Areas show it at everybody who stands in them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bNeedsBody = false;
 	/** Bone or socket for Cast and Release. Empty: the middle of the body. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FName Socket;
 	/** Keep following caster, missile or target. Otherwise it stays where it began. */
@@ -153,10 +155,10 @@ public:
 	/**
 	 * Release layers at once; the missile leaves after Delay and arrives FlightSeconds later at Target, or at Location
 	 * without one. Impact and Area layers follow on arrival. Further targets of the same ability leave the parts out that
-	 * belong to it as a whole.
+	 * belong to it as a whole. bMissed: a blow into the air, nothing arrives anywhere.
 	 */
 	void PlayRelease(const UMMOAbilityVisual* Visual, AActor* Caster, AActor* Target, const FVector& Location, float Delay, float FlightSeconds, float Radius,
-		bool bWithRelease = true, bool bWithArea = true);
+		bool bWithRelease = true, bool bWithArea = true, bool bMissed = false);
 
 	/** Only the release layers. A tint with alpha replaces the colours but keeps their strength. */
 	void PlayOnce(const UMMOAbilityVisual* Visual, AActor* Caster, const FLinearColor& Tint);
@@ -165,6 +167,8 @@ public:
 
 	/** For tests: how many layers of a phase were started so far, and how many are visible now. */
 	int32 GetNumStarted(EMMOEffectPhase Phase) const { return Started[int32(Phase)]; }
+	/** Layers with bNeedsBody. */
+	int32 GetNumBodies() const { return NumBodies; }
 	int32 GetNumAlive() const { return Live.Num(); }
 
 private:
@@ -176,7 +180,7 @@ private:
 		FRotator Facing = FRotator::ZeroRotator;
 		double Start = 0.0;
 		float Seconds = 0.f, Radius = 0.f;
-		bool bLeft = false, bArea = true, bFromGiven = false;
+		bool bLeft = false, bArea = true, bFromGiven = false, bBody = false;
 		FLinearColor Tint = FLinearColor(0.f, 0.f, 0.f, 0.f);
 	};
 	struct FLive
@@ -199,7 +203,9 @@ private:
 
 	void Add(const UMMOAbilityVisual& Visual, EMMOEffectPhase Phase, AActor* Anchor, const FVector& Location, const FRotator& Facing,
 		float Seconds, float Radius, const TSharedPtr<FFlight>& Flight = nullptr, FName Key = NAME_None,
-		const FLinearColor& Tint = FLinearColor(0.f, 0.f, 0.f, 0.f));
+		const FLinearColor& Tint = FLinearColor(0.f, 0.f, 0.f, 0.f), int32 Bodies = 0);
+	/** What bNeedsBody asks for, at everybody within the area. */
+	void AddBodies(const FFlight& Flight, const FRotator& Facing);
 	void Show(FLive& Item);
 	void Hide(FLive& Item);
 	void Place(FLive& Item, float Age);
@@ -208,7 +214,7 @@ private:
 
 	TArray<FLive> Live;
 	TArray<TSharedPtr<FFlight>> Flights;
-	int32 Started[5] = {};
+	int32 Started[5] = {}, NumBodies = 0;
 	/** Mesh (null for a decal) and material. */
 	TSet<TPair<const UObject*, const UObject*>> Warmed;
 

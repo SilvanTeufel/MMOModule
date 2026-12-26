@@ -273,6 +273,32 @@ MMO_CLASS_TEST(Rules)
 MMO_CLASS_TEST(Races)
 #undef MMO_CLASS_TEST
 
+/** Points at everything and plays at random; other maps, other dice. */
+#define MMO_MONKEY_TEST(Name, Map, Seed) \
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayMonkey##Name, "MMOModule.Play.Monkey." #Name, Flags) \
+	bool FMMOPlayMonkey##Name::RunTest(const FString&) { return RunInMap(*this, TEXT(Map), TEXT("MMO.Test.Monkey 60 " #Seed), 180.0); }
+MMO_MONKEY_TEST(Field, "Zone_Testgelaende", 1)
+MMO_MONKEY_TEST(Valley, "Zone_Talstadt", 2)
+#undef MMO_MONKEY_TEST
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayLook, "MMOModule.Play.Look", Flags)
+bool FMMOPlayLook::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Look"), 120.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayPoses, "MMOModule.Play.Poses", Flags)
+bool FMMOPlayPoses::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Look poses"), 120.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayEconomy, "MMOModule.Play.Economy.Trade", Flags)
+bool FMMOPlayEconomy::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.Economy"), 180.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlaySets, "MMOModule.Play.Economy.Sets", Flags)
+bool FMMOPlaySets::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Economy sets"), 120.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayPatrolField, "MMOModule.Play.Patrol.Field", Flags)
+bool FMMOPlayPatrolField::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Patrol"), 200.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayPatrolValley, "MMOModule.Play.Patrol.Valley", Flags)
+bool FMMOPlayPatrolValley::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.Patrol"), 200.0); }
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayBody, "MMOModule.Play.Body", Flags)
 bool FMMOPlayBody::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Body"), 120.0); }
 

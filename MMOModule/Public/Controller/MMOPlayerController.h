@@ -76,7 +76,8 @@ public:
 	void RunCommand(EMMOCommand Command);
 
 	/** An attack turns the character to the selected enemy, or to where the camera looks, and then goes off. */
-	void UseAbility(int32 Slot);
+	/** Clicked: whoever was just selected, the server confirms it a moment later. */
+	void UseAbility(int32 Slot, const AActor* Clicked = nullptr);
 
 	/** The next key pressed is bound to this command. Escape cancels. */
 	void WaitForKey(EMMOCommand Command);
@@ -85,6 +86,8 @@ public:
 
 	/** The living enemy under the mouse pointer. */
 	class AUnitBase* FindUnitUnderCursor() const;
+	/** Gives the target up. False if there was none. */
+	bool DropTarget();
 
 	UMMOTargetingComponent* GetTargeting() const { return Targeting; }
 	/** The unit closest to this ray, by shape. */
@@ -181,6 +184,8 @@ private:
 
 	/** Where the character faces. The camera looks along it, plus the orbit while the mouse turns it. */
 	float Heading = 0.f;
+	/** Turns the body, not the camera. */
+	void FaceTo(const FVector& Where);
 	float Orbit = 0.f;
 	float ViewPitch = -14.f;
 	FRotator LastView = FRotator(-1000.f, 0.f, 0.f);

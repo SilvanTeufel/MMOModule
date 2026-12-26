@@ -37,8 +37,8 @@ struct MMOMODULE_API FMMOCharacterState
 {
 	GENERATED_BODY()
 
-	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. */
-	static constexpr int32 CurrentVersion = 2;
+	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. 3: has got the potions for the start. 4: professions, and the sets to try out. */
+	static constexpr int32 CurrentVersion = 4;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 SaveVersion = 1;
 	/** UTC. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FDateTime SavedAt;
@@ -90,6 +90,11 @@ struct MMOMODULE_API FMMOCharacterState
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 ManaPotions = 0;
 	/** Food, drinks and elixirs. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOSupply> Supplies;
+
+	/** EMMOProfession. */
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") uint8 Profession = 0;
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 ProfessionSkill = 0;
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<FMMOSupply> Materials;
 
 	/** Achievements: unlocked flags + counters + active title index (255 = none). */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TArray<uint8> AchievementsUnlocked;

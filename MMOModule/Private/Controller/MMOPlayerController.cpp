@@ -18,6 +18,8 @@
 #include "Trade/MMOTradeComponent.h"
 #include "Input/MMOControls.h"
 #include "Instances/MMOPortal.h"
+#include "Professions/MMOProfessionComponent.h"
+#include "Professions/MMOResourceNode.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Components/CapsuleComponent.h"
 #include "GAS/AttributeSetBase.h"
@@ -469,11 +471,22 @@ void AMMOPlayerController::OnCameraUp()
 	if (!bTurningCamera) { return; }
 	bTurningCamera = false;
 	ReleasePointer();
-	// A short press without moving is a click: select what is there, or nothing.
-	if (!bSteering && CameraTravel < 1.5f && FPlatformTime::Seconds() - CameraDownTime < 0.35 && Targeting)
+	// A short press without moving is a click: the first ability, at whoever is there or in the direction of the camera.
+	if (CameraTravel >= 1.5f || FPlatformTime::Seconds() - CameraDownTime >= 0.35 || !MMOCharacter) { return; }
+	AUnitBase* Unit = bSteering ? nullptr : FindUnitUnderCursor();
+	if (Unit && Targeting)
 	{
-		Targeting->SelectTarget(FindUnitUnderCursor());
+		Targeting->SelectTarget(Unit);
+		if (!UMMOGameplayAbility::IsHostile(MMOCharacter, Unit)) { return; } // a friend is only selected
 	}
+	if (!MMOCharacter->GetMount()) { UseAbility(0, Unit); }
+}
+
+bool AMMOPlayerController::DropTarget()
+{
+	if (!Targeting || !MMOCharacter || !MMOCharacter->GetCurrentTarget()) { return false; }
+	Targeting->SelectTarget(nullptr);
+	return true;
 }
 
 AUnitBase* AMMOPlayerController::FindUnitUnderCursor() const
@@ -546,19 +559,24 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 		if (Unit) { Me->RequestFirePrimary(Unit->GetActorLocation()); }
 		break;
 	}
+	case EMMOCommand::Professions:  if (Hud) { Hud->ToggleProfessions(); } break;
 	case EMMOCommand::Interact:
 		if (AActor* Thing = Me->FindInteractable())
 		{
+			if (Cast<AMMOResourceNode>(Thing)) { FaceTo(Thing->GetActorLocation()); }
 			if (const AMMOVendor* Vendor = Cast<AMMOVendor>(Thing)) { if (Hud && Vendor->bContractBoard) { Hud->ToggleContracts(); } else if (Hud) { Hud->ToggleStore(); } }
 			else if (const AMMOPortal* Portal = Cast<AMMOPortal>(Thing); Portal && Portal->Kind == EMMOPortalKind::Arena) { if (Hud) { Hud->ToggleArena(); } }
 			else if (Portal && Portal->Kind == EMMOPortalKind::GroupBoard) { if (Hud) { Hud->ToggleGroups(); } }
 			else if (Portal && Portal->Kind == EMMOPortalKind::Guild) { if (Hud) { Hud->ToggleGuild(); } }
+			else if (Portal && Portal->Kind == EMMOPortalKind::Auction) { if (Hud) { Hud->ToggleAuction(); } }
+			else if (Portal && Portal->Kind == EMMOPortalKind::Trainer) { if (Hud) { Hud->ToggleProfessions(); } }
 			else
 			{
 				if (Portal && Portal->EnterSound) { UGameplayStatics::PlaySound2D(this, Portal->EnterSound, 0.7f); }
 				Me->Server_Interact(Thing);
 			}
 		}
+		else if (FVector Tree; Me->GetProfessions()->FindTree(Tree)) { FaceTo(Tree); Me->GetProfessions()->Server_Fell(Tree); }
 		break;
 	case EMMOCommand::Ability1: case EMMOCommand::Ability2: case EMMOCommand::Ability3: case EMMOCommand::Ability4: case EMMOCommand::Ability5: case EMMOCommand::Ability6: case EMMOCommand::Ability7: case EMMOCommand::Ability8:
 		UseAbility(int32(Command) - int32(EMMOCommand::Ability1) + GetAbilityBar() * UMMOClassData::MaxSpells);
@@ -581,7 +599,16 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 	}
 }
 
-void AMMOPlayerController::UseAbility(int32 Slot)
+void AMMOPlayerController::FaceTo(const FVector& Where)
+{
+	const FVector Way = MMOCharacter ? Where - MMOCharacter->GetActorLocation() : FVector::ZeroVector;
+	if (Way.SizeSquared2D() < 100.0) { return; }
+	const float Seen = Heading + Orbit;
+	Heading = FRotator::NormalizeAxis(float(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X))));
+	Orbit = FRotator::NormalizeAxis(Seen - Heading); // the camera stays where it is
+}
+
+void AMMOPlayerController::UseAbility(int32 Slot, const AActor* Clicked)
 {
 	if (!MMOCharacter) { return; }
 	const FMMOSpell* Spell = MMOCharacter->GetSpellInfo(Slot);
@@ -591,7 +618,7 @@ void AMMOPlayerController::UseAbility(int32 Slot)
 	if (bAttack && !bInHeadset && !MMOCharacter->IsMMODead() && !MMOCharacter->IsIncapacitated())
 	{
 		// Nobody strikes over the shoulder. The camera stays where it is for the moment and follows.
-		const AActor* Target = MMOCharacter->GetCurrentTarget();
+		const AActor* Target = Clicked ? Clicked : MMOCharacter->GetCurrentTarget();
 		const bool bFoe = UMMOGameplayAbility::IsHostile(MMOCharacter, Target);
 		const float Seen = Heading + Orbit;
 		const float Wanted = bFoe ? float((Target->GetActorLocation() - MMOCharacter->GetActorLocation()).Rotation().Yaw) : Seen;

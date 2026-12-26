@@ -12,6 +12,7 @@
 #include "TwoBoneIK.h"
 #include "GAS/AttributeSetBase.h"
 #include "Inventory/MMOSupplyComponent.h"
+#include "Professions/MMOProfessionComponent.h"
 #include "Status/MMOStatusComponent.h"
 #include "World/MMOMount.h"
 
@@ -468,6 +469,7 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const UAnimSequence* Next = Stand;
 	float Rate = 1.f;
 	bool bLoops = true;
+	bWorks = false;
 	float Blend = 0.16f;
 	if (Me->IsMMODead())
 	{
@@ -491,6 +493,7 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		if (Next == Set->Sit && Gaits && Gaits->RiderStand) { Next = Gaits->RiderStand; }
 	}
 	else if (Set->Eat && Speed < 10.f && AirTime <= 0.f && Me->GetSupplies()->IsEating()) { Next = Set->Eat; Blend = 0.4f; }
+	else if (Speed < 10.f && AirTime <= 0.f && Me->GetProfessions()->IsWorking()) { const TObjectPtr<UAnimSequence>* Works = Set->Work.Find(Me->GetProfessions()->GetWork().Kind); if (Works) { Next = *Works; bWorks = true; Blend = 0.25f; } }
 	else if (AirTime > 0.f)     { Next = Velocity.Z > 0.f ? Set->Jump : Set->Fall; bLoops = Next == Set->Fall; }
 	else if (Speed > 10.f)
 	{
@@ -504,13 +507,14 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (!Next) { Next = Set->Idle; }
 	if (Next != Base)
 	{
-		if (Base == Set->Sit || Base == Set->Sleep || Base == Set->Eat) { Blend = 0.35f; } // gets up
+		if (Base == Set->Sit || Base == Set->Sleep || Base == Set->Eat || (bWorked && !bWorks)) { Blend = 0.35f; } // gets up
 		if (Next == Set->Idle && Base && Set->Ready.Num() && Speed <= 10.f) { Blend = FMath::Max(Blend, 0.45f); } // relaxes
 		FadeSeconds = Blend;
 		Base = Next;
 		BaseTime = 0.f;
 		++BaseChanges;
 	}
+	bWorked = bWorks;
 	bBaseLoops = bLoops;
 	bRides = bMounted && Me->GetMount()->GetGaits() && Base == Me->GetMount()->GetGaits()->RiderStand;
 	if (Base)
@@ -568,7 +572,7 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SpinWeight = FMath::FInterpConstantTo(SpinWeight, bTurning ? 1.f : 0.f, DeltaSeconds, 5.f);
 
 	FRotator Look = Me->GetLook();
-	const bool bLooks = !Me->IsMMODead() && !Me->IsIncapacitated() && !(bWholeBody && Montage) && !bTurning && Base != Set->Sleep && Base != Set->Eat;
+	const bool bLooks = !Me->IsMMODead() && !Me->IsIncapacitated() && !(bWholeBody && Montage) && !bTurning && !bWorks && Base != Set->Sleep && Base != Set->Eat;
 	// Nobody has an owl's neck: what lies behind is not looked at, and on the way there the head comes back.
 	const float Side = float(Look.Yaw), Beyond = 1.f - FMath::SmoothStep(105.f, 160.f, FMath::Abs(Side));
 	const float WantedYaw = bLooks ? FMath::Clamp(Side, -72.f, 72.f) * Beyond : 0.f;

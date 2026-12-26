@@ -2,7 +2,12 @@
 
 #include "Spawning/MMOMobSpawner.h"
 #include "Spawning/MMOLeashComponent.h"
+#include "Actors/Waypoint.h"
 #include "Characters/Unit/UnitBase.h"
+#include "Components/BoxComponent.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
+#include "Store/MMOVendor.h"
 #include "GAS/AttributeSetBase.h"
 #include "Quests/MMOContracts.h"
 #include "GameModes/RTSGameModeBase.h"
@@ -60,10 +65,57 @@ void AMMOMobSpawner::BeginPlay()
 		UE_LOG(LogMMO, Warning, TEXT("%s stands on no navmesh. Extend the NavMeshBoundsVolume, run Build Paths and save the map."), *GetActorNameOrLabel());
 	}
 
+	if (bPatrol) { MakeWaypoint(); }
 	CheckPlayers();
 	GetWorldTimerManager().SetTimer(CheckTimer, this, &AMMOMobSpawner::CheckPlayers, CheckSeconds, true, FMath::FRandRange(0.1f, CheckSeconds));
 	GetWorldTimerManager().SetTimer(TopUpTimer, this, &AMMOMobSpawner::TopUp,
 		FMath::Max(1.f, RespawnInterval), /*bLoop*/ true);
+}
+
+float AMMOMobSpawner::GetPatrolRadius() const { return bPatrol && Waypoint ? float(Waypoint->PatrolCloseOffset.X) : 0.f; }
+
+void AMMOMobSpawner::MakeWaypoint()
+{
+	const UMMOModuleSettings& Settings = *UMMOModuleSettings::Get();
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	FVector Place = Waypoint ? Waypoint->GetActorLocation() : GetActorLocation();
+	FNavLocation OnMesh;
+	if (Nav && Nav->ProjectPointToNavigation(Place, OnMesh, FVector(SpawnRadius, SpawnRadius, 1000.f))) { Place = OnMesh.Location; }
+
+	// Nobody wants wolves at the counter or where one comes into the world.
+	FVector Safe = FVector::ZeroVector;
+	double Nearest = TNumericLimits<double>::Max();
+	auto Look = [&](const AActor& Each)
+	{
+		const double Way = FVector::Dist2D(Each.GetActorLocation(), Place);
+		if (Way < Nearest) { Nearest = Way; Safe = Each.GetActorLocation(); }
+	};
+	for (TActorIterator<AMMOVendor> It(GetWorld()); It; ++It) { Look(**It); }
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It) { Look(**It); }
+	const float Least = Settings.PatrolRadiusMin;
+	const float Most = float(FMath::Clamp(Nearest - Settings.PatrolKeepAway, double(Least), double(FMath::Max(Least, Settings.PatrolRadiusMax))));
+	const float Radius = FMath::FRandRange(Least, Most);
+	if (!Waypoint && Nav && Nearest < Radius + Settings.PatrolKeepAway)
+	{
+		const FVector Away = (Place - Safe).GetSafeNormal2D() * (Radius + Settings.PatrolKeepAway - Nearest);
+		if (Nav->ProjectPointToNavigation(Place + Away, OnMesh, FVector(600.f, 600.f, 1500.f))) { Place = OnMesh.Location; }
+	}
+
+	if (!Waypoint)
+	{
+		const FTransform At(Place);
+		Waypoint = GetWorld()->SpawnActorDeferred<AWaypoint>(AWaypoint::StaticClass(), At, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Waypoint) { return; }
+		Waypoint->SetReplicates(false); // only the server sends mobs on their way
+		Waypoint->TeamId = MobTeamId;
+		Waypoint->BoxComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Waypoint->FinishSpawning(At);
+		Waypoint->SetActorTickEnabled(false);
+	}
+	Waypoint->PatrolCloseToWaypoint = true;
+	Waypoint->PatrolCloseOffset = FVector2D(Radius);
+	Waypoint->PatrolCloseMinInterval = Settings.PatrolIdleMin;
+	Waypoint->PatrolCloseMaxInterval = FMath::Max(Settings.PatrolIdleMin, Settings.PatrolIdleMax);
 }
 
 bool AMMOMobSpawner::IsPlayerNear(const FVector& Location, float Distance) const
@@ -148,7 +200,7 @@ namespace
 }
 
 AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
-	TEnumAsByte<UnitData::EState> State, float LeashRadius, const FVector& Home, float AggroRadius, int32 Level)
+	TEnumAsByte<UnitData::EState> State, float LeashRadius, const FVector& Home, float AggroRadius, int32 Level, AWaypoint* Around)
 {
 	ARTSGameModeBase* GameMode = World ? Cast<ARTSGameModeBase>(World->GetAuthGameMode()) : nullptr;
 	if (!Class || !GameMode)
@@ -170,6 +222,7 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	// already sees the correct values.
 	Unit->TeamId = TeamId;
 	Unit->SetMeshRotationServer();
+	if (Around) { State = UnitData::PatrolRandom; Unit->NextWaypoint = Around; }
 	Unit->UnitState = State;
 	Unit->UnitStatePlaceholder = State;
 	const UMMOCrowdBodyComponent* Baked = AActor::GetActorClassDefaultComponent<UMMOCrowdBodyComponent>(Class);
@@ -192,11 +245,12 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	if (UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Unit->GetWorld())) { Nav->UpdateActorInNavOctree(*Unit); }
 	Unit->GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Unit, [Unit]() { Unit->UpdateNavigationRelevance(); }));
 	MMOServerUnit::Reduce(*Unit);
-	if (LeashRadius > 0.f)
+	if (LeashRadius > 0.f || Around)
 	{
 		UMMOLeashComponent* Leash = NewObject<UMMOLeashComponent>(Unit);
 		Leash->Home = Home;
 		Leash->Radius = LeashRadius;
+		Leash->Waypoint = Around;
 		Leash->RegisterComponent();
 	}
 	return Unit;
@@ -236,9 +290,13 @@ FVector AMMOMobSpawner::FindSpot() const
 AUnitBase* AMMOMobSpawner::SpawnOne()
 {
 	const FVector Home = FindSpot(); // everybody has their own, and returns to it
-	AUnitBase* Unit = SpawnMob(GetWorld(), MobClass, Home + FVector(0.0, 0.0, SpawnZOffset), MobTeamId, InitialState, LeashRadius, Home, AggroRadius, MobLevel);
+	AUnitBase* Unit = SpawnMob(GetWorld(), MobClass, Home + FVector(0.0, 0.0, SpawnZOffset), MobTeamId, InitialState, LeashRadius, Home, AggroRadius, MobLevel, bPatrol ? Waypoint.Get() : nullptr);
 	if (Unit)
 	{
+		if (!UMMOModuleSettings::Get()->bMobsFightEachOther) // its entity follows
+		{
+			for (TActorIterator<AMMOMobSpawner> It(GetWorld()); It; ++It) { if (It->MobTeamId >= 0 && It->MobTeamId < 63) { Unit->AlliedTeamsMask |= 1LL << It->MobTeamId; } }
+		}
 		if (const FName Contract = UMMOContractSubsystem::IdOf(*this); !Contract.IsNone()) { Unit->Tags.Add(Contract); }
 		Spawned.Add(Unit);
 		UE_LOG(LogMMO, Log, TEXT("%s spawned mob %s (team %d, idx %d). Alive=%d/%d"),

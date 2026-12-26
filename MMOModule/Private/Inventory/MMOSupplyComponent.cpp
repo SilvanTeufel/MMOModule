@@ -75,6 +75,14 @@ bool UMMOSupplyComponent::Add(FName ItemId, int32 Count)
 	return true;
 }
 
+bool UMMOSupplyComponent::Take(FName ItemId, int32 Count)
+{
+	FMMOSupply* Entry = Supplies.FindByPredicate([ItemId](const FMMOSupply& S) { return S.ItemId == ItemId; });
+	if (!GetOwner()->HasAuthority() || !Entry || Count < 1 || Entry->Count < Count) { return false; }
+	Entry->Count -= Count;
+	return true;
+}
+
 void UMMOSupplyComponent::Restore(const TArray<FMMOSupply>& In)
 {
 	Supplies.Reset();

@@ -34,6 +34,7 @@ void AMMOItemPickup::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AMMOItemPickup, ItemId);
+	DOREPLIFETIME(AMMOItemPickup, Count);
 	DOREPLIFETIME(AMMOItemPickup, bTaken);
 }
 
@@ -80,19 +81,33 @@ void AMMOItemPickup::Tick(float DeltaSeconds)
 	}
 }
 
+void AMMOItemPickup::Reserve(AMMOPlayerCharacter* For, float Seconds)
+{
+	ReservedFor = For;
+	ReservedUntil = GetWorld()->GetTimeSeconds() + Seconds;
+}
+
 bool AMMOItemPickup::Collect(AMMOPlayerCharacter* Player)
 {
+	if (Player && ReservedFor.IsValid() && ReservedFor != Player && GetWorld()->GetTimeSeconds() < ReservedUntil)
+	{
+		Player->Client_Notice(NSLOCTEXT("MMO", "NotYours", "That belongs to somebody else"));
+		return false;
+	}
+	FText Why;
 	if (!HasAuthority() || bTaken || !Player || !Player->GetInventory() || Player->IsMMODead()
 		|| FVector::Dist2D(Player->GetActorLocation(), GetActorLocation()) > InteractRadius + 100.f
-		|| !Player->GetInventory()->AddToBagById(ItemId))
+		|| !Player->GetInventory()->Give(ItemId, FMath::Max(1, Count), Why))
 	{
+		if (Player && !Why.IsEmpty()) { Player->Client_Notice(Why); }
 		return false;
 	}
 	bTaken = true;
 	OnRep_Taken();
 	ForceNetUpdate();
 	UE_LOG(LogMMO, Log, TEXT("%s picked up %s."), *Player->GetName(), *ItemId.ToString());
-	if (RespawnSeconds > 0.f)
+	if (RespawnSeconds <= 0.f) { SetLifeSpan(2.f); }
+	else
 	{
 		GetWorldTimerManager().SetTimer(RespawnTimer, this, &AMMOItemPickup::Restore, RespawnSeconds, false);
 	}

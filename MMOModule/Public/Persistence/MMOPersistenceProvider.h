@@ -10,9 +10,11 @@
 
 struct FMMOCharacterState;
 struct FMMORoster;
+struct FMMOAuctionBook;
 
 DECLARE_DELEGATE_TwoParams(FOnMMOCharacterLoaded, bool /*bSuccess*/, const FMMOCharacterState& /*State*/);
 DECLARE_DELEGATE_OneParam(FOnMMORosterLoaded, const FMMORoster& /*Empty if there is none*/);
+DECLARE_DELEGATE_TwoParams(FOnMMOAuctionsLoaded, bool /*bSuccess*/, const FMMOAuctionBook& /*Book*/);
 DECLARE_DELEGATE_OneParam(FOnMMOSaved, bool /*bSuccess*/);
 DECLARE_DELEGATE_TwoParams(FOnMMOHandoffReady, bool /*bSuccess*/, const FMMOHandoffTicket& /*Ticket*/);
 DECLARE_DELEGATE_ThreeParams(FOnMMOTicketRedeemed, bool /*bSuccess*/, const FMMOCharacterKey& /*Key*/, const FMMOCharacterState& /*State*/);
@@ -45,6 +47,10 @@ public:
 	/** The characters of an account. The key is the account with its first character. Without these two everybody has one character. */
 	virtual void LoadRoster(const FMMOCharacterKey& Account, FOnMMORosterLoaded OnLoaded);
 	virtual void SaveRoster(const FMMOCharacterKey& Account, const FMMORoster& Roster) {}
+
+	/** The book of the auction house. bSuccess is true for "there is none yet" and false for "it cannot be read". */
+	virtual void LoadAuctions(FOnMMOAuctionsLoaded OnLoaded);
+	virtual void SaveAuctions(const FMMOAuctionBook& Book) {}
 
 	/** Source zone: persist first, then ask for the permit. Never hand state to the client. */
 	virtual void RequestHandoff(const FMMOCharacterKey& Key, FName TargetZoneId, FOnMMOHandoffReady OnReady) = 0;

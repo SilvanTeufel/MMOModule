@@ -106,9 +106,9 @@ namespace MMOZoneTest
 					++Mobs;
 					const double Feet = It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - GroundUnder(World, It->GetActorLocation());
 					Off += FMath::Abs(Feet) > 60.0;
-					Away += FVector::Dist2D(It->GetActorLocation(), R.Camp->GetActorLocation()) > R.Camp->SpawnRadius * 1.5f + 1500.f;
+					Away += FVector::Dist2D(It->GetActorLocation(), R.Camp->GetActorLocation()) > R.Camp->SpawnRadius * 1.5f + 1500.f + R.Camp->GetPatrolRadius();
 				}
-				MMOTestRun::Check(Mobs > 0 && Off == 0 && Away == 0, TEXT("Mobs stehen am Boden und im Lager"), FString::Printf(TEXT("%d Mobs, %d nicht am Boden, %d ausserhalb"), Mobs, Off, Away));
+				MMOTestRun::Check(Mobs > 0 && Off == 0 && Away == 0, TEXT("Mobs am Boden und in ihrem Gebiet"), FString::Printf(TEXT("%d Mobs, %d nicht am Boden, %d ausserhalb"), Mobs, Off, Away));
 				Me->TeleportServer(R.Home);
 				Next();
 			}
@@ -145,7 +145,7 @@ namespace MMOZoneTest
 				{
 					FName Cheapest;
 					int32 Price = MAX_int32;
-					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && P < Price) { Price = P; Cheapest = Id; } }
+					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && !Inv->GetItemDef(Id).bMaterial && P < Price) { Price = P; Cheapest = Id; } }
 					if (Cheapest.IsNone()) // an innkeeper: what one eats goes to the supplies
 					{
 						const FName Food = Me->GetCurrentVendor()->GetItemsForSale()[0];
