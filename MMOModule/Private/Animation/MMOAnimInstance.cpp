@@ -37,7 +37,11 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 		FlinchStrength = From->FlinchStrength;
 		const UAnimMontage* Montage = From->GetCurrentActiveMontage();
 		Slot = Montage && Montage->SlotAnimTracks.Num() ? Montage->SlotAnimTracks[0].SlotName : Slot;
-		bWholeBody = From->bWholeBody;
+		SlotLegs = From->bWholeBody ? 1.f : FMath::Max(From->StandWeight, From->SpinWeight);
+		for (int32 i = 0; i < 2; ++i) { FootYaw[i] = From->Feet[i].Yaw; FootLift[i] = From->Feet[i].Lift; }
+		LookYaw = From->LookYaw;
+		LookPitch = From->LookPitch;
+		LookChest = From->LookChest;
 		Ride.Reset();
 		const AMMOPlayerCharacter* Me = From->bRides ? Cast<AMMOPlayerCharacter>(From->TryGetPawnOwner()) : nullptr;
 		const AMMOMount* Mount = Me ? Me->GetMount() : nullptr;
@@ -138,9 +142,11 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 				SlotEvaluatePose(Slot, Source, SourceWeight, Blended, SlotWeight, TotalWeight);
 				const FCompactPoseBoneIndex Root(0);
 				Over.Pose[Root] = Over.Pose.GetRefPose(Root);
-				Mix(Over, 1.f, bWholeBody ? 1.f : StandWeight);
+				Mix(Over, 1.f, SlotLegs);
 			}
 		}
+		if (FMath::Abs(LookYaw) + FMath::Abs(LookPitch) > 0.5f) { TurnHead(Pose); }
+		if (FMath::Abs(FootYaw[0]) + FMath::Abs(FootYaw[1]) + FootLift[0] + FootLift[1] > 0.3f) { MoveFeet(Pose); }
 		if (Flinch)
 		{
 			FPoseContext Over(this);
@@ -160,6 +166,86 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 	}
 
 private:
+	static FCompactPoseBoneIndex FindBone(const FBoneContainer& Bones, FName Name)
+	{
+		const int32 Index = Bones.GetPoseBoneIndexForBoneName(Name);
+		return Index != INDEX_NONE ? Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index)) : FCompactPoseBoneIndex(INDEX_NONE);
+	}
+
+	/** A little from the chest, most of it from the neck and the head. In a fight the chest does more: the weapon goes along. */
+	void TurnHead(FCompactPose& Pose) const
+	{
+		static const FName Names[] = { "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head" };
+		static const float Parts[] = { 0.34f, 0.33f, 0.33f, 0.3f, 0.3f, 0.4f };
+		const FBoneContainer& Bones = Pose.GetBoneContainer();
+		float Yaw = 0.f, Pitch = 0.f;
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Names); ++i)
+		{
+			const FCompactPoseBoneIndex Bone = FindBone(Bones, Names[i]);
+			if (Bone.GetInt() == INDEX_NONE) { continue; }
+			FQuat Above = FQuat::Identity; // as it is by now
+			for (FCompactPoseBoneIndex P = Bones.GetParentBoneIndex(Bone); P.GetInt() != INDEX_NONE; P = Bones.GetParentBoneIndex(P)) { Above = Pose[P].GetRotation() * Above; }
+			// What the bones below have turned is in it already.
+			const float Part = Parts[i] * (i < 3 ? LookChest : 1.f - LookChest);
+			const FQuat Before = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Yaw)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Pitch));
+			Yaw += LookYaw * Part;
+			Pitch += LookPitch * Part;
+			// The mesh looks along +Y.
+			const FQuat After = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Yaw)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Pitch));
+			const FQuat Is = Above * Pose[Bone].GetRotation();
+			Pose[Bone].SetRotation((Above.Inverse() * After * Before.Inverse() * Is).GetNormalized());
+		}
+	}
+
+	/** Puts the feet where they stand on the ground. The hips go half the way, the chest stays. */
+	void MoveFeet(FCompactPose& Pose) const
+	{
+		const FBoneContainer& Bones = Pose.GetBoneContainer();
+		const FCompactPoseBoneIndex Hips = FindBone(Bones, "pelvis"), Spine = FindBone(Bones, "spine_01");
+		static const FName Legs[2][3] = { { "thigh_l", "calf_l", "foot_l" }, { "thigh_r", "calf_r", "foot_r" } };
+		if (Hips.GetInt() == INDEX_NONE || Spine.GetInt() == INDEX_NONE) { return; }
+		FCSPose<FCompactPose> Whole;
+		Whole.InitPose(Pose);
+		FTransform Knee[2], Foot[2];
+		FCompactPoseBoneIndex Bone[2][3] = { { Hips, Hips, Hips }, { Hips, Hips, Hips } };
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			for (int32 i = 0; i < 3; ++i) { Bone[Side][i] = FindBone(Bones, Legs[Side][i]); if (Bone[Side][i].GetInt() == INDEX_NONE) { return; } }
+			Knee[Side] = Whole.GetComponentSpaceTransform(Bone[Side][1]);
+			Foot[Side] = Whole.GetComponentSpaceTransform(Bone[Side][2]);
+		}
+		auto Around = [](float Degrees) { return FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Degrees)); };
+		TArray<FBoneTransform> Changed;
+		FTransform Hip = Whole.GetComponentSpaceTransform(Hips);
+		const FTransform Back = Whole.GetComponentSpaceTransform(Spine);
+		const FQuat Half = Around(0.25f * (FootYaw[0] + FootYaw[1]));
+		const FTransform SpineIn = Back.GetRelativeTransform(Hip);
+		Hip.SetRotation(Half * Hip.GetRotation());
+		Hip.AddToTranslation(FVector(0.0, 0.0, -0.12 * (FootLift[0] + FootLift[1]) - 0.02 * FMath::Abs(FootYaw[0] - FootYaw[1])));
+		FTransform NewBack = SpineIn * Hip;
+		NewBack.SetRotation(Back.GetRotation());
+		Changed.Add(FBoneTransform(Hips, Hip));
+		Changed.Add(FBoneTransform(Spine, NewBack));
+		Whole.LocalBlendCSBoneTransforms(Changed, 1.f);
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const FQuat Turn = Around(FootYaw[Side]);
+			const FVector Goal = Turn.RotateVector(Foot[Side].GetLocation()) + FVector(0.0, 0.0, FootLift[Side]);
+			const FVector Ahead = Turn.RotateVector(FVector::YAxisVector);
+			// Off the ground the toes hang down a little.
+			const FQuat Toes(Turn.RotateVector(FVector::XAxisVector), FMath::DegreesToRadians(-1.6 * FootLift[Side]));
+			FTransform A = Whole.GetComponentSpaceTransform(Bone[Side][0]), B = Whole.GetComponentSpaceTransform(Bone[Side][1]), C = Whole.GetComponentSpaceTransform(Bone[Side][2]);
+			AnimationCore::SolveTwoBoneIK(A, B, C, Turn.RotateVector(Knee[Side].GetLocation()) + Ahead * 40.0, Goal, false, 1.0, 1.02);
+			C.SetRotation((Toes * Turn * Foot[Side].GetRotation()).GetNormalized());
+			Changed.Reset();
+			Changed.Add(FBoneTransform(Bone[Side][0], A));
+			Changed.Add(FBoneTransform(Bone[Side][1], B));
+			Changed.Add(FBoneTransform(Bone[Side][2], C));
+			Whole.LocalBlendCSBoneTransforms(Changed, 1.f);
+		}
+		FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Whole), Pose);
+	}
+
 	/** Bends both arms so that the hands are where the controllers are. */
 	void MoveHands(FCompactPose& Pose) const
 	{
@@ -234,7 +320,9 @@ private:
 	MMOPoseMix::FParts Ride;
 	int32 BaseChanges = 0;
 	FName UpperBody, Slot;
-	bool bWholeBody = false;
+	float SlotLegs = 1.f;
+	float FootYaw[2] = { 0.f, 0.f }, FootLift[2] = { 0.f, 0.f };
+	float LookYaw = 0.f, LookPitch = 0.f, LookChest = 0.f;
 	TArray<FTransform> Shown, Frozen;
 	TBitArray<> Upper;
 	uint16 UpperSerial = 0;
@@ -292,6 +380,8 @@ void UMMOAnimInstance::PlayBodyMontage(UAnimMontage* Montage, bool bLoop)
 	const AMMOPlayerCharacter* Me = Cast<AMMOPlayerCharacter>(TryGetPawnOwner());
 	bWholeBody = Me && Me->GetAnimSet() && (Me->GetAnimSet()->MountUp == Montage || Me->GetAnimSet()->MountUpRight == Montage || Me->GetAnimSet()->MountDown == Montage);
 	if (!bWholeBody) { FightSeconds = 0.f; }
+	bSpin = Me && Me->GetAnimSet() && Me->GetAnimSet()->Spins.Contains(Montage);
+	if (bSpin) { SpinWeight = 1.f; }
 	Looping = bLoop ? Montage : nullptr;
 	if (bLoop && Montage->CompositeSections.Num())
 	{
@@ -306,6 +396,50 @@ void UMMOAnimInstance::StopLoop()
 {
 	if (Looping) { Montage_Stop(0.2f, Looping); }
 	Looping = nullptr;
+}
+
+void UMMOAnimInstance::UpdateFeet(float Yaw, bool bStands, float DeltaSeconds)
+{
+	const float Turned = bHasYaw ? FRotator::NormalizeAxis(Yaw - LastYaw) : 0.f;
+	LastYaw = Yaw;
+	bHasYaw = true;
+	if (DeltaSeconds <= 0.f) { return; }
+	if (!bStands || FMath::Abs(Turned) > 100.f) // walks, or was put somewhere else
+	{
+		const float Keep = FMath::Exp(-14.f * DeltaSeconds);
+		for (FFoot& Foot : Feet) { Foot.Yaw *= Keep; Foot.Lift *= Keep; }
+		Stepping = INDEX_NONE;
+		TurnSpeed = StillSeconds = 0.f;
+		return;
+	}
+	TurnSpeed = FMath::FInterpTo(TurnSpeed, Turned / DeltaSeconds, DeltaSeconds, 14.f);
+	StillSeconds = FMath::Abs(TurnSpeed) < 12.f ? StillSeconds + DeltaSeconds : 0.f;
+	const float StepSeconds = FMath::Clamp(0.31f - 0.0004f * FMath::Abs(TurnSpeed), 0.14f, 0.31f);
+	for (int32 i = 0; i < 2; ++i) { if (i != Stepping) { Feet[i].Yaw = FMath::Clamp(Feet[i].Yaw - Turned, -58.f, 58.f); Feet[i].Lift = 0.f; } }
+	if (Stepping == INDEX_NONE)
+	{
+		const float Left = FMath::Abs(Feet[0].Yaw), Right = FMath::Abs(Feet[1].Yaw);
+		// The foot on the side of the turn goes first, so that the legs open instead of crossing. Afterwards the one that is further behind.
+		const int32 Next = FMath::Abs(Left - Right) < 4.f ? (TurnSpeed > 0.f ? 1 : 0) : Left > Right ? 0 : 1;
+		if (FMath::Abs(Feet[Next].Yaw) > (StillSeconds > 0.12f ? 4.f : 11.f))
+		{
+			Stepping = Next;
+			StepAlpha = 0.f;
+			Feet[Next].From = Feet[Next].Yaw;
+			++NumSteps;
+		}
+	}
+	if (Stepping != INDEX_NONE)
+	{
+		FFoot& Foot = Feet[Stepping];
+		StepAlpha = FMath::Min(1.f, StepAlpha + DeltaSeconds / StepSeconds);
+		// It lands as far ahead as it will be behind at its next step.
+		const float Goal = FMath::Clamp(0.6f * TurnSpeed * StepSeconds, -42.f, 42.f);
+		StepGoal = StepAlpha <= DeltaSeconds / StepSeconds ? Goal : FMath::FInterpTo(StepGoal, Goal, DeltaSeconds, 12.f);
+		Foot.Yaw = FMath::Lerp(Foot.From, StepGoal, FMath::SmoothStep(0.f, 1.f, StepAlpha));
+		Foot.Lift = FMath::Sin(UE_PI * StepAlpha) * FMath::Clamp(3.f + 0.1f * FMath::Abs(StepGoal - Foot.From), 3.f, 11.f);
+		if (StepAlpha >= 1.f) { Foot.Lift = 0.f; Stepping = INDEX_NONE; }
+	}
 }
 
 void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -423,4 +557,23 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	const bool bStands = Speed <= 10.f && !bMounted && AirTime <= 0.f;
 	StandWeight = FMath::FInterpConstantTo(StandWeight, bStands ? 1.f : 0.f, DeltaSeconds, 6.f);
+
+	// ---- Feet, turn of the whole body, head ----
+	const bool bUpright = bStands && !Me->IsMMODead() && (Base == Stand || Base == Set->Idle || Base == Set->Stunned);
+	UpdateFeet(float(Me->GetActorRotation().Yaw), bUpright, DeltaSeconds);
+
+	const UAnimMontage* Montage = GetCurrentActiveMontage();
+	const bool bTurning = bSpin && Montage && Montage_GetPosition(Montage) < 0.72f * Montage->GetPlayLength();
+	if (!Montage) { bSpin = false; }
+	SpinWeight = FMath::FInterpConstantTo(SpinWeight, bTurning ? 1.f : 0.f, DeltaSeconds, 5.f);
+
+	FRotator Look = Me->GetLook();
+	const bool bLooks = !Me->IsMMODead() && !Me->IsIncapacitated() && !(bWholeBody && Montage) && !bTurning && Base != Set->Sleep && Base != Set->Eat;
+	// Nobody has an owl's neck: what lies behind is not looked at, and on the way there the head comes back.
+	const float Side = float(Look.Yaw), Beyond = 1.f - FMath::SmoothStep(105.f, 160.f, FMath::Abs(Side));
+	const float WantedYaw = bLooks ? FMath::Clamp(Side, -72.f, 72.f) * Beyond : 0.f;
+	const float WantedPitch = bLooks ? FMath::Clamp(float(Look.Pitch) * 0.8f, -38.f, 48.f) * (0.35f + 0.65f * Beyond) : 0.f;
+	LookYaw = FMath::FInterpTo(LookYaw, WantedYaw, DeltaSeconds, 9.f);
+	LookPitch = FMath::FInterpTo(LookPitch, WantedPitch, DeltaSeconds, 9.f);
+	LookChest = FMath::FInterpTo(LookChest, Montage || Action != EMMOAction::None ? 0.6f : 0.22f, DeltaSeconds, 8.f);
 }
