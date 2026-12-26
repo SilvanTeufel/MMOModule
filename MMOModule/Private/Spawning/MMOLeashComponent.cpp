@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Spawning/MMOLeashComponent.h"
+#include "Actors/Waypoint.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Engine/World.h"
@@ -9,6 +10,8 @@
 #include "Mass/UnitMassTag.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
+#include "MassSignalSubsystem.h"
+#include "Mass/Signals/MySignals.h"
 #include "TimerManager.h"
 
 namespace
@@ -23,6 +26,31 @@ namespace
 		return Has.GetTags().Contains<FMassStateRunTag>() && !Has.GetTags().Contains<FMassStateDetectTag>()
 			&& !Has.GetTags().Contains<FMassStateChaseTag>() && !Has.GetTags().Contains<FMassStateAttackTag>() && !Has.GetTags().Contains<FMassStatePauseTag>();
 	}
+}
+
+bool UMMOLeashComponent::HasTag(const AUnitBase& Unit, const UScriptStruct* Tag)
+{
+	const UMassEntitySubsystem* Mass = Unit.GetWorld()->GetSubsystem<UMassEntitySubsystem>();
+	const FMassEntityHandle Entity = Unit.MassActorBindingComponent ? Unit.MassActorBindingComponent->GetEntityHandle() : FMassEntityHandle();
+	if (!Mass || !Mass->GetEntityManager().IsEntityActive(Entity)) { return false; }
+	return DoesEntityHaveTag(Mass->GetEntityManager(), Entity, Tag);
+}
+
+void UMMOLeashComponent::Patrol(AUnitBase& Unit)
+{
+	const bool bWalk = HasTag(Unit, FMassStatePatrolRandomTag::StaticStruct());
+	if (bWalk || HasTag(Unit, FMassStatePatrolIdleTag::StaticStruct()))
+	{
+		const FVector Here = Unit.GetActorLocation();
+		Stuck = bWalk && FVector::DistSquared2D(Here, Home) < FMath::Square(20.0) ? Stuck + 1 : 0;
+		Home = Here;
+		if (Stuck < 6) { return; }
+		Stuck = 0; // no way to that place: another one
+	}
+	else if (!HasTag(Unit, FMassStateIdleTag::StaticStruct()) && !HasTag(Unit, FMassStateRunTag::StaticStruct())) { return; } // in a fight
+	// The way home or a fight has ended. The host would go on as a guard now, who runs to his post and sees nobody on the way.
+	UMassSignalSubsystem* Signals = GetWorld()->GetSubsystem<UMassSignalSubsystem>();
+	if (Signals) { Signals->SignalEntity(UnitSignals::PISwitcher, Unit.MassActorBindingComponent->GetEntityHandle()); }
 }
 
 void UMMOLeashComponent::BeginPlay()
@@ -40,6 +68,8 @@ void UMMOLeashComponent::Check()
 	AUnitBase* Unit = Cast<AUnitBase>(GetOwner());
 	if (!Unit || !Unit->Attributes || Unit->Attributes->GetHealth() <= 0.f) { return; }
 
+	if (Waypoint.IsValid() && !bReturning) { Patrol(*Unit); }
+	if (Radius <= 0.f) { return; }
 	const float Distance = FVector::Dist2D(Unit->GetActorLocation(), Home);
 	if (!bReturning && Distance <= Radius) { return; }
 	if (bReturning && Distance <= FMath::Min(400.f, Radius * 0.5f))

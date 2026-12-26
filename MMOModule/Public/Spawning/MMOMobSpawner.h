@@ -8,6 +8,7 @@
 #include "MMOMobSpawner.generated.h"
 
 class AUnitBase;
+class AWaypoint;
 
 /**
  * Placeable mob spawner for the MMO zone.
@@ -79,11 +80,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	float SpawnZOffset = 120.f;
 
-	/** Farther than this from the spawner a mob gives up the chase and returns. 0 = never. */
+	/** The group wanders around a waypoint instead of standing in its camp. Radius and pauses: Project Settings, MMO Module, Mobs. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Patrol") bool bPatrol = true;
+	/** Where. Empty = a waypoint of its own at the spawner. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "MMO|Patrol", meta = (EditCondition = "bPatrol")) TObjectPtr<AWaypoint> Waypoint;
+
+	/** Farther than this from where it was lured away a mob gives up the chase and returns. 0 = never. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
 	float LeashRadius = 2000.f;
 
-	/** State the mob starts in. Patrol lets its detection/aggro acquire the player. */
+	/** State the mob starts in without a patrol. Patrol lets its detection/aggro acquire the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	TEnumAsByte<UnitData::EState> InitialState = UnitData::Patrol;
 
@@ -93,17 +99,21 @@ public:
 	 * the game mode is not an ARTSGameModeBase.
 	 */
 	static AUnitBase* SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class, const FVector& Location, int32 TeamId,
-		TEnumAsByte<UnitData::EState> State = UnitData::Patrol, float LeashRadius = 0.f, const FVector& Home = FVector::ZeroVector, float AggroRadius = 0.f, int32 Level = 1);
+		TEnumAsByte<UnitData::EState> State = UnitData::Patrol, float LeashRadius = 0.f, const FVector& Home = FVector::ZeroVector, float AggroRadius = 0.f, int32 Level = 1, AWaypoint* Around = nullptr);
 
 	/** Mobs are out. False while no player is near, see UMMOModuleSettings::MobSleepRadius. */
 	bool IsAwake() const { return bAwake; }
 	int32 GetNumAlive() const;
 	const TArray<TWeakObjectPtr<AUnitBase>>& GetMobs() const { return Spawned; }
+	/** Server: how far the group wanders from its waypoint, 0 without one. */
+	float GetPatrolRadius() const;
 
 private:
 	/** Prune dead/invalid entries, then refill the camp. */
 	void TopUp();
 
+	/** The waypoint of the group, on the navmesh. */
+	void MakeWaypoint();
 	/** Twice a second: is a player near enough to need this camp? */
 	void CheckPlayers();
 	/** Sets out one mob per frame, so a camp never costs a hitch. */

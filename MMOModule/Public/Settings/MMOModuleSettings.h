@@ -82,6 +82,26 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Zone", meta = (ClampMin = "0", Units = "cm"))
 	float MobSleepRadius = 10000.f;
 
+	/**
+	 * Every group of mobs gets a waypoint and wanders around it, with pauses (PatrolRandom and PatrolIdle of RTSUnitTemplate).
+	 * How far, is rolled for each group between these two. A waypoint set at the spawner itself keeps its place, not its radius.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "100", Units = "cm"))
+	float PatrolRadiusMin = 2000.f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "100", Units = "cm"))
+	float PatrolRadiusMax = 5000.f;
+	/** How long they stand between two walks, about. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "s"))
+	float PatrolIdleMin = 4.f;
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "s"))
+	float PatrolIdleMax = 12.f;
+	/** Patrols keep this far away from vendors and player starts, by a smaller radius and if need be by moving the waypoint. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs", meta = (ClampMin = "0", Units = "cm"))
+	float PatrolKeepAway = 1500.f;
+	/** On patrol the mobs of different teams meet, wolves and bandits for example. True: they fight it out, and the zone empties itself. */
+	UPROPERTY(config, EditAnywhere, Category = "Mobs")
+	bool bMobsFightEachOther = false;
+
 	/** What everybody has with them at first. Characters from before this existed get it once as well. */
 	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
 	int32 StartHealPotions = 5;

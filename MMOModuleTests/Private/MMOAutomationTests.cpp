@@ -293,6 +293,12 @@ bool FMMOPlayEconomy::RunTest(const FString&) { return RunInMap(*this, TEXT("Zon
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlaySets, "MMOModule.Play.Economy.Sets", Flags)
 bool FMMOPlaySets::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Economy sets"), 120.0); }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayPatrolField, "MMOModule.Play.Patrol.Field", Flags)
+bool FMMOPlayPatrolField::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Patrol"), 200.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayPatrolValley, "MMOModule.Play.Patrol.Valley", Flags)
+bool FMMOPlayPatrolValley::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Talstadt"), TEXT("MMO.Test.Patrol"), 200.0); }
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayBody, "MMOModule.Play.Body", Flags)
 bool FMMOPlayBody::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Body"), 120.0); }
 
