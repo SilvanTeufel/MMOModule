@@ -29,34 +29,34 @@ FORCEINLINE void MMOGetAchievementInfo(EMMOAchievement A, FText& OutName, FText&
 	switch (A)
 	{
 	case EMMOAchievement::FirstKill:
-		OutName = NSLOCTEXT("MMO", "AchFirstKill", "Erster Sieg");
-		OutDesc = NSLOCTEXT("MMO", "AchFirstKillD", "Erlege deinen ersten Gegner.");
-		OutTitle = NSLOCTEXT("MMO", "TitleKaempfer", "der Kämpfer");
+		OutName = NSLOCTEXT("MMO", "AchFirstKill", "First Victory");
+		OutDesc = NSLOCTEXT("MMO", "AchFirstKillD", "Defeat your first enemy.");
+		OutTitle = NSLOCTEXT("MMO", "TitleKaempfer", "the Fighter");
 		break;
 	case EMMOAchievement::Slayer:
-		OutName = NSLOCTEXT("MMO", "AchSlayer", "Schlächter");
-		OutDesc = NSLOCTEXT("MMO", "AchSlayerD", "Erlege 50 Gegner.");
-		OutTitle = NSLOCTEXT("MMO", "TitleSchlaechter", "der Schlächter");
+		OutName = NSLOCTEXT("MMO", "AchSlayer", "Slayer");
+		OutDesc = NSLOCTEXT("MMO", "AchSlayerD", "Defeat 50 enemies.");
+		OutTitle = NSLOCTEXT("MMO", "TitleSchlaechter", "the Slayer");
 		break;
 	case EMMOAchievement::Rich:
-		OutName = NSLOCTEXT("MMO", "AchRich", "Wohlhabend");
-		OutDesc = NSLOCTEXT("MMO", "AchRichD", "Besitze 1000 Gold.");
-		OutTitle = NSLOCTEXT("MMO", "TitleReiche", "der Reiche");
+		OutName = NSLOCTEXT("MMO", "AchRich", "Wealthy");
+		OutDesc = NSLOCTEXT("MMO", "AchRichD", "Own 1000 gold.");
+		OutTitle = NSLOCTEXT("MMO", "TitleReiche", "the Rich");
 		break;
 	case EMMOAchievement::Veteran:
 		OutName = NSLOCTEXT("MMO", "AchVeteran", "Veteran");
-		OutDesc = NSLOCTEXT("MMO", "AchVeteranD", "Erreiche Stufe 10.");
-		OutTitle = NSLOCTEXT("MMO", "TitleVeteran", "der Veteran");
+		OutDesc = NSLOCTEXT("MMO", "AchVeteranD", "Reach level 10.");
+		OutTitle = NSLOCTEXT("MMO", "TitleVeteran", "the Veteran");
 		break;
 	case EMMOAchievement::Adventurer:
-		OutName = NSLOCTEXT("MMO", "AchAdv", "Abenteurer");
-		OutDesc = NSLOCTEXT("MMO", "AchAdvD", "Schließe 3 Quests ab.");
-		OutTitle = NSLOCTEXT("MMO", "TitleAbenteurer", "der Abenteurer");
+		OutName = NSLOCTEXT("MMO", "AchAdv", "Adventurer");
+		OutDesc = NSLOCTEXT("MMO", "AchAdvD", "Complete 3 quests.");
+		OutTitle = NSLOCTEXT("MMO", "TitleAbenteurer", "the Adventurer");
 		break;
 	case EMMOAchievement::Duelist:
-		OutName = NSLOCTEXT("MMO", "AchDuel", "Duellant");
-		OutDesc = NSLOCTEXT("MMO", "AchDuelD", "Gewinne ein Duell.");
-		OutTitle = NSLOCTEXT("MMO", "TitleDuellant", "der Duellant");
+		OutName = NSLOCTEXT("MMO", "AchDuel", "Duelist");
+		OutDesc = NSLOCTEXT("MMO", "AchDuelD", "Win a duel.");
+		OutTitle = NSLOCTEXT("MMO", "TitleDuellant", "the Duelist");
 		break;
 	default:
 		break;

@@ -7,10 +7,12 @@
 #include "GameFramework/PlayerState.h"
 #include "Input/MMOControls.h"
 #include "Items/MMOItemTypes.h"
+#include "UI/MMOSay.h"
 
 /** Words shared by the files of the interface. */
 namespace MMOHUDText
 {
+	using MMOText::Say;
 
 	/** What a player should read: the player's name, or the name set in the unit's Blueprint. */
 	inline FString UnitLabel(const AUnitBase* Unit)
@@ -20,19 +22,19 @@ namespace MMOHUDText
 		return Unit->Name.IsEmpty() || Unit->Name == TEXT("Unit") ? Unit->GetActorNameOrLabel() : Unit->Name;
 	}
 
-	inline const TCHAR* SlotLabel(EMMOEquipSlot Slot)
+	inline FString SlotLabel(EMMOEquipSlot Slot)
 	{
 		switch (Slot)
 		{
-		case EMMOEquipSlot::Helmet:   return TEXT("Helm");
-		case EMMOEquipSlot::Chest:    return TEXT("Rüstung");
-		case EMMOEquipSlot::Gloves:   return TEXT("Handschuhe");
-		case EMMOEquipSlot::Necklace: return TEXT("Halskette");
+		case EMMOEquipSlot::Helmet:   return Say(NSLOCTEXT("MMOHUD", "Helmet", "Helmet"));
+		case EMMOEquipSlot::Chest:    return Say(NSLOCTEXT("MMOHUD", "Armor", "Armor"));
+		case EMMOEquipSlot::Gloves:   return Say(NSLOCTEXT("MMOHUD", "Gloves", "Gloves"));
+		case EMMOEquipSlot::Necklace: return Say(NSLOCTEXT("MMOHUD", "Necklace", "Necklace"));
 		case EMMOEquipSlot::Ring1:
-		case EMMOEquipSlot::Ring2:    return TEXT("Ring");
-		case EMMOEquipSlot::Belt:     return TEXT("Gürtel");
-		case EMMOEquipSlot::Weapon:   return TEXT("Waffe");
-		default:                      return TEXT("");
+		case EMMOEquipSlot::Ring2:    return Say(NSLOCTEXT("MMOHUD", "Ring", "Ring"));
+		case EMMOEquipSlot::Belt:     return Say(NSLOCTEXT("MMOHUD", "Belt", "Belt"));
+		case EMMOEquipSlot::Weapon:   return Say(NSLOCTEXT("MMOHUD", "Weapon", "Weapon"));
+		default:                      return FString();
 		}
 	}
 }

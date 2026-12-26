@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Achievements/MMOAchievementComponent.h"
+#include "UI/MMOSay.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Quests/MMOQuestComponent.h"
@@ -103,7 +104,7 @@ void UMMOAchievementComponent::Unlock(EMMOAchievement A)
 	Unlocked[Idx] = 1;
 	FText Name, Desc, Title;
 	MMOGetAchievementInfo(A, Name, Desc, Title);
-	Toast = FText::FromString(FString::Printf(TEXT("Errungenschaft: %s"), *Name.ToString()));
+	Toast = FText::FromString(MMOText::Say(NSLOCTEXT("MMOHUD", "AchievementN", "Achievement: {0}"), *Name.ToString()));
 	ToastTimer = 5.f;
 	// Auto-wear the first earned title so the player sees the feature immediately.
 	if (ActiveTitleIndex == 255)

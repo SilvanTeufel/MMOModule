@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "UI/MMOHUD.h"
+#include "Engine/Texture2D.h"
 #include "Abilities/MMOGameplayAbility.h"
 #include "Achievements/MMOAchievementComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
@@ -35,6 +36,7 @@
 #include "Talents/MMOTalentComponent.h"
 #include "Trade/MMOTradeComponent.h"
 #include "UI/MMOHUDText.h"
+#include "UI/MMOLanguage.h"
 #include "UI/MMOBestiary.h"
 #include "Components/WidgetComponent.h"
 #include "UI/MMOIcons.h"
@@ -56,8 +58,15 @@ AMMOPlayerController* AMMOHUD::GetMMOController() const
 	return Cast<AMMOPlayerController>(GetOwningPlayerController());
 }
 
+void AMMOHUD::BeginPlay()
+{
+	Super::BeginPlay();
+	FMMOLanguage::Apply();
+}
+
 void AMMOHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
+	FMMOLanguage::Leave();
 	if (Preview) { Preview->Destroy(); }
 	Super::EndPlay(Reason);
 }
@@ -161,7 +170,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 	const float Size = 62.f, Gap = 8.f, W = Count * Size + (Count - 1) * Gap, X0 = (ViewW - W) * 0.5f, Y = ViewH - Size - 34.f;
 	Tile(PanelMaterial, X0 - 14.f, Y - 12.f, W + 28.f, Size + 24.f, FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
 	// The other bars, small, with their cooldowns: left what the wheel brings upwards, right what it brings downwards.
-	static const TCHAR* Names[] = { TEXT("Angriff"), TEXT("Buffs"), TEXT("Vorrat") };
+	const FString Names[] = { Say(NSLOCTEXT("MMOHUD", "Attack", "Attack")), Say(NSLOCTEXT("MMOHUD", "Buffs", "Buffs")), Say(NSLOCTEXT("MMOHUD", "Supplies", "Supplies")) };
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		const int32 Bar = (Page + (Side ? 1 : AMMOPlayerCharacter::NumBars - 1)) % AMMOPlayerCharacter::NumBars;
@@ -208,7 +217,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 			Tile(CooldownMaterial, X + 4.f, Y + 4.f, Size - 8.f, Size - 8.f, FLinearColor(0.f, 0.f, 0.f, 0.78f), FMath::RoundToInt(FMath::Clamp(Fraction, 0.f, 1.f) * 1000.f));
 			if (Left > 0.3f) { Text(FString::Printf(TEXT("%.0f"), FMath::CeilToFloat(Left)), X + Size * 0.5f, Y + 15.f, 18.f, FLinearColor::White, 0.5f, true); }
 		}
-		if (i < 6) { Text(KeyOf(EMMOCommand(int32(EMMOCommand::Ability1) + i)), X + 7.f, Y + 3.f, 9.f, FLinearColor(1.f, 0.9f, 0.55f), 0.f, true); }
+		if (i < UMMOClassData::MaxSpells) { Text(KeyOf(EMMOCommand(int32(EMMOCommand::Ability1) + i)), X + 7.f, Y + 3.f, 9.f, FLinearColor(1.f, 0.9f, 0.55f), 0.f, true); }
 		if (Info && Info->Charges > 0) { Text(FString::FromInt(Info->Charges), X + Size - 8.f, Y + 3.f, 13.f, FLinearColor::White, 1.f, true); }
 		if (Info && Info->Count >= 0) { Text(FString::FromInt(Info->Count), X + Size - 7.f, Y + Size - 22.f, 12.f, Info->Count > 0 ? FLinearColor::White : FLinearColor(1.f, 0.35f, 0.3f), 1.f, true); }
 		if (Info && Info->ManaCost > 0.f) { Text(FString::Printf(TEXT("%.0f"), Info->ManaCost), X + Size - 7.f, Y + Size - 18.f, 8.f, FLinearColor(0.5f, 0.75f, 1.f), 1.f, true); }
@@ -219,7 +228,7 @@ void AMMOHUD::DrawActionBar(AMMOPlayerCharacter* Player)
 	{
 		const float BarW = FMath::Max(W + 28.f, 460.f);
 		Bar((ViewW - BarW) * 0.5f, ViewH - 16.f, BarW, 11.f, float(Prog->CurrentXP) / Prog->XPToNext, XPColor);
-		if (Pointer.Y > ViewH - 24.f) { Text(FString::Printf(TEXT("%d / %d Erfahrung"), Prog->CurrentXP, Prog->XPToNext), ViewW * 0.5f, ViewH - 34.f, 9.f, FLinearColor(0.85f, 0.75f, 1.f), 0.5f, true); }
+		if (Pointer.Y > ViewH - 24.f) { Text(Say(NSLOCTEXT("MMOHUD", "NNExperience", "{0} / {1} experience"), Prog->CurrentXP, Prog->XPToNext), ViewW * 0.5f, ViewH - 34.f, 9.f, FLinearColor(0.85f, 0.75f, 1.f), 0.5f, true); }
 	}
 }
 
@@ -293,8 +302,8 @@ void AMMOHUD::DrawTarget(AMMOPlayerCharacter* Player)
 		Symbol = EMMOIcon(Mob->Symbol);
 		Color = Mob->Color;
 		Portrait = Mob->Portrait;
-		if (Mob->Rank == EMMOMobRank::Elite) { What += TEXT(" · Elite"); Frame = FLinearColor(0.8f, 0.8f, 0.9f); }
-		if (Mob->Rank == EMMOMobRank::Boss) { What += TEXT(" · Boss"); Frame = FLinearColor(1.f, 0.72f, 0.15f); }
+		if (Mob->Rank == EMMOMobRank::Elite) { What += Say(NSLOCTEXT("MMOHUD", "Elite", " · Elite")); Frame = FLinearColor(0.8f, 0.8f, 0.9f); }
+		if (Mob->Rank == EMMOMobRank::Boss) { What += Say(NSLOCTEXT("MMOHUD", "Boss", " · Boss")); Frame = FLinearColor(1.f, 0.72f, 0.15f); }
 	}
 	else { Portrait = Target->UnitIcon; }
 	const bool bMana = A.GetMaxMana() > 1.f;
@@ -322,7 +331,7 @@ void AMMOHUD::DrawTarget(AMMOPlayerCharacter* Player)
 	if (bDrawingOffscreen) { return; }
 	// Not the bounds: they contain whatever else hangs on the unit.
 	const FVector Center = Target->GetActorLocation();
-	const FVector Middle = Project(Center), Top = Project(Center + FVector(0.0, 0.0, FMath::Clamp(Target->GetSimpleCollisionHalfHeight(), 40.f, 300.f)));
+	const FVector Middle = Project(Center), Top = Project(Center + FVector(0.0, 0.0, TopOf(*Target)));
 	if (Middle.Z <= 0.f) { return; } // behind the camera
 	const float Size = FMath::Clamp(FMath::Abs(Middle.Y - Top.Y) / UnitScale * 2.3f, 34.f, 200.f);
 	Tile(ReticleMaterial, Middle.X / UnitScale - Size * 0.5f, Middle.Y / UnitScale - Size * 0.5f, Size, Size, bFoe ? FLinearColor(1.f, 0.16f, 0.08f) : FLinearColor(0.2f, 0.9f, 0.3f));
@@ -339,6 +348,13 @@ void AMMOHUD::DrawCastBar(AMMOPlayerCharacter* Player)
 	Bar(X, Y, W, 24.f, Player->GetCastProgress(), CastBarColor, Player->GetCastAbilityName().ToString());
 }
 
+float AMMOHUD::TopOf(const AActor& Unit)
+{
+	const float Half = FMath::Clamp(Unit.GetSimpleCollisionHalfHeight(), 40.f, 300.f);
+	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(&Unit);
+	return Player ? Player->ScaleHeight(Half) : Half;
+}
+
 void AMMOHUD::DrawNameplates(AMMOPlayerCharacter* Player)
 {
 	const FVector From = Player->GetActorLocation();
@@ -353,7 +369,7 @@ void AMMOHUD::DrawNameplates(AMMOPlayerCharacter* Player)
 		const bool bFoe = Unit->TeamId != Player->TeamId || UMMOGameplayAbility::IsHostile(Player, Unit);
 		if (!bFoe && !Unit->IsA<AMMOPlayerCharacter>()) { continue; }
 
-		const FVector Head = Project(Unit->GetActorLocation() + FVector(0.0, 0.0, FMath::Clamp(Unit->GetSimpleCollisionHalfHeight(), 40.f, 300.f) + 24.f));
+		const FVector Head = Project(Unit->GetActorLocation() + FVector(0.0, 0.0, TopOf(*Unit) + 24.f));
 		if (Head.Z <= 0.f) { continue; }
 		const float X = Head.X / UnitScale, Y = Head.Y / UnitScale, Fade = FMath::Clamp(float(1.25 - Distance / NameplateRange), 0.2f, 1.f);
 		FLinearColor Name = bFoe ? FLinearColor(1.f, 0.62f, 0.52f, Fade) : FLinearColor(0.6f, 0.85f, 1.f, Fade);
@@ -389,13 +405,13 @@ void AMMOHUD::DrawPrompt(AMMOPlayerCharacter* Player)
 		{
 			Symbol = EMMOIcon::Gear;
 			const FString Station = Train->GetStationName().ToString();
-			if (Player->GetMount() != Mount) { Message = FString::Printf(TEXT("[%s]  %s: einsteigen   (Abfahrt in %.0f s)"), *Key, *Mount->DisplayName.ToString(), Train->GetSecondsLeft()); }
-			else if (Train->IsHalting()) { Message = FString::Printf(TEXT("%s   [%s]  aussteigen   (Abfahrt in %.0f s)"), *Station, *Key, Train->GetSecondsLeft()); }
-			else { Message = FString::Printf(TEXT("Nächster Halt: %s in %.0f s   [%s]  abspringen"), *Station, Train->GetSecondsLeft(), *Key); }
+			if (Player->GetMount() != Mount) { Message = Say(NSLOCTEXT("MMOHUD", "NNBoardDepartsInNS", "[{0}]  {1}: board   (departs in {2} s)"), *Key, *Mount->DisplayName.ToString(), FString::Printf(TEXT("%.0f"), Train->GetSecondsLeft())); }
+			else if (Train->IsHalting()) { Message = Say(NSLOCTEXT("MMOHUD", "NNGetOffDepartsInNS", "{0}   [{1}]  get off   (departs in {2} s)"), *Station, *Key, FString::Printf(TEXT("%.0f"), Train->GetSecondsLeft())); }
+			else { Message = Say(NSLOCTEXT("MMOHUD", "NextStopNInNSNJumpOff", "Next stop: {0} in {1} s   [{2}]  jump off"), *Station, FString::Printf(TEXT("%.0f"), Train->GetSecondsLeft()), *Key); }
 		}
 		else if (Player->GetMount() != Mount) { Message = FString::Printf(TEXT("[%s]  %s: %s"), *Key, *Mount->DisplayName.ToString(), Mount->GetRider(0) ? TEXT("mitfahren") : TEXT("aufsteigen")); }
-		else if (Mount->bCanFly && !Player->IsPassenger()) { Message = FString::Printf(TEXT("[%s] steigen    [%s] sinken    [%s] absteigen"), *KeyOf(EMMOCommand::Jump), *KeyOf(EMMOCommand::Crouch), *Key); }
-		else { Message = FString::Printf(TEXT("[%s]  absteigen"), *Key); }
+		else if (Mount->bCanFly && !Player->IsPassenger()) { Message = Say(NSLOCTEXT("MMOHUD", "NAscendNDescendNDismount", "[{0}] ascend    [{1}] descend    [{2}] dismount"), *KeyOf(EMMOCommand::Jump), *KeyOf(EMMOCommand::Crouch), *Key); }
+		else { Message = Say(NSLOCTEXT("MMOHUD", "NDismount", "[{0}]  dismount"), *Key); }
 	}
 	else if (const AMMOPortal* Portal = Cast<AMMOPortal>(Thing))
 	{
@@ -408,11 +424,11 @@ void AMMOHUD::DrawPrompt(AMMOPlayerCharacter* Player)
 	else if (const AMMOItemPickup* Pickup = Cast<AMMOItemPickup>(Thing))
 	{
 		const FMMOItemDef Item = Player->GetInventory() ? Player->GetInventory()->GetItemDef(Pickup->ItemId) : FMMOItemDef();
-		Message = FString::Printf(TEXT("[%s]  %s aufheben"), *Key, *Item.DisplayName.ToString());
+		Message = Say(NSLOCTEXT("MMOHUD", "NPickUpN", "[{0}]  pick up {1}"), *Key, *Item.DisplayName.ToString());
 		Color = MMOGetRarityColor(Item.Rarity);
 	}
-	else if (const AMMOVendor* Board = Cast<AMMOVendor>(Thing); Board && Board->bContractBoard) { Symbol = EMMOIcon::Scroll; Message = FString::Printf(TEXT("[%s]  Aufträge ansehen"), *Key); }
-	else { Symbol = EMMOIcon::Coin; Message = FString::Printf(TEXT("[%s]  Handeln"), *Key); }
+	else if (const AMMOVendor* Board = Cast<AMMOVendor>(Thing); Board && Board->bContractBoard) { Symbol = EMMOIcon::Scroll; Message = Say(NSLOCTEXT("MMOHUD", "NViewContracts", "[{0}]  view contracts"), *Key); }
+	else { Symbol = EMMOIcon::Coin; Message = Say(NSLOCTEXT("MMOHUD", "NTrade", "[{0}]  trade"), *Key); }
 	const float W = TextWidth(Message, 12.f, true) + 62.f, X = (ViewW - W) * 0.5f, Y = ViewH - 205.f;
 	Tile(PanelMaterial, X, Y, W, 38.f, FLinearColor(1.f, 1.f, 1.f, 0.88f), 1);
 	Icon(Symbol, X + 10.f, Y + 6.f, 26.f, FLinearColor(1.f, 0.72f, 0.3f));
@@ -437,16 +453,16 @@ void AMMOHUD::DrawMessages(AMMOPlayerCharacter* Player)
 		Text(Message, Middle - W * 0.5f + 44.f, Y + 8.f, 12.f, Color, 0.f, true);
 		Y += 42.f;
 	};
-	const FString Accept = FString::Printf(TEXT("   [%s] annehmen"), *KeyOf(EMMOCommand::PartyAccept));
+	const FString Accept = Say(NSLOCTEXT("MMOHUD", "NAccept", "   [{0}] accept"), *KeyOf(EMMOCommand::PartyAccept));
 	if (const UMMODuelComponent* D = Player->GetDuel())
 	{
 		if (!D->GetLastResult().IsEmpty()) { Line(EMMOIcon::Duel, D->GetLastResult(), FLinearColor(1.f, 0.85f, 0.45f)); }
-		else if (D->IsDueling()) { Line(EMMOIcon::Duel, FString::Printf(TEXT("Duell gegen %s"), D->GetOpponent() ? *UnitLabel(D->GetOpponent()) : TEXT("?")), FLinearColor(1.f, 0.4f, 0.3f)); }
-		else if (D->HasPendingChallenge()) { Line(EMMOIcon::Duel, D->GetPendingChallengerName() + TEXT(" fordert dich zum Duell") + Accept, FLinearColor(1.f, 0.6f, 0.4f)); }
+		else if (D->IsDueling()) { Line(EMMOIcon::Duel, Say(NSLOCTEXT("MMOHUD", "DuelAgainstN", "Duel against {0}"), D->GetOpponent() ? UnitLabel(D->GetOpponent()) : FString(TEXT("?"))), FLinearColor(1.f, 0.4f, 0.3f)); }
+		else if (D->HasPendingChallenge()) { Line(EMMOIcon::Duel, D->GetPendingChallengerName() + Say(NSLOCTEXT("MMOHUD", "ChallengesYouToADuel", " challenges you to a duel")) + Accept, FLinearColor(1.f, 0.6f, 0.4f)); }
 	}
-	if (Player->GetGuild() && Player->GetGuild()->HasPendingInvite()) { Line(EMMOIcon::Shield, TEXT("Einladung in die Gilde ") + Player->GetGuild()->GetPendingGuildName() + Accept, FLinearColor(0.65f, 0.85f, 1.f)); }
-	if (Player->GetTrade() && Player->GetTrade()->HasPendingRequest()) { Line(EMMOIcon::Trade, Player->GetTrade()->GetPendingTraderName() + TEXT(" möchte handeln") + Accept, FLinearColor(0.75f, 1.f, 0.65f)); }
-	if (Player->GetParty() && Player->GetParty()->HasPendingInvite()) { Line(EMMOIcon::Party, Player->GetParty()->GetPendingInviterName() + TEXT(" lädt dich in die Gruppe ein") + Accept, FLinearColor(0.65f, 1.f, 0.65f)); }
+	if (Player->GetGuild() && Player->GetGuild()->HasPendingInvite()) { Line(EMMOIcon::Shield, Say(NSLOCTEXT("MMOHUD", "InvitationToTheGuild", "Invitation to the guild ")) + Player->GetGuild()->GetPendingGuildName() + Accept, FLinearColor(0.65f, 0.85f, 1.f)); }
+	if (Player->GetTrade() && Player->GetTrade()->HasPendingRequest()) { Line(EMMOIcon::Trade, Player->GetTrade()->GetPendingTraderName() + Say(NSLOCTEXT("MMOHUD", "WantsToTrade", " wants to trade")) + Accept, FLinearColor(0.75f, 1.f, 0.65f)); }
+	if (Player->GetParty() && Player->GetParty()->HasPendingInvite()) { Line(EMMOIcon::Party, Player->GetParty()->GetPendingInviterName() + Say(NSLOCTEXT("MMOHUD", "InvitesYouToTheParty", " invites you to the party")) + Accept, FLinearColor(0.65f, 1.f, 0.65f)); }
 
 	const FText Toast = Player->GetAchievements() ? Player->GetAchievements()->GetToast() : FText();
 	if (!Toast.IsEmpty())
@@ -486,7 +502,7 @@ void AMMOHUD::DrawMenuBar(AMMOPlayerCharacter* Player)
 			Icon(EMMOIcon::Dot, X + Size - 18.f, Y - 6.f, 24.f, FLinearColor(0.9f, 0.1f, 0.05f));
 			Text(FString::FromInt(Points), X + Size - 6.f, Y - 3.f, 9.f, FLinearColor::White, 0.5f, true);
 		}
-		if (IsHovered(Name)) { Text(FMMOControls::Info(Command).Label, X + Size * 0.5f, Y - 32.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.5f, true); }
+		if (IsHovered(Name)) { Text(FMMOControls::Info(Command).Label.ToString(), X + Size * 0.5f, Y - 32.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.5f, true); }
 	}
 	if (Player->GetWeaponComponent()) { Money(Player->GetWeaponComponent()->GetGold(), ViewW - 24.f, Y - 34.f - (bInventoryOpen ? 9999.f : 0.f), 11.f, 1.f); }
 }
@@ -506,17 +522,17 @@ void AMMOHUD::DrawPartyFrames(AMMOPlayerCharacter* Player)
 		Box(Name, X, Y, W, 56.f);
 		DrawStatuses(Member, X + W + 4.f, Y + 6.f, 24.f);
 		Text(Fit(UnitLabel(Member), 9.5f, 140.f, true), X + 12.f, Y + 6.f, 9.5f, FLinearColor(0.8f, 0.9f, 1.f), 0.f, true);
-		Text(FString::Printf(TEXT("Stufe %d"), Member->GetProgression() ? Member->GetProgression()->Level : 1), X + W - 12.f, Y + 7.f, 8.f, FLinearColor(1.f, 0.85f, 0.45f), 1.f);
+		Text(Say(NSLOCTEXT("MMOHUD", "LevelN", "Level {0}"), Member->GetProgression() ? Member->GetProgression()->Level : 1), X + W - 12.f, Y + 7.f, 8.f, FLinearColor(1.f, 0.85f, 0.45f), 1.f);
 		Bar(X + 10.f, Y + 24.f, W - 20.f, 13.f, A.GetHealth() / FMath::Max(1.f, A.GetMaxHealth()), PlayerHealthColor);
 		Bar(X + 10.f, Y + 39.f, W - 20.f, 9.f, A.GetMana() / FMath::Max(1.f, A.GetMaxMana()), ManaColor);
 		Y += 62.f;
 	}
 	if (Party->IsLeader())
 	{
-		Button(Party->GetLootMode() == EMMOLootMode::RoundRobin ? TEXT("Beute: reihum") : TEXT("Beute: jeder für sich"), X, Y, W, 26.f, TEXT("loot_mode"));
+		Button(Party->GetLootMode() == EMMOLootMode::RoundRobin ? Say(NSLOCTEXT("MMOHUD", "LootTakeTurns", "Loot: take turns")) : Say(NSLOCTEXT("MMOHUD", "LootFreeForAll", "Loot: free for all")), X, Y, W, 26.f, TEXT("loot_mode"));
 		Y += 30.f;
 	}
-	Text(FString::Printf(TEXT("[%s] einladen   [%s] verlassen"), *KeyOf(EMMOCommand::PartyInvite), *KeyOf(EMMOCommand::PartyLeave)), X + 4.f, Y, 8.f, FLinearColor(0.65f, 0.68f, 0.75f));
+	Text(Say(NSLOCTEXT("MMOHUD", "NInviteNLeave", "[{0}] invite   [{1}] leave"), *KeyOf(EMMOCommand::PartyInvite), *KeyOf(EMMOCommand::PartyLeave)), X + 4.f, Y, 8.f, FLinearColor(0.65f, 0.68f, 0.75f));
 }
 
 void AMMOHUD::DrawQuestMarkers(AMMOPlayerCharacter* Player)
@@ -697,6 +713,7 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 	if (Name == TEXT("menu_toggle"))   { ToggleMenu(); return; }
 	if (Name.StartsWith(TEXT("chars_"))) { OnCharactersClick(Player, Name); return; }
 	if (Name == TEXT("menu_controls")) { Menu = EMenu::Controls; return; }
+	if (Name == TEXT("menu_language")) { FMMOLanguage::Next(); return; }
 	if (Name == TEXT("menu_back"))     { Menu = EMenu::Main; PC->WaitForKey(EMMOCommand::Count); return; }
 	if (Name == TEXT("menu_quit"))     { UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false); return; }
 	if (Name == TEXT("ctl_invertx"))   { Controls.bInvertX = !Controls.bInvertX; Controls.Save(); return; }
@@ -787,6 +804,11 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 		}
 	}
 	else if (Name.StartsWith(TEXT("tree_page_"))) { TalentPage = FCString::Atoi(*Name.RightChop(10)); }
+	else if (Name.StartsWith(TEXT("tree_branch_")))
+	{
+		FString Class, Branch;
+		if (Player->GetClasses() && Name.RightChop(12).Split(TEXT("_"), &Class, &Branch)) { Player->GetClasses()->Server_ChooseBranch(FCString::Atoi(*Class), FCString::Atoi(*Branch)); }
+	}
 	else if (Name.StartsWith(TEXT("tree_reset_"))) { if (Player->GetClasses()) { Player->GetClasses()->Server_ResetClass(FCString::Atoi(*Name.RightChop(11))); } }
 	else if (Name.StartsWith(TEXT("tree_node_")))
 	{
@@ -833,8 +855,7 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 			const FString Sub = Name.RightChop(6);
 			if (Sub == TEXT("create"))
 			{
-				const FString Nm = FString::Printf(TEXT("Gilde von %s"),
-					(Player->GetPlayerState() && !Player->GetPlayerState()->GetPlayerName().IsEmpty()) ? *Player->GetPlayerState()->GetPlayerName() : *Player->GetName());
+				const FString Nm = Say(NSLOCTEXT("MMOHUD", "NSGuild", "{0}'s Guild"), (Player->GetPlayerState() && !Player->GetPlayerState()->GetPlayerName().IsEmpty()) ? *Player->GetPlayerState()->GetPlayerName() : *Player->GetName());
 				G->Server_CreateGuild(Nm);
 			}
 			else if (Sub == TEXT("invite"))  { G->Server_InviteNearest(); }

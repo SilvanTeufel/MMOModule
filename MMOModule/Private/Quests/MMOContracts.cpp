@@ -85,7 +85,7 @@ bool UMMOContractSubsystem::MakeQuest(FName Id, FMMOQuestDef& Out)
 	Out.RewardXP = FMath::RoundToInt((bRare ? 120.f : 18.f) * Count * More);
 	Out.Theme = One->Area;
 	Out.Title = FText::Format(LOCTEXT("Title", "{0}: {1}"), One->Area, One->Mob);
-	Out.Description = FText::Format(LOCTEXT("What", "Im Gebiet {0} sind {1} der Stufen {2} bis {3} unterwegs. Erlege {4} davon und melde dich am Brett."), One->Area, One->Mob, One->MinLevel, One->MaxLevel, Count);
+	Out.Description = FText::Format(LOCTEXT("What", "{1} of levels {2} to {3} roam the area {0}. Defeat {4} of them and report back to the board."), One->Area, One->Mob, One->MinLevel, One->MaxLevel, Count);
 	return true;
 }
 
