@@ -4,6 +4,7 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/MMOPoseMix.h"
 #include "BoneContainer.h"
 #include "BonePose.h"
 #include "Characters/MMOPlayerCharacter.h"
@@ -12,6 +13,7 @@
 #include "GAS/AttributeSetBase.h"
 #include "Inventory/MMOSupplyComponent.h"
 #include "Status/MMOStatusComponent.h"
+#include "World/MMOMount.h"
 
 struct FMMOAnimProxy : public FAnimInstanceProxy
 {
@@ -30,9 +32,16 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 		ActionWeight = From->ActionWeight;
 		StandWeight = From->StandWeight;
 		UpperBody = From->UpperBody;
+		Flinch = From->Flinch;
+		FlinchTime = From->FlinchTime;
+		FlinchStrength = From->FlinchStrength;
 		const UAnimMontage* Montage = From->GetCurrentActiveMontage();
 		Slot = Montage && Montage->SlotAnimTracks.Num() ? Montage->SlotAnimTracks[0].SlotName : Slot;
 		bWholeBody = From->bWholeBody;
+		Ride.Reset();
+		const AMMOPlayerCharacter* Me = From->bRides ? Cast<AMMOPlayerCharacter>(From->TryGetPawnOwner()) : nullptr;
+		const AMMOMount* Mount = Me ? Me->GetMount() : nullptr;
+		if (Mount && Mount->GetGaits()) { MMOPoseMix::Collect(*Mount->GetGaits(), Mount->GetGaitState(), true, Ride); }
 		HandWeight = From->HandWeight;
 		Hands[0] = From->Hands[0];
 		Hands[1] = From->Hands[1];
@@ -52,7 +61,9 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 			Output.ResetToRefPose();
 			return true;
 		}
-		Sample(*Base, BaseTime, bBaseLoops, Output);
+		if (!MMOPoseMix::Evaluate(Ride, Output)) { Sample(*Base, BaseTime, bBaseLoops, Output); }
+		const FCompactPoseBoneIndex Origin(0);
+		Output.Pose[Origin] = Output.Pose.GetRefPose(Origin);
 		FCompactPose& Pose = Output.Pose;
 		const int32 Num = Pose.GetNumBones();
 
@@ -80,16 +91,27 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 			{
 				UpperSerial = Bones.GetSerialNumber();
 				Upper.Init(false, Num);
+				Waist = FCompactPoseBoneIndex(INDEX_NONE);
 				const int32 Start = Bones.GetPoseBoneIndexForBoneName(UpperBody);
 				const FCompactPoseBoneIndex First = Start != INDEX_NONE ? Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Start)) : FCompactPoseBoneIndex(INDEX_NONE);
+				Waist = First;
 				for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex()) // parents come first
 				{
 					const FCompactPoseBoneIndex Parent = Bones.GetParentBoneIndex(Bone);
 					Upper[Bone.GetInt()] = Bone == First || (Parent.GetInt() != INDEX_NONE && Upper[Parent.GetInt()]);
 				}
 			}
+			auto InMesh = [&Bones](const FCompactPose& Of, FCompactPoseBoneIndex Bone)
+			{
+				FQuat Turn = FQuat::Identity;
+				for (; Bone.GetInt() != INDEX_NONE; Bone = Bones.GetParentBoneIndex(Bone)) { Turn = Of[Bone].GetRotation() * Turn; }
+				return Turn;
+			};
 			auto Mix = [&](const FPoseContext& Over, float Amount, float Legs)
 			{
+				// Half of a swing comes from the hips. While the legs walk on, the chest has to face where it would have faced.
+				const bool bKeep = Legs < 1.f && Waist.GetInt() > 0;
+				const FQuat Facing = bKeep ? FQuat::Slerp(InMesh(Pose, Waist), InMesh(Over.Pose, Waist), Amount) : FQuat::Identity;
 				for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex())
 				{
 					const float Weight = Amount * (Upper[Bone.GetInt()] ? 1.f : Legs);
@@ -98,6 +120,7 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 					Mixed.Blend(Pose[Bone], Over.Pose[Bone], Weight);
 					Pose[Bone] = Mixed;
 				}
+				if (bKeep) { Pose[Waist].SetRotation((InMesh(Pose, Bones.GetParentBoneIndex(Waist)).Inverse() * Facing).GetNormalized()); }
 			};
 			if (Action)
 			{
@@ -116,6 +139,20 @@ struct FMMOAnimProxy : public FAnimInstanceProxy
 				const FCompactPoseBoneIndex Root(0);
 				Over.Pose[Root] = Over.Pose.GetRefPose(Root);
 				Mix(Over, 1.f, bWholeBody ? 1.f : StandWeight);
+			}
+		}
+		if (Flinch)
+		{
+			FPoseContext Over(this);
+			Sample(*Flinch, FlinchTime, false, Over);
+			const FCompactPoseBoneIndex Root(0);
+			for (const FCompactPoseBoneIndex Bone : Pose.ForEachBoneIndex())
+			{
+				if (Bone == Root) { continue; }
+				const FTransform& Ref = Pose.GetRefPose(Bone);
+				const FQuat Turn = Over.Pose[Bone].GetRotation() * Ref.GetRotation().Inverse();
+				Pose[Bone].SetRotation((FQuat::Slerp(FQuat::Identity, Turn, FlinchStrength) * Pose[Bone].GetRotation()).GetNormalized());
+				Pose[Bone].AddToTranslation((Over.Pose[Bone].GetTranslation() - Ref.GetTranslation()) * FlinchStrength);
 			}
 		}
 		if (HandWeight > 0.f) { MoveHands(Pose); }
@@ -189,8 +226,12 @@ private:
 
 	const UAnimSequence* Base = nullptr;
 	const UAnimSequence* Action = nullptr;
+	const UAnimSequence* Flinch = nullptr;
+	float FlinchTime = 0.f, FlinchStrength = 1.f;
+	FCompactPoseBoneIndex Waist = FCompactPoseBoneIndex(INDEX_NONE);
 	float BaseTime = 0.f, ActionTime = 0.f, ActionWeight = 0.f, StandWeight = 0.f, Fade = 1.f;
 	bool bBaseLoops = true, bActionLoops = false;
+	MMOPoseMix::FParts Ride;
 	int32 BaseChanges = 0;
 	FName UpperBody, Slot;
 	bool bWholeBody = false;
@@ -226,6 +267,16 @@ void UMMOAnimInstance::PlayAction(EMMOAction NewAction)
 		return;
 	}
 	const AMMOPlayerCharacter* Me = Cast<AMMOPlayerCharacter>(TryGetPawnOwner());
+	FightSeconds = 0.f;
+	if (NewAction == EMMOAction::Hit && Me && Me->GetAnimSet() && Me->GetAnimSet()->Flinches.Num())
+	{
+		// A second blow does not start over what has hardly begun.
+		if (Flinch && FlinchTime < 0.2f) { return; }
+		Flinch = Me->GetAnimSet()->Flinches[Picks++ % Me->GetAnimSet()->Flinches.Num()];
+		FlinchTime = 0.f;
+		FlinchStrength = IsAnyMontagePlaying() ? 0.45f : 1.f;
+		return;
+	}
 	const UAnimSequence* Sequence = Me && Me->GetAnimSet() ? SequenceOf(*Me->GetAnimSet(), NewAction) : nullptr;
 	// Being hit does not break off a swing or a cast.
 	if (!Sequence || (NewAction == EMMOAction::Hit && (Action != EMMOAction::None || IsAnyMontagePlaying()))) { return; }
@@ -239,7 +290,8 @@ void UMMOAnimInstance::PlayBodyMontage(UAnimMontage* Montage, bool bLoop)
 {
 	if (!Montage || Montage_Play(Montage) <= 0.f) { return; }
 	const AMMOPlayerCharacter* Me = Cast<AMMOPlayerCharacter>(TryGetPawnOwner());
-	bWholeBody = Me && Me->GetAnimSet() && Me->GetAnimSet()->MountUp == Montage;
+	bWholeBody = Me && Me->GetAnimSet() && (Me->GetAnimSet()->MountUp == Montage || Me->GetAnimSet()->MountUpRight == Montage || Me->GetAnimSet()->MountDown == Montage);
+	if (!bWholeBody) { FightSeconds = 0.f; }
 	Looping = bLoop ? Montage : nullptr;
 	if (bLoop && Montage->CompositeSections.Num())
 	{
@@ -274,14 +326,36 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const bool bRises = !bMounted && FMath::Abs(Velocity.Z) > 100.f + 0.8f * Speed;
 	AirTime = bRises ? 0.15f : FMath::Max(0.f, AirTime - DeltaSeconds); // at the top of a jump the speed is zero
 
-	const UAnimSequence* Next = Set->Idle;
+	FightSeconds += DeltaSeconds;
+	if (Flinch && (FlinchTime += DeltaSeconds) >= Flinch->GetPlayLength()) { Flinch = nullptr; }
+	if (!Me->IsMMODead()) { Fallen = nullptr; }
+	const TObjectPtr<UAnimSequence>* Ready = FightSeconds < Set->ReadySeconds ? Set->Ready.Find(Me->GetWeaponStyle()) : nullptr;
+	const UAnimSequence* Stand = Ready && *Ready ? Ready->Get() : Set->Idle.Get();
+	const UAnimSequence* Next = Stand;
 	float Rate = 1.f;
 	bool bLoops = true;
 	float Blend = 0.16f;
-	if (Me->IsMMODead())        { Next = Set->Death; bLoops = false; }
+	if (Me->IsMMODead())
+	{
+		if (!Fallen)
+		{
+			const int32 Which = FMath::RandRange(0, Set->Deaths.Num());
+			Fallen = Which > 0 && Set->Deaths[Which - 1] ? Set->Deaths[Which - 1].Get() : Set->Death.Get();
+		}
+		Next = Fallen;
+		bLoops = false;
+		Flinch = nullptr;
+		Blend = 0.1f;
+	}
 	else if (Set->Sleep && Status->Has(EMMOStatus::Sleep))  { Next = Set->Sleep; bLoops = false; Blend = 0.25f; }
 	else if (Set->Stunned && Status->Has(EMMOStatus::Stun)) { Next = Set->Stunned; Blend = 0.2f; }
-	else if (bMounted && Climb >= 0.f) { Next = Climb < 0.45f ? Set->Idle : Set->Sit; Blend = 0.3f; }
+	else if (bMounted && Climb >= 0.f)
+	{
+		Next = Climb < 0.45f ? Set->Idle : Set->Sit;
+		Blend = 0.3f;
+		const UMMOMountAnimSet* Gaits = Me->GetMount()->GetGaits();
+		if (Next == Set->Sit && Gaits && Gaits->RiderStand) { Next = Gaits->RiderStand; }
+	}
 	else if (Set->Eat && Speed < 10.f && AirTime <= 0.f && Me->GetSupplies()->IsEating()) { Next = Set->Eat; Blend = 0.4f; }
 	else if (AirTime > 0.f)     { Next = Velocity.Z > 0.f ? Set->Jump : Set->Fall; bLoops = Next == Set->Fall; }
 	else if (Speed > 10.f)
@@ -290,23 +364,27 @@ void UMMOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		// Who already runs keeps running down to a lower speed, so nobody flickers at the border.
 		const bool bRun = !bBack && Speed > (Base == Set->Run ? 280.f : 330.f);
 		Next = bRun ? Set->Run : Set->Walk;
-		Rate = Speed / FMath::Max(1.f, bRun ? Set->RunSpeed : Set->WalkSpeed) * (bBack ? -1.f : 1.f);
+		Rate = Speed / FMath::Max(1.f, bRun ? Set->RunSpeed : Set->WalkSpeed) * (bBack ? -1.f : 1.f)
+			* FMath::Clamp(1.f / Me->GetBodyScale(), 0.8f, 1.8f); // short legs step more often
 	}
 	if (!Next) { Next = Set->Idle; }
 	if (Next != Base)
 	{
 		if (Base == Set->Sit || Base == Set->Sleep || Base == Set->Eat) { Blend = 0.35f; } // gets up
+		if (Next == Set->Idle && Base && Set->Ready.Num() && Speed <= 10.f) { Blend = FMath::Max(Blend, 0.45f); } // relaxes
 		FadeSeconds = Blend;
 		Base = Next;
 		BaseTime = 0.f;
 		++BaseChanges;
 	}
 	bBaseLoops = bLoops;
+	bRides = bMounted && Me->GetMount()->GetGaits() && Base == Me->GetMount()->GetGaits()->RiderStand;
 	if (Base)
 	{
 		const float Length = FMath::Max(0.01f, Base->GetPlayLength());
 		BaseTime += Rate * DeltaSeconds;
 		BaseTime = bLoops ? FMath::Fmod(BaseTime + Length, Length) : FMath::Min(BaseTime, Length);
+		if (Base == Set->Sleep && Length > 4.f && BaseTime >= Length) { BaseTime -= 3.f; } // the last three seconds are one breath
 	}
 
 	// ---- Upper body ----

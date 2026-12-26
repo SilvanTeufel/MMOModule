@@ -85,7 +85,7 @@ void UMMOCharacterRigComponent::ApplyThirdPerson()
 	SpringArm->bDoCollisionTest = true;
 	SpringArm->AttachToComponent(OwnerCharacter->GetCapsuleComponent(),
 		FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	SpringArm->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
+	SpringArm->SetRelativeLocation(FVector(0.f, 0.f, OwnerCharacter->ScaleHeight(60.f)));
 
 	if (USkeletalMeshComponent* Mesh = OwnerCharacter->GetMesh())
 	{

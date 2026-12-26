@@ -4,6 +4,7 @@
 #include "Characters/MMOPlayerCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "NavigationSystem.h"
 #include "Net/UnrealNetwork.h"
@@ -24,7 +25,13 @@ AMMOMount::AMMOMount()
 	Body = CreateDefaultSubobject<USceneComponent>(TEXT("Body"));
 	Body->SetupAttachment(Root);
 
-	DisplayName = NSLOCTEXT("MMO", "DefaultMountName", "Reittier");
+	Creature = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Creature"));
+	Creature->SetupAttachment(Body);
+	Creature->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Creature->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	Creature->bEnableUpdateRateOptimizations = true;
+
+	DisplayName = NSLOCTEXT("MMO", "DefaultMountName", "Mount");
 	Seats.AddDefaulted();
 }
 
@@ -45,6 +52,8 @@ void AMMOMount::BeginPlay()
 		Part->SetCanEverAffectNavigation(false);
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	});
+	if (!HasCreature() || GetNetMode() == NM_DedicatedServer) { Creature->SetComponentTickEnabled(false); }
+	else { Creature->SetAnimInstanceClass(UMMOMountAnimInstance::StaticClass()); }
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		const TPair<FName, EPart> PartTags[] = { { TEXT("SwingA"), EPart::SwingA }, { TEXT("SwingB"), EPart::SwingB },
@@ -94,10 +103,32 @@ void AMMOMount::GetSeatTransform(int32 Seat, FVector& OutLocation, float& OutYaw
 	OutYaw = GetActorRotation().Yaw + Place.Yaw;
 }
 
+bool AMMOMount::HasCreature() const
+{
+	return Gaits && Creature && Creature->GetSkeletalMeshAsset();
+}
+
+FTransform AMMOMount::GetSeatPose(int32 Seat) const
+{
+	FVector Location;
+	float Yaw;
+	GetSeatTransform(Seat, Location, Yaw);
+	if (!HasCreature() || GetNetMode() == NM_DedicatedServer) { return FTransform(FRotator(0.f, Yaw, 0.f), Location); }
+	const FReferenceSkeleton& Skeleton = Creature->GetSkeletalMeshAsset()->GetRefSkeleton();
+	const int32 Bone = Skeleton.FindBoneIndex(Gaits->SeatBone);
+	if (Bone == INDEX_NONE || !Seats.IsValidIndex(Seat)) { return FTransform(FRotator(0.f, Yaw, 0.f), Location); }
+	FTransform Rest = Skeleton.GetRefBonePose()[Bone];
+	for (int32 P = Skeleton.GetParentIndex(Bone); P != INDEX_NONE; P = Skeleton.GetParentIndex(P)) { Rest = Rest * Skeleton.GetRefBonePose()[P]; }
+	const FTransform Place(FRotator(0.f, Seats[Seat].Yaw, 0.f), Seats[Seat].Location);
+	FTransform Pose = Place * Creature->GetRelativeTransform().Inverse() * Rest.Inverse() * Creature->GetSocketTransform(Gaits->SeatBone);
+	Pose.SetScale3D(FVector::OneVector);
+	return Pose;
+}
+
 FVector AMMOMount::GetStepOffPoint(int32 Seat) const
 {
 	const float Side = Seats.IsValidIndex(Seat) && Seats[Seat].Location.Y > 1.f ? 1.f : -1.f;
-	return GetActorLocation() + GetActorRotation().RotateVector(FVector(0.f, Side * 170.f, 0.f));
+	return GetActorLocation() + GetActorRotation().RotateVector(FVector(0.f, Side * (HasCreature() ? 105.f : 170.f), 0.f));
 }
 
 bool AMMOMount::AddRider(AMMOPlayerCharacter* Player)
@@ -216,6 +247,7 @@ void AMMOMount::Tick(float DeltaSeconds)
 	SyncRiders();
 
 	const FVector Before = GetActorLocation();
+	const float YawBefore = GetActorRotation().Yaw;
 	const double Now = GetWorld()->GetTimeSeconds();
 	const AMMOPlayerCharacter* Driver = GetRider(0);
 	FVector Ground = FVector::ZeroVector;
@@ -225,8 +257,12 @@ void AMMOMount::Tick(float DeltaSeconds)
 		if (Driver->IsClimbing()) { SettleUntil = Now + 1.0; }
 		if (Now < SettleUntil) { Ground -= Driver->GetShownLag(); } // their picture glides here while they already sit
 	}
-	// The mount stands still until its driver has climbed up and, on a client, has arrived here as well.
-	const bool bWaits = Driver && (Driver->IsClimbing() || (Now < SettleUntil && FVector::Dist2D(Ground, Before) > 100.0));
+	// The mount stands still until its driver has climbed up and, on a client, has arrived here as well. Somebody who rides off at once
+	// never arrives: other clients see the driver late, by then it is on its way.
+	const double Gap = Driver ? FVector::Dist2D(Ground, Before) : 0.0;
+	if (Driver && Driver->IsClimbing()) { bSettled = false; WaitGap = Gap; }
+	WaitGap = FMath::Min(WaitGap, Gap);
+	const bool bWaits = Driver && (Driver->IsClimbing() || (!bSettled && Now < SettleUntil && Gap > 100.0 && Gap < WaitGap + 15.0));
 	if (bWaits)
 	{
 		Settle = FVector::ZeroVector;
@@ -234,7 +270,7 @@ void AMMOMount::Tick(float DeltaSeconds)
 	}
 	else if (Driver)
 	{
-		if (!bSettled) { Settle = (Before - Ground).GetClampedToMaxSize(300.0); bSettled = true; }
+		if (!bSettled) { Settle = (Before - Ground).GetClampedToMaxSize(900.0); bSettled = true; }
 		Settle *= FMath::Exp(-8.f * DeltaSeconds);
 		const float Yaw = FMath::FixedTurn(GetActorRotation().Yaw, Driver->GetActorRotation().Yaw, TurnSpeed * DeltaSeconds);
 		SetActorLocationAndRotation(Ground + (GetNetMode() == NM_DedicatedServer ? FVector::ZeroVector : Settle), FRotator(0.f, Yaw, 0.f));
@@ -264,12 +300,44 @@ void AMMOMount::Tick(float DeltaSeconds)
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		const float Pace = FVector::Dist2D(Before, GetActorLocation()) / FMath::Max(DeltaSeconds, 1e-4f);
+		if (HasCreature()) { MoveCreature(DeltaSeconds, Pace, YawBefore); SeatRiders(); return; }
 		const float Amount = bCanFly ? 1.f : FMath::Clamp(Pace / FMath::Max(1.f, Speed), 0.f, 1.f);
 		BobPhase = FMath::Fmod(BobPhase + DeltaSeconds * (bCanFly ? 2.f : 12.f), UE_TWO_PI);
 		Body->SetRelativeLocation(FVector(0.f, 0.f, FMath::Sin(BobPhase) * BobHeight * Amount));
 		MoveParts(DeltaSeconds, Pace);
 	}
 	SeatRiders();
+}
+
+void AMMOMount::MoveCreature(float DeltaSeconds, float Pace, float YawBefore)
+{
+	// Parking and settling move it as well, but nobody walks sideways at 40 m/s.
+	const float Speed3 = FMath::Min(Pace, SprintSpeed * 1.3f);
+	const float Turn = DeltaSeconds > 1e-4f ? FMath::Clamp(FRotator::NormalizeAxis(GetActorRotation().Yaw - YawBefore) / DeltaSeconds, -240.f, 240.f) : 0.f;
+	GaitState.Update(*Gaits, Speed3, Turn, GetRider(0) != nullptr, DeltaSeconds);
+
+	// Two short traces, ten times a second, and only for what is looked at.
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (SlopeReach > 0.f && Now > SlopeAt && Creature->WasRecentlyRendered(0.3f))
+	{
+		SlopeAt = Now + 0.1;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOMountSlope), false, this);
+		double Height[2];
+		bool bFound = true;
+		for (int32 i = 0; i < 2 && bFound; ++i)
+		{
+			const FVector At = GetActorLocation() + GetActorForwardVector() * (i == 0 ? SlopeReach : -SlopeReach);
+			FHitResult Hit;
+			bFound = GetWorld()->LineTraceSingleByObjectType(Hit, At + FVector(0.0, 0.0, 90.0), At - FVector(0.0, 0.0, 130.0), FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+			Height[i] = Hit.ImpactPoint.Z;
+		}
+		WantedSlope = bFound ? FMath::Clamp(float(FMath::RadiansToDegrees(FMath::Atan2(Height[0] - Height[1], 2.0 * SlopeReach))), -28.f, 28.f) : 0.f;
+	}
+	Slope = FMath::FInterpTo(Slope, WantedSlope, DeltaSeconds, 7.f);
+	// Leans as far as the curve asks for: speed times turn over gravity.
+	const float Wanted = FMath::RadiansToDegrees(FMath::Atan(Speed3 * FMath::DegreesToRadians(GaitState.TurnRate) / 980.f)) * 0.6f;
+	Lean = FMath::FInterpTo(Lean, FMath::Clamp(Wanted, -MaxLean, MaxLean), DeltaSeconds, 5.f);
+	Body->SetRelativeRotation(FRotator(Slope, 0.f, Lean));
 }
 
 void AMMOMount::MoveParts(float DeltaSeconds, float Pace)
