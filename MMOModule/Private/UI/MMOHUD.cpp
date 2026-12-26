@@ -318,7 +318,7 @@ void AMMOHUD::DrawTarget(AMMOPlayerCharacter* Player)
 	Text(Fit(What, 9.f, W - 98.f), X + 84.f, Y + 23.f, 9.f, FLinearColor(0.85f, 0.8f, 0.7f));
 	const float MaxHealth = FMath::Max(1.f, A.GetMaxHealth()), Health = A.GetHealth();
 	Bar(X + 82.f, Y + 38.f, W - 94.f, bMana ? 19.f : 24.f, Health / MaxHealth, bFoe ? HealthColor : PlayerHealthColor,
-		A.GetShield() > 1.f && UMMOStatusComponent::Find(Target) && UMMOStatusComponent::Find(Target)->Has(EMMOStatus::Shield)
+		A.GetShield() > 1.f
 			? FString::Printf(TEXT("%d (+%d) / %d"), FMath::CeilToInt(Health), FMath::CeilToInt(A.GetShield()), FMath::CeilToInt(MaxHealth))
 			: FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(Health), FMath::CeilToInt(MaxHealth)));
 	if (bMana) { Bar(X + 82.f, Y + 59.f, W - 94.f, 15.f, A.GetMana() / A.GetMaxMana(), ManaColor, FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(A.GetMana()), FMath::CeilToInt(A.GetMaxMana()))); }
@@ -709,7 +709,7 @@ void AMMOHUD::NotifyHitBoxClick(FName BoxName)
 	if (Name.StartsWith(TEXT("bind_"))) { PC->WaitForKey(EMMOCommand(FCString::Atoi(*Name.RightChop(5)))); return; }
 	if (Name == TEXT("cmd_map")) { ToggleMap(); return; }
 	if (Name.StartsWith(TEXT("switch_bar_"))) { PC->SetAbilityBar(FCString::Atoi(*Name.RightChop(11))); return; }
-	if (Name.StartsWith(TEXT("ability_"))) { Player->ActivateAbilitySlot(FCString::Atoi(*Name.RightChop(8))); return; }
+	if (Name.StartsWith(TEXT("ability_"))) { const int32 Slot = FCString::Atoi(*Name.RightChop(8)); if (AMMOPlayerController* Mine = Cast<AMMOPlayerController>(PlayerOwner)) { Mine->UseAbility(Slot); } else { Player->ActivateAbilitySlot(Slot); } return; }
 	if (Name == TEXT("menu_toggle"))   { ToggleMenu(); return; }
 	if (Name.StartsWith(TEXT("chars_"))) { OnCharactersClick(Player, Name); return; }
 	if (Name == TEXT("menu_controls")) { Menu = EMenu::Controls; return; }
