@@ -456,6 +456,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 		HideModuleWeapon();
 	}
 
+	if (IsLocallyControlled()) { UpdateLook(); }
 	if (LocalRole == ROLE_AutonomousProxy)
 	{
 		// Owning client: ship the recent unacked commands as an overlapping batch. Unreliable, but
@@ -907,19 +908,60 @@ void AMMOPlayerCharacter::ActivateAbilitySlot(int32 Slot)
 	}
 	if (Mount && Slot < UMMOSupplyComponent::FirstSlot) { ShowNotice(MMOTexts::NotMounted()); return; }
 	if (IsIncapacitated()) { ShowNotice(MMOTexts::Incapacitated()); return; }
-	Server_ActivateAbilitySlot(Slot);
+	const FRotator Aim = GetAim();
+	Server_ActivateAbilitySlot(Slot, FRotator::CompressAxisToShort(Aim.Yaw), FRotator::CompressAxisToShort(Aim.Pitch));
+}
+
+FRotator AMMOPlayerCharacter::GetAim() const
+{
+	if (IsLocallyControlled() && GetController())
+	{
+		// The headset and the eyes look where they look. Only the camera behind the shoulder is tilted.
+		const FRotator View = GetController()->GetControlRotation();
+		const bool bShoulder = GetReplicatedViewMode() == EMMOViewMode::ThirdPerson;
+		return FRotator(FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) - (bShoulder ? NeutralViewPitch : 0.f), -85.0, 85.0), View.Yaw, 0.0);
+	}
+	if (HasAuthority() && GetWorld()->GetTimeSeconds() < PressedUntil) { return PressedAim; }
+	const FRotator Head = ViewLook.Unpack();
+	return FRotator(Head.Pitch, FRotator::NormalizeAxis(GetActorRotation().Yaw + Head.Yaw), 0.0);
+}
+
+FRotator AMMOPlayerCharacter::GetLook() const
+{
+	const FRotator Aim = GetAim();
+	return FRotator(Aim.Pitch, FRotator::NormalizeAxis(Aim.Yaw - GetActorRotation().Yaw), 0.0);
+}
+
+void AMMOPlayerCharacter::UpdateLook()
+{
+	// Only when it has changed, and at most four times a second: 250 players look around all the time.
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LookSentAt < 0.25) { return; }
+	const FMMOLook New = FMMOLook::Pack(GetLook());
+	if (New == LookSent) { return; }
+	LookSent = New;
+	LookSentAt = Now;
+	if (HasAuthority()) { ViewLook = New; } else { Server_SetLook(New); }
+}
+
+void AMMOPlayerCharacter::Server_SetLook_Implementation(FMMOLook NewLook)
+{
+	ViewLook = NewLook;
 }
 
 void AMMOPlayerCharacter::MMO_DebugActivateSlot(int32 Slot)
 {
 	if (HasAuthority())
 	{
-		Server_ActivateAbilitySlot_Implementation(Slot);
+		const FRotator Aim = GetAim();
+		Server_ActivateAbilitySlot_Implementation(Slot, FRotator::CompressAxisToShort(Aim.Yaw), FRotator::CompressAxisToShort(Aim.Pitch));
 	}
 }
 
-void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot)
+void AMMOPlayerCharacter::Server_ActivateAbilitySlot_Implementation(int32 Slot, uint16 AimYaw, uint16 AimPitch)
 {
+	PressedAim = FRotator(FRotator::NormalizeAxis(FRotator::DecompressAxisFromShort(AimPitch)), FRotator::DecompressAxisFromShort(AimYaw), 0.0);
+	PressedUntil = GetWorld()->GetTimeSeconds() + 0.15;
 	// Goes with everything, even while casting or riding.
 	if (Slot >= UMMOSupplyComponent::FirstSlot) { Supplies->UseSlot(Slot); return; }
 	Supplies->StopMeal();
@@ -1020,7 +1062,7 @@ void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
 			return;
 		}
 		AActor* Target = CurrentTarget && UMMOGameplayAbility::IsHostile(this, CurrentTarget) ? CurrentTarget.Get() : nullptr;
-		if (Target && !UMMOGameplayAbility::IsInRange(this, Target, Spell->Range)) { Client_Notice(NSLOCTEXT("MMO", "TooFar", "Target is too far away")); return; }
+		if (Target && !UMMOGameplayAbility::IsInRange(this, Target, Spell->Range)) { Client_Notice(NSLOCTEXT("MMO", "TooFar", "Target is too far away")); } // they fly towards it
 		PayFor(Index, 0.f, Spell->Cooldown, true);
 		Orbs->Fire(Target);
 		HoldBackAutoAttack();
@@ -1029,6 +1071,11 @@ void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
 	if (!IsReady(Index, Spell->ManaCost, true)) { return; }
 	FText Why;
 	if (!MMOSpells::CanUse(*this, *Spell, CurrentTarget, Why)) { Client_Notice(Why); return; }
+	const bool bAtEnemy = Spell->Shape == EMMOSpellShape::Enemy || Spell->Shape == EMMOSpellShape::Chain || Spell->Shape == EMMOSpellShape::AroundTarget;
+	if (bAtEnemy && UMMOGameplayAbility::IsHostile(this, CurrentTarget) && !UMMOGameplayAbility::IsInRange(this, CurrentTarget, Spell->Range))
+	{
+		Client_Notice(NSLOCTEXT("MMO", "TooFar", "Target is too far away")); // goes off all the same, in that direction
+	}
 	PayFor(Index, Spell->ManaCost, Spell->Cooldown, true);
 	if (Spell->CastTime <= 0.f)
 	{
@@ -1805,6 +1852,7 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	// player correctly. The owner already knows its own pose.
 	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, VRPose, COND_SkipOwner);
 	DOREPLIFETIME(AMMOPlayerCharacter, ReplicatedViewMode);
+	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, ViewLook, COND_SkipOwner);
 
 	// To everyone: drives the death presentation (hide corpse) and the owning client's input freeze.
 	DOREPLIFETIME(AMMOPlayerCharacter, bIsDeadMMO);

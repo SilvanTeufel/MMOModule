@@ -22,11 +22,13 @@ namespace
 		return Player && IsAlive(Player) && !Player->IsMMODead() && (Player == &Caster || !UMMOGameplayAbility::IsHostile(&Caster, Player));
 	}
 
-	/** Where the caster looks: at the selected enemy if there is one. */
+	/** Where the caster looks: at the enemy if there is one, otherwise with the camera. */
 	FVector Facing(const AMMOPlayerCharacter& Caster, const AActor* Target)
 	{
 		const FVector To = Target && Target != &Caster ? (Target->GetActorLocation() - Caster.GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
-		return To.IsNearlyZero() ? Caster.GetActorForwardVector().GetSafeNormal2D() : To;
+		if (!To.IsNearlyZero()) { return To; }
+		const FVector Aim = Caster.GetAimDirection().GetSafeNormal2D();
+		return Aim.IsNearlyZero() ? Caster.GetActorForwardVector().GetSafeNormal2D() : Aim;
 	}
 
 	void Hit(AMMOPlayerCharacter& Caster, const FMMOSpell& Spell, AActor* Target, float Amount)
@@ -96,7 +98,29 @@ namespace
 				To = UMMOPlayerLocomotionProcessor::Slide(*Caster.GetWorld(), Start, Target->GetActorForwardVector().GetSafeNormal2D() * -Reach, Radius, Half, true);
 			}
 		}
+		else
+		{
+			// Nobody there: straight ahead all the same.
+			To = UMMOPlayerLocomotionProcessor::Slide(*Caster.GetWorld(), From, Look * (Spell.Move == EMMOSpellMove::Charge ? FMath::Clamp(0.5 * Spell.Range, 300.0, 800.0) : 450.0), Radius, Half);
+		}
 		Caster.DashTo(To);
+	}
+
+	/** Where something falls that is meant for a place and not for somebody: what the camera looks at, on the ground. */
+	FVector GroundAhead(const AMMOPlayerCharacter& Caster, float Range)
+	{
+		const FVector At = Caster.GetActorLocation(), Look = Caster.GetAimDirection();
+		const double Feet = Caster.GetSimpleCollisionHalfHeight();
+		// The usual view looks down a little from behind the shoulder, see GetAimDirection.
+		const double Down = FMath::DegreesToRadians(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Look.Z, -1.0, 1.0))) + AMMOPlayerCharacter::NeutralViewPitch);
+		const double Far = FMath::Clamp(Down < -0.01 ? (Feet + 60.0) / FMath::Tan(-Down) : double(Range), 250.0, FMath::Max(250.0, double(Range)));
+		FVector End = At + Look.GetSafeNormal2D() * Far;
+		FHitResult Wall, Ground;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOGround), false, &Caster);
+		const UWorld& World = *Caster.GetWorld();
+		if (World.LineTraceSingleByChannel(Wall, At, End, ECC_Pawn, Params)) { End = Wall.ImpactPoint - Look.GetSafeNormal2D() * 30.0; }
+		if (World.LineTraceSingleByObjectType(Ground, End + FVector(0.0, 0.0, 400.0), End - FVector(0.0, 0.0, 1200.0), FCollisionObjectQueryParams(ECC_WorldStatic), Params)) { End.Z = Ground.ImpactPoint.Z + Feet; }
+		return End;
 	}
 }
 
@@ -110,28 +134,36 @@ float MMOSpells::GetAmount(const AMMOPlayerCharacter& Caster, const FMMOSpell& S
 
 bool MMOSpells::CanUse(const AMMOPlayerCharacter& Caster, const FMMOSpell& Spell, const AActor* Target, FText& OutWhy)
 {
-	const bool bNeedsEnemy = Spell.Shape == EMMOSpellShape::Enemy || Spell.Shape == EMMOSpellShape::Chain;
-	const bool bEnemy = Target && UMMOGameplayAbility::IsHostile(&Caster, Target);
-	if (bNeedsEnemy && !bEnemy) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "No enemy selected"); return false; }
-	if (bEnemy && (bNeedsEnemy || Spell.Shape == EMMOSpellShape::AroundTarget) && !UMMOGameplayAbility::IsInRange(&Caster, Target, Spell.Range))
-	{
-		OutWhy = NSLOCTEXT("MMO", "TooFar", "Target is too far away");
-		return false;
-	}
+	// Neither a missing nor a distant enemy is a reason: then it goes off in the direction of the camera, or towards them.
 	if (Spell.Move != EMMOSpellMove::None && Caster.IsRooted()) { OutWhy = LOCTEXT("Rooted", "You cannot move"); return false; }
 	return true;
 }
 
 void MMOSpells::Release(AMMOPlayerCharacter& Caster, int32 Class, int32 Index, const FMMOSpell& Spell, AActor* Target)
 {
-	const bool bEnemy = Target && UMMOGameplayAbility::IsHostile(&Caster, Target);
-	if (!Spell.IsFriendly() && !bEnemy) { Target = nullptr; }
+	FVector End = FVector::ZeroVector;
+	if (!Spell.IsFriendly())
+	{
+		const bool bEnemy = Target && UMMOGameplayAbility::IsHostile(&Caster, Target);
+		if (Spell.Shape == EMMOSpellShape::Enemy || Spell.Shape == EMMOSpellShape::Chain || Spell.Shape == EMMOSpellShape::AroundTarget || Spell.Move == EMMOSpellMove::Charge || Spell.Move == EMMOSpellMove::Behind)
+		{
+			AActor* Found = UMMOGameplayAbility::ResolveTarget(Caster, Target, Spell.Range, End);
+			if (!Found && Spell.Shape == EMMOSpellShape::AroundTarget)
+			{
+				const FVector Way = bEnemy ? Target->GetActorLocation() - Caster.GetActorLocation() : FVector::ZeroVector;
+				End = bEnemy ? Caster.GetActorLocation() + Way.GetSafeNormal() * FMath::Min<double>(Way.Size(), Spell.Range) : GroundAhead(Caster, Spell.Range);
+			}
+			Target = Found;
+		}
+		else if (!bEnemy) { Target = nullptr; }
+	}
 	MoveCaster(Caster, Spell, Target);
 
 	const FVector At = Caster.GetActorLocation(), Look = Facing(Caster, Target);
 	const float Amount = GetAmount(Caster, Spell);
 	TArray<AActor*> Targets;
-	FVector Center = At;
+	// Without anybody it is still seen: a missile flies on, a blow cuts the air in front.
+	FVector Center = End.IsZero() ? At : Spell.FlightSpeed > 0.f || Spell.Shape == EMMOSpellShape::AroundTarget ? End : At + Look * FMath::Min(150.f, Spell.Range * 0.5f);
 	bool bArea = false;
 	switch (Spell.Shape)
 	{
@@ -229,32 +261,8 @@ void MMOSpells::Release(AMMOPlayerCharacter& Caster, int32 Class, int32 Index, c
 FVector MMOSpells::LaunchOrb(AMMOPlayerCharacter& Caster, const FMMOSpell& Spell, const FVector& From, AActor*& Target)
 {
 	if (Target && (!IsAlive(Cast<AUnitBase>(Target)) || !UMMOGameplayAbility::IsHostile(&Caster, Target))) { Target = nullptr; }
-	const FVector At = Caster.GetActorLocation(), Look = Caster.GetActorForwardVector().GetSafeNormal2D();
-	FVector To = Target ? Target->GetActorLocation() : At + Look * Spell.Range;
-	if (!Target)
-	{
-		TArray<FHitResult> Walls;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOOrb), false, &Caster);
-		// Walls and the ground, the same things that stop a body. Others may only have an area to be touched there.
-		Caster.GetWorld()->LineTraceMultiByObjectType(Walls, At, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
-		for (const FHitResult& Wall : Walls)
-		{
-			const UPrimitiveComponent* Component = Wall.GetComponent();
-			if (!Component || Component->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block) { continue; }
-			To = Wall.ImpactPoint;
-			break;
-		}
-		TArray<AActor*> Near;
-		UMMOGameplayAbility::GatherHostilesInRadius(&Caster, &Caster, At, Spell.Range, Near);
-		double First = FVector::Dist2D(At, To) + 100.0; // what it met may be the enemy itself
-		for (AActor* Unit : Near)
-		{
-			const FVector Way = Unit->GetActorLocation() - At;
-			const double Along = FVector::DotProduct(Way, Look), Beside = FMath::Sqrt(FMath::Max(0.0, Way.SizeSquared2D() - Along * Along));
-			if (Along > 0.0 && Along < First && Beside < 70.0 + Unit->GetSimpleCollisionRadius() && FMath::Abs(Way.Z) < 300.0) { First = Along; Target = Unit; }
-		}
-		if (Target) { To = Target->GetActorLocation(); }
-	}
+	FVector To;
+	Target = UMMOGameplayAbility::ResolveTarget(Caster, Target, Spell.Range, To);
 	if (Target)
 	{
 		const TSharedRef<FMMOSpell> Kept = MakeShared<FMMOSpell>(Spell);

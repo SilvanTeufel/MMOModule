@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Abilities/MMOGameplayAbility.h"
+#include "Components/PrimitiveComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Status/MMOStatusComponent.h"
 #include "Talents/MMOTalentComponent.h"
@@ -75,7 +76,70 @@ bool UMMOGameplayAbility::IsInRange(const AActor* Caster, const AActor* Target, 
 	{
 		return true;
 	}
-	return FVector::Dist(Caster->GetActorLocation(), Target->GetActorLocation()) <= MaxRange;
+	// What the client saw when the key was pressed is a few centimetres old by now.
+	return DistanceToBody(Caster->GetActorLocation(), *Target, Caster->GetSimpleCollisionHalfHeight()) <= MaxRange + 30.0;
+}
+
+double UMMOGameplayAbility::DistanceToBody(const FVector& Point, const AActor& Unit, double HalfHeight)
+{
+	const FVector To = Unit.GetActorLocation() - Point;
+	const double Flat = FMath::Max(0.0, To.Size2D() - FMath::Min(200.f, Unit.GetSimpleCollisionRadius()));
+	const double High = FMath::Max(0.0, FMath::Abs(To.Z) - HalfHeight - Unit.GetSimpleCollisionHalfHeight());
+	return FMath::Sqrt(Flat * Flat + High * High);
+}
+
+namespace
+{
+	/** The first thing on the way that would stop a body. Others may only have an area to be touched there. */
+	bool FindWall(const AActor& Caster, const FVector& From, const FVector& To, FVector& OutPoint)
+	{
+		TArray<FHitResult> Hits;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOAim), false, &Caster);
+		Caster.GetWorld()->LineTraceMultiByObjectType(Hits, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			const UPrimitiveComponent* Component = Hit.GetComponent();
+			if (Component && Component->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block) { OutPoint = Hit.ImpactPoint; return true; }
+		}
+		return false;
+	}
+}
+
+AActor* UMMOGameplayAbility::FindInDirection(const AMMOPlayerCharacter& Caster, const FVector& Direction, float Range, FVector& OutEnd)
+{
+	const FVector At = Caster.GetActorLocation(), Eyes = At + FVector(0.0, 0.0, 0.6 * Caster.GetSimpleCollisionHalfHeight());
+	FVector Look = Direction.GetSafeNormal();
+	if (Look.IsNearlyZero()) { Look = Caster.GetActorForwardVector(); }
+	const FVector Flat = Look.GetSafeNormal2D().IsNearlyZero() ? Caster.GetActorForwardVector().GetSafeNormal2D() : Look.GetSafeNormal2D();
+	const double Pitch = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Look.Z, -1.0, 1.0)));
+
+	TArray<AActor*> Near;
+	GatherHostilesInRadius(&Caster, &Caster, At, Range, Near);
+	Near.Sort([&At](const AActor& A, const AActor& B) { return FVector::DistSquared2D(At, A.GetActorLocation()) < FVector::DistSquared2D(At, B.GetActorLocation()); });
+	for (AActor* Unit : Near)
+	{
+		const FVector Way = Unit->GetActorLocation() - At;
+		const double Along = FVector::DotProduct(Way, Flat), Beside = FMath::Sqrt(FMath::Max(0.0, Way.SizeSquared2D() - Along * Along));
+		const bool bInArm = Way.Size2D() < 450.0 && Along > 0.5 * Way.Size2D(); // a blow sweeps 60 degrees to either side
+		if (Along <= 0.0 || (!bInArm && Beside > 70.0 + Unit->GetSimpleCollisionRadius() + 0.06 * Along)) { continue; }
+		const double Rise = FMath::RadiansToDegrees(FMath::Atan2(Way.Z, FMath::Max(1.0, Way.Size2D())));
+		if (Pitch > Rise + 25.0 || Rise > Pitch + 60.0) { continue; } // over their heads
+		FVector Wall;
+		const FVector Chest = Unit->GetActorLocation() + FVector(0.0, 0.0, 0.5 * Unit->GetSimpleCollisionHalfHeight());
+		if (FindWall(Caster, Eyes, Chest, Wall) && DistanceToBody(Wall, *Unit) > 60.0) { continue; }
+		OutEnd = Unit->GetActorLocation();
+		return Unit;
+	}
+	OutEnd = At + Look * Range;
+	FindWall(Caster, At, OutEnd, OutEnd);
+	return nullptr;
+}
+
+AActor* UMMOGameplayAbility::ResolveTarget(const AMMOPlayerCharacter& Caster, AActor* Selected, float Range, FVector& OutEnd)
+{
+	const bool bEnemy = Selected && IsHostile(&Caster, Selected);
+	if (bEnemy && IsInRange(&Caster, Selected, Range)) { OutEnd = Selected->GetActorLocation(); return Selected; }
+	return FindInDirection(Caster, bEnemy ? Selected->GetActorLocation() - Caster.GetActorLocation() : Caster.GetAimDirection(), Range, OutEnd);
 }
 
 void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, AActor* Instigator)
@@ -140,13 +204,6 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 	if (UMMOStatusComponent* Status = Unit && Unit->Attributes ? UMMOStatusComponent::Find(Target) : nullptr) { Status->NoteDamage(Before - Unit->Attributes->GetHealth()); }
 }
 
-bool UMMOGameplayAbility::CheckEnemy(const AMMOPlayerCharacter& Caster, const AActor* Target, float MaxRange, FText& OutWhy)
-{
-	if (!Target || !IsHostile(&Caster, Target)) { OutWhy = NSLOCTEXT("MMO", "NoEnemy", "No enemy selected"); return false; }
-	if (!IsInRange(&Caster, Target, MaxRange)) { OutWhy = NSLOCTEXT("MMO", "TooFar", "Target is too far away"); return false; }
-	return true;
-}
-
 float UMMOGameplayAbility::Launch(AMMOPlayerCharacter& Caster, AActor* Target, const FVector& Location) const
 {
 	const float Flight = FlightSpeed > 0.f ? float(FVector::Dist(Caster.GetActorLocation(), Location)) / FlightSpeed : 0.f;
@@ -174,7 +231,6 @@ void UMMOGameplayAbility::GatherHostilesInRadius(const UObject* WorldContext, co
 	{
 		return;
 	}
-	const float RadiusSq = Radius * Radius;
 	for (TActorIterator<AUnitBase> It(World); It; ++It)
 	{
 		AUnitBase* Unit = *It;
@@ -186,7 +242,7 @@ void UMMOGameplayAbility::GatherHostilesInRadius(const UObject* WorldContext, co
 		{
 			continue;
 		}
-		if (FVector::DistSquared(Center, Unit->GetActorLocation()) <= RadiusSq)
+		if (DistanceToBody(Center, *Unit, 90.0) <= Radius)
 		{
 			OutTargets.Add(Unit);
 		}
