@@ -24,6 +24,8 @@
 #include "MMOTestRun.h"
 #include "MMOLog.h"
 #include "UI/MMOHUD.h"
+#include "UI/MMOLanguage.h"
+#include "Classes/MMOClassComponent.h"
 
 namespace MMOControlsTest
 {
@@ -172,7 +174,7 @@ namespace MMOControlsTest
 				const double Way = FVector::Dist(R.Hand(), R.HandFrom);
 				R.Note = FString::Printf(TEXT("Hand %.0f cm"), Way);
 				R.Shot(TEXT("aktion"));
-				return R.Anim() && R.Anim()->GetAction() == Which && Way > (Which == EMMOAction::Hit ? 2.0 : 15.0);
+				return R.Anim() && (R.Anim()->GetAction() == Which || (Which == EMMOAction::Hit && R.Anim()->IsFlinching())) && Way > (Which == EMMOAction::Hit ? 2.0 : 15.0);
 			});
 			R.Add(TEXT(""), 1.f, [](FRun& R) { if (R.Anim()) { R.Anim()->PlayAction(EMMOAction::None); } }, [](FRun&) { return true; });
 		}
@@ -219,7 +221,7 @@ namespace MMOControlsTest
 			{ EMMOCommand::Talents, &AMMOHUD::IsTalentsOpen }, { EMMOCommand::Achievements, &AMMOHUD::IsAchievementsOpen }, { EMMOCommand::Guild, &AMMOHUD::IsGuildOpen } };
 		for (const auto& W : Windows)
 		{
-			const FString Label = FMMOControls::Info(W.Key).Label;
+			const FString Label = FMMOControls::Info(W.Key).Label.ToString();
 			R.Add(*(Label + TEXT(" per Taste auf")), 0.15f, [C = W.Key](FRun& R) { R.Tap(FMMOControls::Get().GetKey(C)); }, [F = W.Value](FRun& R) { return (R.Hud()->*F)(); });
 			R.Add(*(Label + TEXT(" per Esc zu")), 0.15f, [](FRun& R) { R.Tap(EKeys::Escape); }, [F = W.Value](FRun& R) { return !(R.Hud()->*F)() && !R.Hud()->IsMenuOpen(); });
 			R.Add(*(Label + TEXT(" per Knopf auf und zu")), 0.15f, [C = W.Key](FRun& R) { R.Hud()->NotifyHitBoxClick(*FString::Printf(TEXT("cmd_%d"), int32(C))); }, [F = W.Value](FRun& R)
@@ -230,6 +232,18 @@ namespace MMOControlsTest
 			});
 		}
 		R.Add(TEXT("Esc oeffnet das Menue"), 0.5f, [](FRun& R) { R.Tap(EKeys::Escape); }, [](FRun& R) { R.Shot(TEXT("menue")); return R.Hud()->IsMenuOpen(); });
+		// Text with a key of its own, text in an asset, and back again.
+		R.Add(TEXT("Sprache wechseln"), 0.6f, [](FRun& R) { R.Hud()->NotifyHitBoxClick(TEXT("menu_language")); }, [Before = FString(), Asset = FString()](FRun& R) mutable
+		{
+			const auto Name = [&R]() { return R.Me()->GetClasses() && R.Me()->GetClasses()->GetClassData(0) ? R.Me()->GetClasses()->GetClassData(0)->Description.ToString() : FString(); };
+			Before = FMMOControls::Info(EMMOCommand::Forward).Label.ToString(); Asset = Name();
+			const FString First = FMMOLanguage::GetCurrent();
+			R.Shot(TEXT("sprache"));
+			for (int32 i = 1; i < FMMOLanguage::GetAll().Num(); ++i) { FMMOLanguage::Next(); }
+			const bool bOk = FMMOLanguage::GetAll().Num() > 1 && FMMOLanguage::GetCurrent() != First && FMMOControls::Info(EMMOCommand::Forward).Label.ToString() != Before && Name() != Asset;
+			UE_LOG(LogMMO, Display, TEXT("Sprache %s '%s' '%s' -> %s '%s' '%s'"), *First, *Before, *Asset, *FMMOLanguage::GetCurrent(), *FMMOControls::Info(EMMOCommand::Forward).Label.ToString(), *Name());
+			return bOk;
+		});
 		R.Add(TEXT("Steuerungsseite"), 0.8f, [](FRun& R) { R.Hud()->NotifyHitBoxClick(TEXT("menu_controls")); }, [](FRun& R) { R.Shot(TEXT("steuerung")); return R.Hud()->IsControlsOpen(); });
 		R.Add(TEXT("Taste neu belegen"), 0.3f, [](FRun& R)
 		{

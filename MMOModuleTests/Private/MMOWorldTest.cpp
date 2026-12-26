@@ -2,7 +2,7 @@
 
 // MMO.Test.World visits the places of the big zone: solid trees and rocks, the railway, the inn with its notice board
 // and a meal, the portals with their instances, and the arena. Standalone or on the server. Arguments pick the parts:
-// solid, onto, mount, map, train, inn, guild, arena, Dampfwerk, Krypta, Kristalllabor, camps, shots.
+// solid, onto, mount, ride, map, train, inn, guild, arena, Dampfwerk, Krypta, Kristalllabor, camps, shots.
 
 #include "CoreMinimal.h"
 
@@ -10,6 +10,7 @@
 
 #include "Characters/MMOPlayerCharacter.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Camera/CameraActor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WeaponComponent.h"
 #include "Containers/Ticker.h"
@@ -34,6 +35,7 @@
 #include "Spawning/MMOMobSpawner.h"
 #include "Store/MMOVendor.h"
 #include "UI/MMOHUD.h"
+#include "Mass/MassActorBindingComponent.h"
 #include "World/MMOMount.h"
 #include "World/MMORailway.h"
 #include "World/MMOTrain.h"
@@ -159,12 +161,17 @@ namespace MMOWorldTest
 			}
 			Look(Horse->GetActorLocation());
 			if (GTime < 3.f) { return false; }
-			// The hips say what one sees: how far they move from one picture to the next.
+			// The hips say what one sees. Measured over a twentieth of a second: the pose is one frame behind, so from one uneven frame to
+			// the next the numbers would jump although nothing does. A real jump still counts in full.
+			static float Since = 0.f;
 			const FVector Hips = Me()->GetMesh()->GetBoneLocation(TEXT("pelvis"));
-			if (GMark == 1) { GMark = 2; GClock = GTime; GWorst = 0.f; GLast = Hips; Me()->Server_Interact(Horse.Get()); return false; }
-			const float Speed = float(FVector::Dist(Hips, GLast)) / FMath::Max(0.001f, GWorldPtr->GetDeltaSeconds());
-			if (Speed > GWorst) { GWorst = Speed; GBefore = GTime - GClock; }
-			GLast = Hips;
+			if (GMark == 1) { GMark = 2; GClock = Since = GTime; GWorst = 0.f; GLast = Hips; Me()->Server_Interact(Horse.Get()); return false; }
+			if (GTime - Since >= 0.05f)
+			{
+				const float Speed = float(FVector::Dist(Hips, GLast)) / (GTime - Since);
+				if (Speed > GWorst) { GWorst = Speed; GBefore = GTime - GClock; }
+				GLast = Hips; Since = GTime;
+			}
 			if (GMark < 7 && GTime - GClock > 0.2f * (GMark - 1)) { Shot(FString::Printf(TEXT("mount_%d"), GMark - 2)); ++GMark; }
 			if (GTime - GClock < 3.f) { return false; }
 			GNote = FString::Printf(TEXT("Huefte hoechstens %.0f cm/s, nach %.2f s"), GWorst, GBefore);
@@ -190,6 +197,112 @@ namespace MMOWorldTest
 			const double Beyond = FVector::DotProduct(Me()->GetActorLocation() - GGoal, (GGoal - GAt).GetSafeNormal2D());
 			GNote = FString::Printf(TEXT("naechster Abstand %.0f, dahinter %.0f, gelaufen %.0f"), GWorst, Beyond, Away(GAt));
 			return Beyond < 0.0 && GWorst > 20.f && Away(GAt) > 80.0;
+		});
+	}
+
+	/** The nearest straight lane along X with level, empty ground. */
+	static bool FindLane(double Length, FVector& OutFrom)
+	{
+		TArray<FVector> Starts;
+		for (int32 X = -10; X <= 10; ++X) { for (int32 Y = -10; Y <= 10; ++Y) { Starts.Add(Me()->GetActorLocation() + FVector(X * 1500.0, Y * 1500.0, 0.0)); } }
+		Starts.Sort([](const FVector& A, const FVector& B) { return Away(A) < Away(B); });
+		const FCollisionObjectQueryParams All(FCollisionObjectQueryParams::AllObjects);
+		for (const FVector& Start : Starts)
+		{
+			double Low = 1e9, High = -1e9;
+			bool bGround = true;
+			for (int32 i = 0; i <= 6 && bGround; ++i)
+			{
+				FHitResult Hit;
+				const FVector At(Start.X + Length * i / 6.0, Start.Y, Start.Z);
+				bGround = GWorldPtr->LineTraceSingleByObjectType(Hit, At + FVector(0.0, 0.0, 3000.0), At - FVector(0.0, 0.0, 3000.0), FCollisionObjectQueryParams(ECC_WorldStatic));
+				Low = FMath::Min(Low, Hit.ImpactPoint.Z);
+				High = FMath::Max(High, Hit.ImpactPoint.Z);
+			}
+			if (!bGround || High - Low > 60.0) { continue; }
+			FHitResult Hit;
+			const FVector From(Start.X, Start.Y, High + 150.0);
+			if (GWorldPtr->SweepSingleByObjectType(Hit, From, From + FVector(Length, 0.0, 0.0), FQuat::Identity, All, FCollisionShape::MakeSphere(120.f))) { continue; }
+			OutFrom = FVector(Start.X, Start.Y, High + 110.0);
+			return true;
+		}
+		return false;
+	}
+
+	/** Every gait from the side. Hooves on the ground stay there, the hands are at the reins, the hips above the saddle. */
+	static void AddRide()
+	{
+		static TWeakObjectPtr<AMMOMount> Horse;
+		static TWeakObjectPtr<ACameraActor> Camera;
+		Add(TEXT("aufs Pferd"), 14.f, []()
+		{
+			if (GMark == 0)
+			{
+				Horse = First<AMMOMount>([](AMMOMount& M) { return M.HasCreature(); });
+				if (!Horse.IsValid()) { GNote = TEXT("kein Pferd mit Skelett"); return false; }
+				GMark = 1; Me()->DashTo(Horse->GetActorLocation() - Horse->GetActorRightVector() * 200.0 + FVector(0.0, 0.0, 110.0));
+				return false;
+			}
+			if (!Camera.IsValid()) { Camera = GWorldPtr->SpawnActor<ACameraActor>(); PC()->SetViewTarget(Camera.Get()); }
+			const FVector At = Horse->GetActorLocation() + FVector(0.0, 0.0, 120.0), From = At - Horse->GetActorRightVector() * 330.0 - Horse->GetActorForwardVector() * 230.0 + FVector(0.0, 0.0, 60.0);
+			Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
+			if (GTime < 3.f) { return false; }
+			if (GMark == 1) { GMark = 2; GClock = GTime; Me()->Server_Interact(Horse.Get()); }
+			if (GMark < 9 && GTime - GClock > 0.22f * (GMark - 1)) { Shot(FString::Printf(TEXT("up_%d"), GMark - 2)); ++GMark; }
+			return GMark == 9 && GTime - GClock > 2.5f && Me()->GetMount() == Horse.Get();
+		});
+		struct FPace { const TCHAR* Name; float Forward; bool bSprint; int32 Gait; };
+		for (const FPace& Pace : { FPace{ TEXT("Schritt"), 0.19f, false, 0 }, FPace{ TEXT("Trab"), 0.42f, false, 1 }, FPace{ TEXT("Galopp"), 1.f, false, 2 }, FPace{ TEXT("Renngalopp"), 1.f, true, 3 } })
+		{
+			Add(FString(TEXT("reitet: ")) + Pace.Name, 12.f, [Pace]()
+			{
+				static FVector Hoof[4];
+				static double Slide, Way, Hands, Hips;
+				static int32 Frames, Steps;
+				if (!Horse.IsValid() || !Me()->GetMount()) { GNote = TEXT("nicht auf dem Pferd"); return false; }
+				USkeletalMeshComponent* Body = Horse->GetCreature();
+				if (GMark == 0) { GMark = 1; GClock = GTime; Slide = Way = Hands = Hips = 0.0; Frames = Steps = 0; if (!FindLane(Pace.Forward * (Pace.bSprint ? 6600.0 : 4600.0), GAt)) { GNote = TEXT("keine freie Bahn"); return false; } Me()->TeleportServer(GAt); PC()->SetControlRotation(FRotator(-10.f, 0.f, 0.f)); }
+				Walk(Pace.Forward);
+				Me()->SetInputButton(EMMOInputButton::Sprint, Pace.bSprint);
+				const FVector At = Horse->GetActorLocation() + FVector(0.0, 0.0, 125.0), From = At + Horse->GetActorRightVector() * 520.0 * (Pace.Gait % 2 ? -1.0 : 1.0) + Horse->GetActorForwardVector() * 60.0 + FVector(0.0, 0.0, 20.0);
+				Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
+				ON_SCOPE_EXIT { GLast = Horse->GetActorLocation(); };
+				static const TCHAR* Names[4] = { TEXT("hoof_f_l"), TEXT("hoof_f_r"), TEXT("hoof_h_l"), TEXT("hoof_h_r") };
+				const float Dt = GWorldPtr->GetDeltaSeconds();
+				const bool bSteady = GTime - GClock > 1.8f;
+				for (int32 i = 0; i < 4; ++i)
+				{
+					const FVector Now = Body->GetSocketLocation(Names[i]);
+					if (bSteady && Dt > 0.f && Now.Z - Horse->GetActorLocation().Z < 6.6) { Slide += FVector::Dist2D(Now, Hoof[i]) / Dt; ++Steps; }
+					Hoof[i] = Now;
+				}
+				if (bSteady)
+				{
+					++Frames;
+					Way += Dt > 0.f ? FVector::Dist2D(Horse->GetActorLocation(), GLast) / Dt : 0.0;
+					const USkeletalMeshComponent* Rider = Me()->GetMesh();
+					Hands = FMath::Max(Hands, FVector::Dist((Rider->GetBoneLocation(TEXT("hand_l")) + Rider->GetBoneLocation(TEXT("hand_r"))) * 0.5, Body->GetSocketLocation(TEXT("rein"))));
+					Hips = FMath::Max(Hips, FVector::Dist2D(Rider->GetBoneLocation(TEXT("pelvis")), Body->GetSocketLocation(TEXT("saddle"))));
+				}
+				if (GMark < 5 && GTime - GClock > 2.2f + 0.37f * (GMark - 1)) { Shot(FString::Printf(TEXT("ride_%d_%d"), Pace.Gait, GMark)); ++GMark; }
+				if (GTime - GClock < 4.2f) { return false; }
+				Me()->SetInputButton(EMMOInputButton::Sprint, false);
+				const double Speed = FVector::Dist2D(GAt, Me()->GetActorLocation()) / (GTime - GClock), Slip = Steps ? Slide / Steps : 1e6;
+				GNote = FString::Printf(TEXT("%.0f cm/s (zuletzt %.0f), Gangart %d, Hufe am Boden rutschen %.0f cm/s, Haende %.0f cm vom Zuegel, Huefte %.0f cm neben dem Sattel"), Speed, Way / FMath::Max(1, Frames), Horse->GetGaitState().Gait, Slip, Hands, Hips);
+				return Horse->GetGaitState().Gait == Pace.Gait && Slip < FMath::Max(60.0, Speed * 0.38) && Hands < 24.0 && Hips < 24.0;
+			});
+		}
+		Add(TEXT("steigt ab"), 8.f, []()
+		{
+			if (GMark == 0) { if (GTime < 1.5f) { return false; } GMark = 1; GClock = GTime; Me()->Server_Interact(Horse.Get()); }
+			const FVector At = Horse->GetActorLocation() + FVector(0.0, 0.0, 120.0), From = At - Horse->GetActorRightVector() * 330.0 - Horse->GetActorForwardVector() * 230.0 + FVector(0.0, 0.0, 60.0);
+			Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
+			if (GMark < 6 && GTime - GClock > 0.18f * GMark) { Shot(FString::Printf(TEXT("down_%d"), GMark)); ++GMark; }
+			if (GTime - GClock < 2.f) { return false; }
+			const double Off = FVector::Dist2D(Me()->GetMesh()->GetBoneLocation(TEXT("pelvis")), Me()->GetActorLocation());
+			GNote = FString::Printf(TEXT("Huefte %.0f cm neben der Figur"), Off);
+			PC()->SetViewTarget(Me());
+			return !Me()->GetMount() && Off < 25.0;
 		});
 	}
 
@@ -651,10 +764,17 @@ namespace MMOWorldTest
 	static void Build(const TArray<FString>& Args)
 	{
 		auto Wants = [&](const TCHAR* Part) { return Args.Contains(Part); };
-		Add(TEXT("bereit"), 20.f, []() { return GTime > 5.f; });
+		// RTSUnitTemplate registers the player in Mass some seconds after the start. Whoever moves before is put back.
+		Add(TEXT("bereit"), 30.f, []()
+		{
+			UMassActorBindingComponent* Binding = Me()->MassActorBindingComponent;
+			if (!Binding || !Binding->GetEntityHandle().IsSet()) { GClock = GTime; }
+			return GTime > 5.f && GTime - GClock > 1.f;
+		});
 		if (Wants(TEXT("solid"))) { AddSolid(TEXT("Tree"), 60.f); AddSolid(TEXT("Pine"), 60.f); AddSolid(TEXT("Rock_A"), 140.f); AddSolid(TEXT("Rock_B"), 250.f); }
 		if (Wants(TEXT("onto"))) { AddOnto(TEXT("Barrel")); AddOnto(TEXT("Crate")); }
 		if (Wants(TEXT("mount"))) { AddMount(); }
+		if (Wants(TEXT("ride"))) { AddRide(); }
 		if (Wants(TEXT("map"))) { AddMap(); }
 		if (Wants(TEXT("camps"))) { AddCamps(); }
 		if (Wants(TEXT("inn"))) { AddInn(); }
@@ -682,7 +802,7 @@ namespace MMOWorldTest
 		return false;
 	}
 
-	static FAutoConsoleCommandWithWorldAndArgs GWorldTest(TEXT("MMO.Test.World"), TEXT("Visits the places of the big zone. Arguments: solid, onto, mount, map, camps, inn, guild, gear, vr, arena, Dampfwerk, Krypta, Kristalllabor, train, shots"),
+	static FAutoConsoleCommandWithWorldAndArgs GWorldTest(TEXT("MMO.Test.World"), TEXT("Visits the places of the big zone. Arguments: solid, onto, mount, ride, map, camps, inn, guild, gear, vr, arena, Dampfwerk, Krypta, Kristalllabor, train, shots"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
 		{
 			MMOTestRun::Begin();
