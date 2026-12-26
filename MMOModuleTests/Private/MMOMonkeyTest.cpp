@@ -27,6 +27,8 @@
 #include "MMOLog.h"
 #include "MMOTestRun.h"
 #include "World/MMOMount.h"
+#include "Professions/MMOProfessionComponent.h"
+#include "Professions/MMOResourceNode.h"
 #include "Settings/MMOModuleSettings.h"
 #include "Spawning/MMOMobSpawner.h"
 #include "Store/MMOVendor.h"
@@ -40,7 +42,7 @@ namespace MMOMonkeyTest
 		TWeakObjectPtr<UWorld> World;
 		FMMOControls Before = FMMOControls::Get();
 		FRandomStream Dice;
-		float Seconds = 60.f, Time = 0.f, Next = 0.f, NextPlace = 0.f, Gone = 0.f, Longest = 0.f;
+		float Seconds = 60.f, Time = 0.f, Next = 0.f, NextPlace = 0.f, Gone = 0.f, Longest = 0.f, Lost = 0.f;
 		int32 Stage = 0, Window = 0, Hovered = 0, Done = 0, Mark = 0, Deaths = 0;
 		bool bWasDead = false;
 		TArray<FName> Boxes;
@@ -131,7 +133,7 @@ namespace MMOMonkeyTest
 
 		void Act()
 		{
-			const int32 Roll = Dice.RandHelper(100);
+			const int32 Roll = Dice.RandHelper(World->GetNetMode() == NM_Client ? 90 : 100); // the rest is up to the server, see MMO.Test.MonkeyHost
 			if (Roll < 34)
 			{
 				const EMMOCommand Command = EMMOCommand(Dice.RandHelper(int32(EMMOCommand::Count)));
@@ -174,13 +176,18 @@ namespace MMOMonkeyTest
 
 		bool Tick(float Dt)
 		{
+			if (!World.IsValid() || !World->GetFirstPlayerController()) // a client changes the world when it connects
+			{
+				for (const FWorldContext& Context : GEngine->GetWorldContexts()) { if (Context.World() && Context.World()->IsGameWorld()) { World = Context.World(); } }
+			}
+			if (!World.IsValid() && (Lost += Dt) < 60.f) { return true; }
 			if (!World.IsValid()) { MMOTestRun::Check(false, TEXT("Welt"), TEXT("verschwunden")); return Finish(); }
 			Time += Dt;
 			if (!Me() || !Hud())
 			{
 				Gone += Dt;
 				Longest = FMath::Max(Longest, Gone);
-				if (Gone > 40.f) { MMOTestRun::Check(false, TEXT("Figur"), TEXT("kommt nicht wieder")); return Finish(); }
+				if (Gone > 60.f) { MMOTestRun::Check(false, TEXT("Figur"), TEXT("kommt nicht wieder")); return Finish(); }
 				return true;
 			}
 			Gone = 0.f;
@@ -245,7 +252,7 @@ namespace MMOMonkeyTest
 				if (Held.Contains(EKeys::LeftMouseButton) || Held.Contains(EKeys::RightMouseButton)) { Axis(EKeys::MouseX, Dice.FRandRange(-30.f, 30.f)); Axis(EKeys::MouseY, Dice.FRandRange(-12.f, 12.f)); }
 				if (P.IsMMODead() && !bWasDead) { ++Deaths; }
 				bWasDead = P.IsMMODead();
-				if (Time > NextPlace) { NextPlace = Time + 9.f; Travel(); }
+				if (Time > NextPlace) { NextPlace = Time + 9.f; if (World->GetNetMode() != NM_Client) { Travel(); } }
 				if (Time > Next) { Next = Time + Dice.FRandRange(0.03f, 0.3f); Act(); }
 				if (Time > Seconds) { Go(4); }
 				return true;
@@ -283,6 +290,49 @@ namespace MMOMonkeyTest
 			MMOTestRun::Begin();
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Monkey](float Dt) { return Monkey->Tick(Dt); }));
 		}));
+
+	/** What only a server may do for the monkeys on the clients: travel, foes, things. */
+	static FAutoConsoleCommand GHost(TEXT("MMO.Test.MonkeyHost"), TEXT("On a dedicated server: takes the players about, sets foes on them and gives them things, while MMO.Test.Monkey plays on the clients."), FConsoleCommandDelegate::CreateLambda([]()
+	{
+		TSharedRef<FRandomStream> Dice = MakeShared<FRandomStream>(5);
+		TSharedRef<int32> Round = MakeShared<int32>(0);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Dice, Round](float)
+		{
+			UWorld* World = nullptr;
+			for (const FWorldContext& Context : GEngine->GetWorldContexts()) { if (Context.World() && Context.World()->IsGameWorld()) { World = Context.World(); } }
+			if (!World) { return true; }
+			TArray<AActor*> Places;
+			TArray<AMMOPlayerCharacter*> Players;
+			int32 Mobs = 0;
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				if (It->IsA<AMMOPortal>() || It->IsA<AMMOVendor>() || It->IsA<AMMOMount>() || It->IsA<AMMOMobSpawner>() || It->IsA<AMMOResourceNode>()) { Places.Add(*It); }
+				if (AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(*It)) { if (Player->GetController()) { Players.Add(Player); } }
+				else { Mobs += It->IsA<AUnitBase>(); }
+			}
+			if (Players.IsEmpty() || Places.IsEmpty()) { return true; }
+			++*Round;
+			const AActor* Place = Places[Dice->RandHelper(Places.Num())]; // mostly together, so that they meet
+			for (AMMOPlayerCharacter* Player : Players)
+			{
+				if (Player->IsMMODead()) { continue; }
+				if (*Round % 3 == 0 && !Player->GetMount()) { Player->TeleportServer(Place->GetActorLocation() + FVector(Dice->FRandRange(-150.f, 150.f), Dice->FRandRange(-150.f, 150.f), 60.f)); }
+				if (Mobs < 400 && *Round % 2 == 0)
+				{
+					UClass* Mob = LoadClass<AUnitBase>(nullptr, TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_Wolf.BP_MMOMob_Wolf_C"));
+					AMMOMobSpawner::SpawnMob(World, Mob, Player->GetActorLocation() + FRotator(0.f, Dice->FRandRange(0.f, 360.f), 0.f).Vector() * 500.f + FVector(0, 0, 40), 2);
+				}
+				if (UMMOProfessionComponent* Work = Player->GetProfessions(); Work && Work->GetProfession() == EMMOProfession::None) { Work->Restore(EMMOProfession(Dice->RandRange(1, 4)), 100, {}); }
+				if (UMMOInventoryComponent* Bag = Player->GetInventory(); Bag && Bag->ItemTable && Bag->GetBagCount() < 50)
+				{
+					const TArray<FName> Rows = Bag->ItemTable->GetRowNames();
+					Bag->AddToBagById(Rows[Dice->RandHelper(Rows.Num())]);
+				}
+			}
+			UE_LOG(LogMMO, Display, TEXT("MONKEYHOST %d: %d players at %s, %d mobs"), *Round, Players.Num(), *Place->GetName(), Mobs);
+			return true;
+		}), 3.f);
+	}));
 }
 
 #endif

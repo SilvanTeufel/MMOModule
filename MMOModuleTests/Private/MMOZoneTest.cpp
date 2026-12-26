@@ -145,7 +145,7 @@ namespace MMOZoneTest
 				{
 					FName Cheapest;
 					int32 Price = MAX_int32;
-					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && P < Price) { Price = P; Cheapest = Id; } }
+					for (const FName Id : Me->GetCurrentVendor()->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && !Inv->GetItemDef(Id).bMaterial && P < Price) { Price = P; Cheapest = Id; } }
 					if (Cheapest.IsNone()) // an innkeeper: what one eats goes to the supplies
 					{
 						const FName Food = Me->GetCurrentVendor()->GetItemsForSale()[0];

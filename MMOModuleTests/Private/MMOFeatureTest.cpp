@@ -450,7 +450,7 @@ namespace MMOFeatureTest
 			if (GMark == 0.f)
 			{
 				FName Cheapest; int32 Price = MAX_int32;
-				for (const FName Id : V->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && P < Price) { Price = P; Cheapest = Id; } }
+				for (const FName Id : V->GetItemsForSale()) { const int32 P = Inv->GetItemDef(Id).Price; if (!Inv->GetItemDef(Id).Consumable.IsValid() && !Inv->GetItemDef(Id).bMaterial && P < Price) { Price = P; Cheapest = Id; } }
 				GMark = Inv->GetBagCount() + 1; GMarkLocation.X = Gold; Inv->Server_BuyItem(Cheapest);
 			}
 			GNote = FString::Printf(TEXT("Gold %.0f -> %d, Tasche %d"), GMarkLocation.X, Gold, Inv->GetBagCount());
