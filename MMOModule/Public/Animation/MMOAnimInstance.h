@@ -152,6 +152,8 @@ private:
 		float Lift = 0.f;
 	};
 	FFoot Feet[2];
+	static constexpr float FootIn = 16.f;
+	static constexpr float FootOut = 32.f;
 	int32 Stepping = INDEX_NONE;
 	float StepAlpha = 0.f, StepGoal = 0.f, TurnSpeed = 0.f, LastYaw = 0.f, StillSeconds = 0.f;
 	int32 NumSteps = 0;
