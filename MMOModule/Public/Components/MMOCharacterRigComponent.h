@@ -46,15 +46,21 @@ public:
 	/** Mouse wheel / right stick. Only meaningful in third person. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|View")
 	void AddCameraDistance(float Delta);
+	/** Notches of the wheel; positive goes closer. */
+	void ZoomCamera(float Notches);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
-	float ThirdPersonDistance = 400.f;
+	float ThirdPersonDistance = 750.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
 	float MinThirdPersonDistance = 150.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
-	float MaxThirdPersonDistance = 900.f;
+	float MaxThirdPersonDistance = 2200.f;
+
+	/** One notch of the wheel changes the distance by this share, so that the steps grow with it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View", meta = (ClampMin = "0.02", ClampMax = "0.5"))
+	float ZoomStep = 0.12f;
 
 	/** Socket the first-person camera snaps to. Empty falls back to a capsule-relative offset. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|View")
