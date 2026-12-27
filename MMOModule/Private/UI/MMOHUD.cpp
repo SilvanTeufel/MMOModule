@@ -37,6 +37,7 @@
 #include "Store/MMOVendor.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Trade/MMOTradeComponent.h"
+#include "UI/MMOCastBarWidget.h"
 #include "UI/MMOHUDText.h"
 #include "UI/MMOLanguage.h"
 #include "UI/MMOLook.h"
@@ -76,6 +77,7 @@ void AMMOHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
 	FMMOLanguage::Leave();
 	if (Preview) { Preview->Destroy(); }
+	if (CastBar) { CastBar->RemoveFromParent(); CastBar = nullptr; }
 	Super::EndPlay(Reason);
 }
 
@@ -350,18 +352,20 @@ void AMMOHUD::DrawTarget(AMMOPlayerCharacter* Player)
 
 void AMMOHUD::DrawCastBar(AMMOPlayerCharacter* Player)
 {
-	const float W = 340.f, X = (ViewW - W) * 0.5f, Y = ViewH - 152.f;
-	if (const UMMOSupplyComponent* Meal = Player->GetSupplies(); Meal->IsEating())
+	const float W = UMMOCastBarWidget::Width, X = (ViewW - W) * 0.5f, Y = ViewH - 160.f;
+	if (CastBarClass && !bDrawingOffscreen)
 	{
-		Bar(X, Y, W, 24.f, Meal->GetMealProgress(), FLinearColor(0.25f, 0.55f, 0.12f), Player->GetInventory()->GetItemDef(Meal->GetMeal()).DisplayName.ToString());
+		if (!CastBar)
+		{
+			CastBar = CreateWidget<UMMOCastBarWidget>(GetOwningPlayerController(), CastBarClass);
+			if (CastBar) { CastBar->AddToViewport(1); }
+		}
+		if (CastBar) { CastBar->Place(FVector2D(X, Y) * UnitScale, UnitScale); }
+		return;
 	}
-	if (const UMMOProfessionComponent* Work = Player->GetProfessions(); Work->IsWorking())
-	{
-		const FString More = Work->GetTimesLeft() > 1 ? FString::Printf(TEXT("  (%d)"), Work->GetTimesLeft()) : FString();
-		Bar(X, Y, W, 24.f, Work->GetProgress(), FLinearColor(0.75f, 0.42f, 0.1f), Work->GetWorkName().ToString() + More);
-	}
-	if (!Player->IsCasting()) { return; }
-	Bar(X, Y, W, 24.f, Player->GetCastProgress(), CastBarColor, Player->GetCastAbilityName().ToString());
+	if (CastBar) { CastBar->RemoveFromParent(); CastBar = nullptr; }
+	FMMOCastView View;
+	if (Player->GetCastView(View)) { Bar(X, Y, W, 26.f, View.Progress, View.Color, View.Name.ToString()); }
 }
 
 float AMMOHUD::TopOf(const AActor& Unit)

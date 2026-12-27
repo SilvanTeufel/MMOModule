@@ -181,7 +181,9 @@ enum class EMMOConsumableKind : uint8
 	Food,
 	Drink,
 	/** Works at once. */
-	Elixir
+	Elixir,
+	/** Read for Seconds, standing still. Then it takes the player home, and only then it is used up. */
+	Teleport
 };
 
 /** What eating or drinking an item does. */
@@ -194,7 +196,7 @@ struct MMOMODULE_API FMMOConsumable
 	/** Parts of the maximum, given back bit by bit during the meal; at once by an elixir. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "0", ClampMax = "1")) float Health = 0.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "0", ClampMax = "1")) float Mana = 0.f;
-	/** Length of the meal. */
+	/** Length of the meal, or of the cast of a scroll. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable", meta = (ClampMin = "1", Units = "s")) float Seconds = 12.f;
 	/** For whoever finishes it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Consumable") TArray<FMMOStatusApply> Buffs;

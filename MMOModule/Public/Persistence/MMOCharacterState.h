@@ -37,8 +37,8 @@ struct MMOMODULE_API FMMOCharacterState
 {
 	GENERATED_BODY()
 
-	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. 3: has got the potions for the start. 4: professions, and the sets to try out. */
-	static constexpr int32 CurrentVersion = 4;
+	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. 3: has got the potions for the start. 4: professions, and the sets to try out. 5: has got the teleport scrolls. */
+	static constexpr int32 CurrentVersion = 5;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 SaveVersion = 1;
 	/** UTC. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FDateTime SavedAt;

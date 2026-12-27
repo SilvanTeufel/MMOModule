@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
+#include "UI/MMOCastBarWidget.h"
 #include "UI/MMOHUD.h"
 #include "TextureResource.h"
 #include "UI/MMOBestiary.h"
@@ -33,6 +34,7 @@ AMMOHUD::AMMOHUD()
 	Load(FigureMaterial, TEXT("M_MMO_UI_Figure"));
 	static ConstructorHelpers::FObjectFinder<UFont> Font(TEXT("/Engine/EngineFonts/Roboto.Roboto"));
 	TextFont = Font.Object;
+	CastBarClass = UMMOCastBarWidget::StaticClass();
 	static ConstructorHelpers::FObjectFinder<UMMOBestiary> Mobs(TEXT("/MMOModule/MMOModule/Data/DA_MMO_Bestiary.DA_MMO_Bestiary"));
 	Bestiary = Mobs.Object;
 }
@@ -128,7 +130,7 @@ namespace
 {
 	EMMOIcon SymbolOf(const FMMOItemDef& Item)
 	{
-		if (Item.Consumable.IsValid()) { return Item.Consumable.Kind == EMMOConsumableKind::Elixir ? EMMOIcon::Potion : Item.Consumable.Kind == EMMOConsumableKind::Drink ? EMMOIcon::Drop : EMMOIcon::Leaf; }
+		if (Item.Consumable.IsValid()) { return Item.Consumable.Kind == EMMOConsumableKind::Elixir ? EMMOIcon::Potion : Item.Consumable.Kind == EMMOConsumableKind::Teleport ? EMMOIcon::Scroll : Item.Consumable.Kind == EMMOConsumableKind::Drink ? EMMOIcon::Drop : EMMOIcon::Leaf; }
 		const bool bHeavy = Item.Look.Pattern == EMMOEquipPattern::Plate || Item.Look.Pattern == EMMOEquipPattern::Runes;
 		switch (Item.Slot)
 		{

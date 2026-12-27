@@ -361,8 +361,9 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 		// Mana regen. Linear refill toward MaxMana; ability-bar casts spend it (Server_ActivateAbilitySlot).
 		if (!bIsDeadMMO && Attributes->GetMaxMana() > 0.f && Attributes->GetMana() < Attributes->GetMaxMana())
 		{
+			const float Rest = GetSyncedTimeSeconds() - GetLastFightTime() > 6.f ? ManaRegenAtRest : 1.f;
 			const float NewMana = FMath::Min(Attributes->GetMaxMana(),
-				Attributes->GetMana() + (ManaRegenPerSecond + GetRaceTrait(EMMORaceTrait::ManaRegen)) * DeltaSeconds);
+				Attributes->GetMana() + (ManaRegenPerSecond * Rest + GetRaceTrait(EMMORaceTrait::ManaRegen)) * DeltaSeconds);
 			Attributes->SetAttributeMana(NewMana);
 		}
 
@@ -1068,6 +1069,7 @@ void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
 		if (Left == 0)
 		{
 			PayFor(Index, Spell->ManaCost, Orbs->Interval, true);
+			Orbs->Clear(); // those of another spell
 			if (Spell->CastTime <= 0.f) { Orbs->Conjure(Class, Slot, *Spell); }
 			else { BeginCast(Class, Slot, Spell->CastTime); }
 			return;
@@ -1106,6 +1108,60 @@ void AMMOPlayerCharacter::BeginCast(int32 Class, int32 Slot, float Seconds)
 	Multicast_Spell(uint8(Class), uint8(Slot), EMMOAbilityEvent::Cast, {}, GetActorLocation(), Seconds, FMMOSpellLook());
 }
 
+void AMMOPlayerCharacter::BeginSupplyCast(int32 Slot, float Seconds)
+{
+	ActiveCastSlot = Slot;
+	ActiveCastClass = INDEX_NONE;
+	CastTarget = nullptr;
+	CastStartTime = GetSyncedTimeSeconds();
+	CastEndTime = CastStartTime + Seconds;
+	HoldBackAutoAttack();
+	ForceNetUpdate();
+}
+
+void AMMOPlayerCharacter::StopSupplyCast()
+{
+	if (HasAuthority() && ActiveCastSlot >= UMMOSupplyComponent::FirstSlot) { InterruptCast(); ForceNetUpdate(); }
+}
+
+FTransform AMMOPlayerCharacter::FindHome() const
+{
+	if (AGameModeBase* GM = GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr)
+	{
+		if (const AActor* Start = GM->FindPlayerStart(GetController())) { return Start->GetActorTransform(); }
+	}
+	return FindRespawnTransform();
+}
+
+bool AMMOPlayerCharacter::GetCastView(FMMOCastView& Out) const
+{
+	if (Professions->IsWorking())
+	{
+		const float Part = Professions->GetProgress();
+		Out = { Professions->GetWorkName(), nullptr, FLinearColor(0.75f, 0.42f, 0.1f), Part, Professions->GetSecondsLeft() };
+		if (Professions->GetTimesLeft() > 1) { Out.Name = FText::FromString(FString::Printf(TEXT("%s  (%d)"), *Out.Name.ToString(), Professions->GetTimesLeft())); }
+	}
+	else if (Supplies->IsEating())
+	{
+		const FMMOItemDef Item = Inventory->GetItemDef(Supplies->GetMeal());
+		Out = { Item.DisplayName, Item.Icon, FLinearColor(0.25f, 0.55f, 0.12f), Supplies->GetMealProgress(), Supplies->GetMealSecondsLeft() };
+	}
+	else if (ActiveCastSlot >= 0)
+	{
+		Out = { GetCastAbilityName(), nullptr, FLinearColor(0.95f, 0.55f, 0.08f), GetCastProgress(), FMath::Max(0.f, CastEndTime - GetSyncedTimeSeconds()) };
+		FMMOSlotInfo Info;
+		const FMMOSpell* Spell = ActiveCastClass >= 0 ? Classes->GetSpell(ActiveCastClass, ActiveCastSlot) : nullptr;
+		if (Spell) { Out.Icon = Spell->Icon; Out.Color = Spell->Color; }
+		else if (GetSlotInfo(ActiveCastSlot, Info)) { Out.Icon = Info.Icon; Out.Color = Info.Color; }
+		// The name stands on it in white.
+		const float Bright = Out.Color.GetLuminance();
+		if (Bright > 0.45f) { Out.Color *= 0.45f / Bright; }
+		Out.Color.A = 1.f;
+	}
+	else { return false; }
+	return true;
+}
+
 void AMMOPlayerCharacter::CompleteCast()
 {
 	if (!HasAuthority() || ActiveCastSlot < 0)
@@ -1117,6 +1173,7 @@ void AMMOPlayerCharacter::CompleteCast()
 	ActiveCastSlot = -1;
 	CastStartTime = 0.f;
 	CastEndTime = 0.f;
+	if (Slot >= UMMOSupplyComponent::FirstSlot) { Supplies->FinishCast(); return; }
 
 	if (ActiveCastClass >= 0)
 	{
@@ -1207,6 +1264,11 @@ bool AMMOPlayerCharacter::GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const
 
 FText AMMOPlayerCharacter::GetCastAbilityName() const
 {
+	if (ActiveCastSlot >= UMMOSupplyComponent::FirstSlot)
+	{
+		FMMOSlotInfo Info;
+		return Supplies->GetSlotInfo(ActiveCastSlot, Info) ? Info.Name : FText::GetEmpty();
+	}
 	if (ActiveCastSlot >= 0 && ActiveCastClass >= 0)
 	{
 		const FMMOSpell* Spell = Classes->GetSpell(ActiveCastClass, ActiveCastSlot);

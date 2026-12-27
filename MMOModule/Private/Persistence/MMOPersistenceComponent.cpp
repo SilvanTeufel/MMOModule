@@ -316,6 +316,12 @@ void UMMOPersistenceComponent::GiveStartPotions()
 	Wallet->AddManaPotions(UMMOModuleSettings::Get()->StartManaPotions);
 }
 
+void UMMOPersistenceComponent::GiveStartScrolls()
+{
+	const UMMOModuleSettings& Set = *UMMOModuleSettings::Get();
+	if (Character && Character->GetInventory()->GetItemDef(Set.TeleportScroll).Consumable.IsValid()) { Character->GetSupplies()->Add(Set.TeleportScroll, Set.StartTeleportScrolls); }
+}
+
 void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 {
 	if (!Character)
@@ -358,6 +364,7 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 		}
 	}
 	if (State.SaveVersion < 3) { GiveStartPotions(); }
+	if (State.SaveVersion < 5) { GiveStartScrolls(); }
 	Character->GetProfessions()->Restore(EMMOProfession(State.Profession), State.ProfessionSkill, State.Materials);
 	if (State.SaveVersion < 4) { Character->GetInventory()->GiveClassSets(); }
 	if (UMMOQuestComponent* Q = Character->GetQuests())
@@ -467,6 +474,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		if (Fresh && Character && Character->GetClasses()) { Character->GetClasses()->ChooseClass(Fresh->ClassId); Character->SetRace(Fresh->RaceId); }
 		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); Character->GetInventory()->GiveClassSets(); }
 		GiveStartPotions();
+		GiveStartScrolls();
 	}
 
 	if (!IsSwitchedOff() && Character && Character->GetClasses()) { Character->GetClasses()->SettleClass(); }

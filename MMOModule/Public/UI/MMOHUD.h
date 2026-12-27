@@ -162,10 +162,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "MMO|HUD") FLinearColor ManaColor = FLinearColor(0.06f, 0.24f, 0.85f, 1.f);
 	UPROPERTY(EditAnywhere, Category = "MMO|HUD") FLinearColor XPColor = FLinearColor(0.42f, 0.16f, 0.75f, 1.f);
 	UPROPERTY(EditAnywhere, Category = "MMO|HUD") FLinearColor CastBarColor = FLinearColor(0.95f, 0.55f, 0.08f, 1.f);
+	/** The bar for casts, meals and crafting. None = drawn by the HUD itself, as in VR. */
+	UPROPERTY(EditAnywhere, Category = "MMO|HUD") TSubclassOf<class UMMOCastBarWidget> CastBarClass;
 	/** Enemies within this distance get a floating name plate. */
 	UPROPERTY(EditAnywhere, Category = "MMO|HUD") float NameplateRange = 4000.f;
 
+	class UMMOCastBarWidget* GetCastBar() const { return CastBar; }
+
 private:
+	UPROPERTY(Transient) TObjectPtr<UMMOCastBarWidget> CastBar;
 	AMMOPlayerCharacter* GetOwningMMOCharacter() const;
 	class AMMOPlayerController* GetMMOController() const;
 
