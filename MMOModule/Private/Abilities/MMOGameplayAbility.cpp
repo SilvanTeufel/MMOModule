@@ -132,6 +132,18 @@ AActor* UMMOGameplayAbility::FindInDirection(const AMMOPlayerCharacter& Caster, 
 		return Unit;
 	}
 	OutEnd = At + Look * Range;
+	if (Pitch > -20.0 && Pitch < 28.0)
+	{
+		// Hardly anybody holds the camera exactly level. It flies at the height of the chest along the ground, and up or
+		// down only for those who clearly look there.
+		OutEnd = At + Flat * Range;
+		FHitResult Ground;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOAimGround), false, &Caster);
+		if (Caster.GetWorld()->LineTraceSingleByObjectType(Ground, OutEnd + FVector(0.0, 0.0, 300.0), OutEnd - FVector(0.0, 0.0, 0.35 * Range + 300.0), FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+		{
+			OutEnd.Z = Ground.ImpactPoint.Z + Caster.GetSimpleCollisionHalfHeight();
+		}
+	}
 	FindWall(Caster, At, OutEnd, OutEnd);
 	return nullptr;
 }

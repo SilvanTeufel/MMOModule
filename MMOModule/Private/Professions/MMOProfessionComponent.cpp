@@ -343,6 +343,11 @@ float UMMOProfessionComponent::GetProgress() const
 	return IsWorking() && Work.End > Work.Start ? FMath::Clamp((Now() - Work.Start) / (Work.End - Work.Start), 0.f, 1.f) : 0.f;
 }
 
+float UMMOProfessionComponent::GetSecondsLeft() const
+{
+	return IsWorking() ? FMath::Max(0.f, Work.End - Now()) : 0.f;
+}
+
 FText UMMOProfessionComponent::GetWorkName() const
 {
 	if (MMOProfessions::IsMaking(Work.Kind))

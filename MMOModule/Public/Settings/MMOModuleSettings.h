@@ -107,6 +107,11 @@ public:
 	int32 StartHealPotions = 5;
 	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "999"))
 	int32 StartManaPotions = 5;
+	UPROPERTY(config, EditAnywhere, Category = "Players", meta = (ClampMin = "0", ClampMax = "99"))
+	int32 StartTeleportScrolls = 3;
+	/** Row of the item table that these are. */
+	UPROPERTY(config, EditAnywhere, Category = "Players")
+	FName TeleportScroll = TEXT("scroll_home");
 
 	/**
 	 * For trying things out: every character gets the crafted sets of its class once, and their level does not matter.

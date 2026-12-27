@@ -123,6 +123,7 @@ namespace MMOFightTest
 				{
 					const FMMOSpell* Spell = Me()->GetSpellInfo(Slot);
 					if (!Spell || Me()->GetAbilityCooldownRemaining(Slot) > 0.f || Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || (Orbs(Slot) == 0 && Me()->Attributes->GetMana() < Spell->ManaCost)) { continue; }
+					if (Spell->Orbs > 0 && Orbs(Slot) == 0 && Me()->GetOrbs()->GetCount() > 0) { continue; } // calling up others would waste those that circle
 					if (Spell->IsFriendly() && Health(Me()) > 0.6f * GMine) { continue; }
 					if (!Spell->IsFriendly() && Far > (Spell->Shape == EMMOSpellShape::AroundCaster ? Spell->Radius : Spell->Range)) { continue; }
 					Me()->ActivateAbilitySlot(Slot);

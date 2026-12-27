@@ -17,6 +17,9 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GAS/AttributeSetBase.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "UObject/UObjectIterator.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Input/MMOControls.h"
@@ -153,7 +156,8 @@ namespace MMOClassTest
 			GLast = Mine;
 			GMoved |= FVector::Dist2D(GFrom, Me()->GetActorLocation()) > 40.0;
 			const float Release = Spell->Orbs > 0 ? 0.f : Spell->CastTime;
-			if (GMark == 1 && Release > 0.5f && Since > Release * 0.6f) { Shot(Label + FString::Printf(TEXT("%d_a"), Slot)); GMark = 2; }
+			if (GMark == 1 && Since > (Release > 0.5f ? Release * 0.6f : 0.06f)) // while drawing back
+			 { Shot(Label + FString::Printf(TEXT("%d_a"), Slot)); GMark = 2; }
 			if (GMark <= 2 && Since > Release + 0.3f) { Shot(Label + FString::Printf(TEXT("%d_b"), Slot)); GMark = 3; }
 			if (GMark == 3 && Since > Release + FMath::Max(0.55f, Spell->HitDelay + 0.35f)) { Shot(Label + FString::Printf(TEXT("%d_c"), Slot)); GMark = 4; }
 			if (GMark < 4 || Since < Release + (GShots ? 1.9f : 1.3f)) { return false; }
@@ -242,7 +246,7 @@ namespace MMOClassTest
 			GNote = FString::Printf(TEXT("%.2f s dazwischen, danach Abklingzeit %.1f, -%.0f bei zweimal %.0f"), GBefore, GBefore2, Lost, One);
 			return Orbs(Slot) == 0 && GBefore > 0.3f && GBefore < 0.6f && GBefore2 > 2.f && Lost > One * 1.4f && Lost < One * 2.8f;
 		});
-		AddAlive(TEXT("drei Zauber kreisen zugleich, Talente geben mehr"), 25.f, []()
+		AddAlive(TEXT("nur ein Zauber kreist, der naechste ersetzt ihn, Talente geben mehr"), 25.f, []()
 		{
 			UMMOClassComponent* C = Me()->GetClasses();
 			const int32 Class = C->GetCurrentIndex();
@@ -261,21 +265,28 @@ namespace MMOClassTest
 			}
 			if (!Prepare(1500.f)) { return false; }
 			Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
-			for (const int32 One : { 0, 1, 5 })
+			static const int32 Turns[] = { 0, 1, 5 };
+			if (GMark <= 3)
 			{
-				if (Orbs(One) > 0) { continue; }
-				if (Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting() && Me()->GetAbilityCooldownRemaining(One) <= 0.f) { Me()->ActivateAbilitySlot(One); }
-				GClock = GTime;
+				const int32 One = Turns[GMark - 1];
+				if (Orbs(One) == 0)
+				{
+					if (Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting() && Me()->GetAbilityCooldownRemaining(One) <= 0.f) { Me()->ActivateAbilitySlot(One); }
+					GClock = GTime;
+					return false;
+				}
+				if (GTime - GClock < 0.8f) { return false; }
+				Shot(FString::Printf(TEXT("orbs_only_%d"), One));
+				const int32 Drawn = Me()->GetOrbs()->GetNumShown();
+				GNote += FString::Printf(TEXT(" %d: %d von %d, gezeichnet %d;"), One, Orbs(One), Me()->GetOrbs()->GetCount(), Drawn);
+				if (Orbs(One) != 5 || Me()->GetOrbs()->GetCount() != 5 || Drawn != 5) { GMark = 9; return false; }
+				++GMark; GClock = GTime;
 				return false;
 			}
-			if (GTime - GClock < 1.3f) { return false; }
-			if (GMark == 1) { GMark = 2; Shot(TEXT("orbs_three")); }
-			GNote = FString::Printf(TEXT("%d, %d und %d, gezeichnet %d"), Orbs(0), Orbs(1), Orbs(5), Me()->GetOrbs()->GetNumShown());
-			const bool bOk = Orbs(0) == 5 && Orbs(1) == 5 && Orbs(5) == 5 && Me()->GetOrbs()->GetNumShown() == 15;
-			if (GTime - GClock < 1.8f) { return false; }
+			if (GMark > 4) { return false; }
 			Me()->GetOrbs()->Clear();
 			C->ResetClass(Class);
-			return bOk;
+			return true;
 		});
 		AddAlive(TEXT("leer und ohne Mana: nichts"), 10.f, [Ready]()
 		{
@@ -308,9 +319,86 @@ namespace MMOClassTest
 			if (GMark == 0) { Me()->GetOrbs()->Clear(); }
 			if (GMark < 3) { Conjure(nullptr); return false; }
 			UMMOInventoryComponent* Bag = Me()->GetInventory();
-			if (GMark == 3) { Before = Me()->GetOrbs()->GetCount(); GNote = FString::Printf(TEXT("vorher %d"), Before); Bag->EquipItem(Bag->GetItemDef("sword_iron")); GMark = 4; GClock = GTime; return false; }
-			if (GMark == 4 && GTime - GClock > 0.6f) { GMark = Me()->GetOrbs()->GetCount() == 0 && Before == 3 ? 5 : 6; Bag->EquipItem(Bag->GetItemDef("staff_oak")); GClock = GTime; }
+			if (GMark == 3) { Before = Me()->GetOrbs()->GetCount(); GNote = FString::Printf(TEXT("vorher %d"), Before); Me()->GetClasses()->ChooseClass("Sword"); Bag->EquipItem(Bag->GetItemDef("sword_iron")); GMark = 4; GClock = GTime; return false; }
+			if (GMark == 4 && GTime - GClock > 0.6f) { GMark = Me()->GetOrbs()->GetCount() == 0 && Before == 3 ? 5 : 6; Me()->GetClasses()->ChooseClass("Mage"); Bag->EquipItem(Bag->GetItemDef("staff_oak")); GClock = GTime; }
 			return GMark == 5 && GTime - GClock > 1.f;
+		});
+	}
+
+	/** The lowest and highest foot of a piece of ice above the ground, and how many there are. */
+	static int32 Ice(double& OutLow, double& OutHigh)
+	{
+		int32 Num = 0;
+		OutLow = 1e9; OutHigh = -1e9;
+		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+		{
+			if (It->GetWorld() != GWorldPtr.Get() || !It->IsVisible() || !It->GetStaticMesh() || !It->GetStaticMesh()->GetName().Contains(TEXT("FX_Ice"))) { continue; }
+			FHitResult Ground;
+			const FVector At = It->GetComponentLocation();
+			if (!GWorldPtr->LineTraceSingleByObjectType(Ground, At + FVector(0.0, 0.0, 200.0), At - FVector(0.0, 0.0, 400.0), FCollisionObjectQueryParams(ECC_WorldStatic))) { continue; }
+			OutLow = FMath::Min(OutLow, At.Z - Ground.ImpactPoint.Z); OutHigh = FMath::Max(OutHigh, At.Z - Ground.ImpactPoint.Z);
+			++Num;
+		}
+		return Num;
+	}
+
+	/** What the frost of a mage does to those it hits. */
+	static const FMMOSpell* FrostSpell(int32& OutSlot)
+	{
+		for (int32 i = 0; i < 6; ++i)
+		{
+			const FMMOSpell* Spell = Me()->GetSpellInfo(i);
+			if (Spell && Spell->Statuses.ContainsByPredicate([](const FMMOStatusApply& S) { return S.Type == EMMOStatus::Root && S.Visual; })) { OutSlot = i; return Spell; }
+		}
+		return nullptr;
+	}
+
+	static void AddFrost()
+	{
+		Add(TEXT("Frostnova: Kristalle stehen auf dem Boden und frieren den Gegner fest"), 14.f, []()
+		{
+			if (Me()->IsMMODead()) { GNote = TEXT("Spieler ist tot"); return false; }
+			Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth()); // wolves nearby bite as well
+			int32 Slot = 0;
+			const FMMOSpell* Spell = FrostSpell(Slot);
+			if (!Spell) { GNote = TEXT("kein Zauber mit eigenem Aussehen"); return false; }
+			if (GMark == 0)
+			{
+				if (!Prepare(260.f) || Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || Me()->GetAbilityCooldownRemaining(Slot) > 0.f) { return false; }
+				Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
+				Me()->ActivateAbilitySlot(Slot);
+				GMark = 1; GClock = GTime;
+				return false;
+			}
+			double Low, High;
+			if (GMark == 1 && GTime - GClock > Spell->CastTime + 0.9f)
+			{
+				const int32 Num = Ice(Low, High);
+				GNote = FString::Printf(TEXT("%d Kristalle, Fuss %.0f bis %.0f cm ueber dem Boden"), Num, Low, High);
+				Shot(TEXT("frostnova"));
+				GMark = Num >= 30 && Low > -25.0 && High < 25.0 ? 2 : 9;
+			}
+			if (GMark != 2 || GTime - GClock < Spell->CastTime + 4.2f) { return false; } // those of the nova are gone, those of the frozen stay
+			const int32 Num = Ice(Low, High);
+			const bool bRoot = UMMOStatusComponent::Find(GFoes[0].Get())->Has(EMMOStatus::Root);
+			Shot(TEXT("festgefroren"));
+			GNote += FString::Printf(TEXT("; am Gegner %d, %.0f bis %.0f cm, %s"), Num, Low, High, bRoot ? TEXT("haelt") : TEXT("haelt nicht"));
+			GMark = bRoot && Num >= 8 && High < 25.0 ? 3 : 9;
+			return GMark == 3;
+		});
+		Add(TEXT("ohne Ziel fliegt es auf Brusthoehe, nicht in den Himmel"), 4.f, []()
+		{
+			const float Yaw = float((Me()->GetActorLocation() - GFoes[0]->GetActorLocation()).Rotation().Yaw); // away from everybody
+			bool bOk = true;
+			for (const float Pitch : { -12.f, 0.f, 14.f, 24.f, 55.f })
+			{
+				FVector End;
+				UMMOGameplayAbility::FindInDirection(*Me(), FRotator(Pitch, Yaw, 0.f).Vector(), 2000.f, End);
+				const double Up = End.Z - Me()->GetActorLocation().Z;
+				GNote += FString::Printf(TEXT(" %.0f Grad: %+.0f cm;"), Pitch, Up);
+				bOk &= Pitch > 40.f ? Up > 1000.0 : FMath::Abs(Up) < 120.0;
+			}
+			return bOk;
 		});
 	}
 
@@ -429,9 +517,10 @@ namespace MMOClassTest
 			const bool bAny = Args.ContainsByPredicate([](const FString& A) { return !A.Equals(TEXT("shots")); });
 			if (Name == TEXT("Sword") && Args.ContainsByPredicate([](const FString& A) { return A.Equals(TEXT("races"), ESearchCase::IgnoreCase); })) { AddRaces(); }
 			if (bAny && !bNamed) { continue; }
-			Add(Name + TEXT(" durch Waffe"), 8.f, [Item = Weapon.Value, Name]()
+			Add(Name + TEXT(" gewaehlt, mit Waffe"), 8.f, [Item = Weapon.Value, Name]()
 			{
 				Me()->GetProgression()->Level = 10; // a saved game may have been loaded meanwhile
+				Me()->GetClasses()->ChooseClass(FName(Name)); // settled when a character is made, and other weapons are refused
 				UMMOInventoryComponent* Bag = Me()->GetInventory();
 				if (Bag->GetEquippedId(EMMOEquipSlot::Weapon) != Item)
 				{
@@ -448,6 +537,7 @@ namespace MMOClassTest
 			if (Name == TEXT("Mage"))
 			{
 				AddOrbs();
+				AddFrost();
 				// The fullest bar there is: six of the class and two of the race, each with a key.
 				Add(TEXT("Magier mit Rasse: jede Faehigkeit hat eine Taste"), 3.f, []()
 				{

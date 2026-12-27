@@ -5,6 +5,9 @@
 // dedicated server. One MMO_TEST line per feature, MMO_RUN_DONE at the end.
 
 #include "CoreMinimal.h"
+#include "Classes/MMOClassComponent.h"
+#include "UI/MMOCastBarWidget.h"
+#include "Settings/MMOModuleSettings.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -215,11 +218,19 @@ namespace MMOFeatureTest
 	}
 
 	/** The weapon makes the class, and the class the abilities. All weapons used here are in the bag from the start. */
+	static void AddScroll();
+
 	static void AddHold(const TCHAR* Item)
 	{
 		const FName Id(Item);
 		Add(*FString::Printf(TEXT("in die Hand: %s"), Item), 6.f, [Id]()
 		{
+			if (GMark == 0.f && Me()->HasAuthority())
+			{
+				// Settled when a character is made, and weapons of others are refused.
+				GMark = 1.f;
+				Me()->GetClasses()->ChooseClass(Id == TEXT("staff_oak") ? TEXT("Mage") : Id == TEXT("scepter_oak") ? TEXT("Healer") : TEXT("Sword"));
+			}
 			UMMOInventoryComponent* Inv = Me()->GetInventory();
 			Walk(0.f);
 			if (Inv->GetEquippedId(EMMOEquipSlot::Weapon) == Id) { return GTime > 0.5f; }
@@ -257,6 +268,11 @@ namespace MMOFeatureTest
 			const float Way = FVector::Dist2D(GMarkLocation, Me()->GetActorLocation());
 			GNote = FString::Printf(TEXT("%.0f cm in %.1f s"), Way, GTime);
 			return Way > 350.f && Way / GTime > 200.f;
+		});
+		Add(TEXT("Castbar unsichtbar ohne Zauber"), 3.f, []()
+		{
+			const AMMOHUD* H = Cast<AMMOHUD>(PC()->GetHUD());
+			return !FApp::CanEverRender() || (H && H->GetCastBar() && H->GetCastBar()->IsAllHidden());
 		});
 		Add(TEXT("springen"), 4.f, []()
 		{
@@ -309,13 +325,14 @@ namespace MMOFeatureTest
 			GNote = Me()->GetCastAbilityName().ToString();
 			return GMark == 2.f;
 		});
-		Add(TEXT("Geschoss trifft Ziel"), 12.f, []()
+		Add(TEXT("Geschoss trifft Ziel"), 30.f, []()
 		{
 			const AUnitBase* Foe = Cast<AUnitBase>(Me()->GetCurrentTarget());
+			if (Foe && GMark == 0.f && !GoTo(Foe->GetActorLocation(), 1500.f)) { return false; } // the nearest one may be out of reach
 			if (GMark == 0.f) { GMark = FMath::Max(1.f, Health(Foe)); }
 			if (FMath::Fmod(GTime, 1.2f) < 0.03f) { Me()->ActivateAbilitySlot(0); }
 			if (GTime > 0.35f && GTime - 0.03f <= 0.35f) { Shot(TEXT("geschoss")); }
-			GNote = FString::Printf(TEXT("Leben %.0f -> %.0f"), GMark, Health(Foe));
+			GNote = FString::Printf(TEXT("Leben %.0f -> %.0f, %.0f cm weit"), GMark, Health(Foe), Foe ? FVector::Dist2D(Foe->GetActorLocation(), Me()->GetActorLocation()) : -1.f);
 			return Health(Foe) < GMark;
 		});
 		Add(TEXT("Nahkampf"), 40.f, []()
@@ -484,6 +501,17 @@ namespace MMOFeatureTest
 			if (GMark == 2.f) { GNote = FString::Printf(TEXT("Mana %.0f, noch %d"), Me()->Attributes->GetMana(), W->GetManaPotions()); }
 			return GMark == 2.f && W->GetManaPotions() == 0 && Me()->Attributes->GetMana() > 0.35f * Me()->Attributes->GetMaxMana();
 		});
+		Add(TEXT("Teleportrolle kaufen"), 6.f, []()
+		{
+			const FName Scroll = UMMOModuleSettings::Get()->TeleportScroll;
+			UMMOSupplyComponent* Has = Me()->GetSupplies();
+			if (GMark == 0.f) { GMark = 1.f; GClock = 0.f; GMarkLocation.X = Has->GetCount(Scroll); Me()->GetWeaponComponent()->AddGold(100); Me()->GetInventory()->Server_BuyItem(Scroll); }
+			FMMOSlotInfo Info;
+			Me()->GetSlotInfo(Has->FindSlot(Scroll), Info);
+			GNote = FString::Printf(TEXT("%.0f -> %d, auf dem Symbol %d, Platz %d"), GMarkLocation.X, Has->GetCount(Scroll), Info.Count, Has->FindSlot(Scroll) - UMMOSupplyComponent::FirstSlot + 1);
+			return Has->GetCount(Scroll) == int32(GMarkLocation.X) + 1 && Info.Count == Has->GetCount(Scroll) && Has->FindSlot(Scroll) == UMMOSupplyComponent::FirstSlot + UMMOSupplyComponent::NumPotions;
+		});
+		AddScroll();
 		Add(TEXT("verkaufen"), 5.f, []()
 		{
 			UMMOInventoryComponent* Inv = Me()->GetInventory();
@@ -504,6 +532,43 @@ namespace MMOFeatureTest
 			Add(TEXT(""), 1.f, []() { if (AMMOHUD* H = Cast<AMMOHUD>(PC()->GetHUD())) { H->ToggleInventory(); H->ToggleQuestLog(); } return true; });
 			AddShot(TEXT("inventar"), 0.5f);
 		}
+	}
+
+	/** Reading a teleport scroll: moving interrupts it and keeps the scroll; otherwise it ends at home. */
+	static void AddScroll()
+	{
+		static int32 Had = 0;
+		static float Shown = 0.f, Took = 0.f;
+		static FVector Back;
+		static auto Slot = []() { return Me()->GetSupplies()->FindSlot(UMMOModuleSettings::Get()->TeleportScroll); };
+		static auto Count = []() { return Me()->GetSupplies()->GetCount(UMMOModuleSettings::Get()->TeleportScroll); };
+		static auto CastBar = []() -> const UMMOCastBarWidget* { const AMMOHUD* H = Cast<AMMOHUD>(PC()->GetHUD()); return H ? H->GetCastBar() : nullptr; };
+		Add(TEXT("Teleportrolle: Bewegung bricht ab"), 14.f, []()
+		{
+			if (GMark == 0.f) { Had = Count(); Back = Me()->GetActorLocation(); Walk(0.f); if (GTime < 5.f) { return false; } GMark = 1.f; GClock = 0.f; Me()->ActivateAbilitySlot(Slot()); return false; } // lost health counts as a fight
+			if (GMark == 1.f && GClock > 1.5f) { if (!Me()->IsCasting()) { GNote = TEXT("zaubert nicht"); return false; } GMark = 2.f; GClock = 0.f; Walk(1.f); }
+			if (GMark == 2.f && GClock > 0.6f) { Walk(0.f); GMark = 3.f; }
+			if (GMark < 3.f || GClock < 0.8f) { return false; }
+			GNote = FString::Printf(TEXT("zaubert %d, Rollen %d -> %d"), Me()->IsCasting(), Had, Count());
+			return !Me()->IsCasting() && Count() == Had && FVector::Dist2D(Back, Me()->GetActorLocation()) < 600.0;
+		});
+		Add(TEXT("Teleportrolle: nach Hause"), 16.f, []()
+		{
+			if (GMark == 0.f) { if (GTime < 1.f) { return false; } GMark = 1.f; GClock = 0.f; Shown = 0.f; Had = Count(); Back = Me()->GetActorLocation(); Me()->ActivateAbilitySlot(Slot()); return false; }
+			if (GMark == 1.f)
+			{
+				const UMMOCastBarWidget* Bar = CastBar();
+				if (Me()->IsCasting() && Bar && Bar->IsBarShown()) { Shown = FMath::Max(Shown, Bar->GetShownProgress()); }
+				if (GClock > 2.5f && GClock < 2.6f) { Shot(TEXT("teleport")); }
+				if (FVector::Dist2D(Back, Me()->GetActorLocation()) < 300.0) { return false; }
+				GMark = 2.f; Took = GClock;
+			}
+			float Near = 1e9f;
+			for (TActorIterator<APlayerStart> It(GWorldPtr.Get()); It; ++It) { Near = FMath::Min(Near, float(FVector::Dist2D(It->GetActorLocation(), Me()->GetActorLocation()))); }
+			GNote = FString::Printf(TEXT("nach %.1f s, %.0f m weit, %.0f cm vom Startpunkt, Rollen %d -> %d, Castbar bis %.0f %%"), Took, FVector::Dist2D(Back, Me()->GetActorLocation()) / 100.0, Near, Had, Count(), Shown * 100.f);
+			return GClock > Took + 0.5f && Near < 300.f && Count() == Had - 1 && Took > 4.f && (Shown > 0.85f || !FApp::CanEverRender());
+		});
+		Add(TEXT("zurueck zum Haendler"), 60.f, []() { return GoTo(Back, 150.f); });
 	}
 
 	/** Fights through all waves and the boss of the nearest dungeon. */
@@ -834,6 +899,31 @@ namespace MMOFeatureTest
 					It->IsInitialized, It->EnableFog, It->IsVisibleEnemy, It->IsMyTeam, It->bIsInvisible, It->TeamId, int32(It->GetLocalRole()),
 					It->MassActorBindingComponent && It->MassActorBindingComponent->GetEntityHandle().IsSet());
 			}
+		}));
+
+	/** MMO.Test.Features changes the class and empties the potions itself; as a client it may not, so the server does it here. */
+	static FAutoConsoleCommandWithWorld GServe(TEXT("MMO.Test.Serve"), TEXT("Server: makes players mages without potions, and healers after their first kill, as MMO.Test.Features on a client needs it."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			// 0 new, 1 mage, 2 healer
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak = TWeakObjectPtr<UWorld>(World), Steps = TMap<TWeakObjectPtr<AMMOPlayerCharacter>, int32>()](float) mutable
+			{
+				if (!Weak.IsValid()) { return false; }
+				for (TActorIterator<AMMOPlayerCharacter> P(Weak.Get()); P; ++P)
+				{
+					int32& Step = Steps.FindOrAdd(*P);
+					if (Step == 0 && P->GetVelocity().Size2D() > 100.0) // everything saved is in place by then
+					{
+						Step = 1;
+						P->GetClasses()->ChooseClass(TEXT("Mage"));
+						UWeaponComponent* W = P->GetWeaponComponent();
+						W->AddHealPotions(-W->GetHealPotions());
+						W->AddManaPotions(-W->GetManaPotions());
+					}
+					else if (Step == 1 && P->GetProgression()->CurrentXP > 0) { Step = 2; P->GetClasses()->ChooseClass(TEXT("Healer")); }
+				}
+				return true;
+			}), 0.25f);
 		}));
 
 	static FAutoConsoleCommandWithWorldAndArgs GFeatures(TEXT("MMO.Test.Features"),

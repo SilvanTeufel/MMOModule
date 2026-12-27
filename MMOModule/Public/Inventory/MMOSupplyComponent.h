@@ -23,7 +23,8 @@ struct MMOMODULE_API FMMOSupply
 /**
  * Everything a player uses up. It fills the third bar: healing and mana potions first (the WeaponModule counts those),
  * then food, drinks and elixirs, which are rows of the item table with a FMMOConsumable. They stack and take no room in
- * the bag. Eating and drinking takes time: the character sits down, and whoever moves, acts or is hurt stops.
+ * the bag. Eating and drinking takes time: the character sits down, and whoever moves, acts or is hurt stops. A teleport
+ * scroll is cast; it keeps the first place behind the potions, also when none is left.
  */
 UCLASS(ClassGroup = (MMO))
 class MMOMODULE_API UMMOSupplyComponent : public UActorComponent
@@ -47,6 +48,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<USoundBase> EatSound;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<USoundBase> DrinkSound;
 
+	/** Shown while a teleport scroll is read, at the place left behind and at the one arrived at. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<class UMMOAbilityVisual> TeleportVisual;
+
 	int32 GetSlotCount() const { return NumPotions + Supplies.Num(); }
 	/** Slot counts from FirstSlot, as in AMMOPlayerCharacter::ActivateAbilitySlot. */
 	bool GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const;
@@ -62,6 +66,8 @@ public:
 	bool Take(FName ItemId, int32 Count);
 	bool HasRoomFor(FName ItemId) const;
 	int32 GetCount(FName ItemId) const;
+	/** Slot of a kind on the bars, INDEX_NONE without it. */
+	int32 FindSlot(FName ItemId) const;
 	const TArray<FMMOSupply>& GetSupplies() const { return Supplies; }
 	/** Server: from a saved game. */
 	void Restore(const TArray<FMMOSupply>& In);
@@ -70,6 +76,9 @@ public:
 	bool IsEating() const { return !Meal.IsNone(); }
 	FName GetMeal() const { return Meal; }
 	float GetMealProgress() const;
+	float GetMealSecondsLeft() const { return IsEating() ? FMath::Max(0.f, MealEnd - Now()) : 0.f; }
+	/** Server: the scroll has been read to its end. */
+	void FinishCast();
 	/** Server. */
 	void StopMeal();
 
@@ -84,6 +93,13 @@ private:
 
 	/** 0 = healing, 1 = mana, 2 = elixir. */
 	UFUNCTION(NetMulticast, Unreliable) void Multicast_Drink(uint8 Which);
+	UFUNCTION(NetMulticast, Unreliable) void Multicast_Read(float Seconds);
+	UFUNCTION(NetMulticast, Unreliable) void Multicast_Teleport(FVector_NetQuantize From, FVector_NetQuantize To);
+
+	/** Read at the moment, on the server. */
+	FName Reading;
+	bool IsScroll(FName ItemId) const;
+	void ReadScroll(int32 Slot, const FMMOItemDef& Item);
 
 	/** In the hand while eating. */
 	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> Held;

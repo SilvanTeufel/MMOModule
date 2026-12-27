@@ -57,6 +57,15 @@ struct FMMOSlotInfo
 	int32 Charges = 0;
 };
 
+/** What the cast bar shows: a spell, a scroll, a meal or something being made. */
+struct FMMOCastView
+{
+	FText Name;
+	class UTexture2D* Icon = nullptr;
+	FLinearColor Color = FLinearColor::White;
+	float Progress = 0.f, SecondsLeft = 0.f;
+};
+
 /**
  * A player.
  *
@@ -372,6 +381,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MMO|Combat")
 	FText GetCastAbilityName() const;
 
+	/** False while nothing takes time. */
+	bool GetCastView(FMMOCastView& Out) const;
+	/** Server: something of the supplies that takes time. It ends in UMMOSupplyComponent::FinishCast. */
+	void BeginSupplyCast(int32 Slot, float Seconds);
+	void StopSupplyCast();
+	/** Where the player starts in this zone. */
+	FTransform FindHome() const;
+
 	/** Testing hook: activate an ability-bar slot server-side without input. */
 	UFUNCTION(BlueprintCallable, Category = "MMO|Debug")
 	void MMO_DebugActivateSlot(int32 Slot);
@@ -388,9 +405,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Stats")
 	float DefaultMaxMana = 100.f;
 
-	/** Mana restored per second (server-side regen in Tick). */
+	/** Mana restored per second in a fight. Food, drinks and potions give much more. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Stats")
-	float ManaRegenPerSecond = 12.f;
+	float ManaRegenPerSecond = 2.f;
+
+	/** So many times as much, six seconds after the last fight. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Stats", meta = (ClampMin = "0"))
+	float ManaRegenAtRest = 2.f;
 
 	/** Server: set Base/Max/Health from DefaultMaxHealth, re-applied over a bounded startup window. */
 	void ApplyDefaultHealth();

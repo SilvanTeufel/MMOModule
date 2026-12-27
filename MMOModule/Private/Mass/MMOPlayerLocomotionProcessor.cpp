@@ -40,6 +40,16 @@ namespace MMOWalls
 	/** How far the search for solid things reaches. */
 	constexpr float SearchRadius = 700.f;
 
+	/**
+	 * Against the simple shapes, as the navmesh and everybody else has it. The default of the engine is the visible
+	 * triangles: a house is a thin hollow shell then, with gaps to slip into.
+	 */
+	const FCollisionQueryParams& Simple()
+	{
+		static const FCollisionQueryParams Params(SCENE_QUERY_STAT(MMOWalls), false);
+		return Params;
+	}
+
 	bool Blocks(const UPrimitiveComponent* Component)
 	{
 		// The landscape is ground, never a wall; its height comes from the navmesh.
@@ -54,7 +64,7 @@ namespace MMOWalls
 		if (Loco.ClearRadius > 0.f && Moved + Reach < Loco.ClearRadius) { return true; }
 		if (Loco.ClearRadius == 0.f && Moved < 250.0) { return false; }
 		TArray<FOverlapResult> Near;
-		World.OverlapMultiByObjectType(Near, At, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(SearchRadius));
+		World.OverlapMultiByObjectType(Near, At, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(SearchRadius), Simple());
 		Loco.ClearCenter = At;
 		Loco.ClearRadius = Near.ContainsByPredicate([](const FOverlapResult& R) { return Blocks(R.GetComponent()); }) ? 0.f : SearchRadius;
 		return Loco.ClearRadius > 0.f;
@@ -75,7 +85,7 @@ namespace MMOWalls
 			TArray<FHitResult> Hits;
 			// A tiny sweep still reports what we are standing in.
 			const FVector Reach = Rest.IsNearlyZero(0.01) ? FVector(0.0, 0.0, 0.1) : Rest;
-			World.SweepMultiByObjectType(Hits, At + Raise, At + Raise + Reach, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), Body);
+			World.SweepMultiByObjectType(Hits, At + Raise, At + Raise + Reach, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), Body, Simple());
 			FVector Out = FVector::ZeroVector, Wall = FVector::ZeroVector;
 			float Time = 1.f;
 			for (const FHitResult& Hit : Hits)
@@ -116,7 +126,7 @@ namespace MMOWalls
 		const FVector Feet = At - FVector(0.0, 0.0, Params.HalfHeight);
 		TArray<FHitResult> Hits;
 		World.SweepMultiByObjectType(Hits, Feet + FVector(0.0, 0.0, Step + Foot), Feet - FVector(0.0, 0.0, Reach - Foot), FQuat::Identity,
-			FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(Foot));
+			FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(Foot), Simple());
 		bool bFound = false;
 		for (const FHitResult& Hit : Hits)
 		{
@@ -323,7 +333,7 @@ void UMMOPlayerLocomotionProcessor::SimulateStep(
 		TArray<FHitResult> Below;
 		if (World && !Loco.bGrounded && Loco.ClearRadius <= 0.f)
 		{
-			World->LineTraceMultiByObjectType(Below, NewLocation, NewLocation - FVector(0.0, 0.0, Params.MaxAltitude), FCollisionObjectQueryParams(ECC_WorldStatic));
+			World->LineTraceMultiByObjectType(Below, NewLocation, NewLocation - FVector(0.0, 0.0, Params.MaxAltitude), FCollisionObjectQueryParams(ECC_WorldStatic), MMOWalls::Simple());
 			for (const FHitResult& Hit : Below)
 			{
 				if (MMOWalls::Blocks(Hit.GetComponent()) && !Hit.bStartPenetrating) { FloorZ = FMath::Max(FloorZ, float(Hit.Location.Z) + Params.HalfHeight); }

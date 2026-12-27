@@ -80,6 +80,7 @@ public:
 	bool IsWorking() const { return Work.Kind != EMMOWork::None; }
 	const FMMOWorkState& GetWork() const { return Work; }
 	float GetProgress() const;
+	float GetSecondsLeft() const;
 	FText GetWorkName() const;
 	int32 GetTimesLeft() const { return TimesLeft; }
 	/** The tree of the scenery one could fell from here, for the owner. Looked up a few times a second. */
