@@ -190,6 +190,7 @@ bool UMMOStatusComponent::Add(const FMMOStatusApply& Status, AActor* Instigator)
 		Old->NextTick = Time + 1.f;
 	}
 	Old->Instigator = Instigator;
+	Old->Visual = Status.Visual;
 	Old->Stacks = FMath::Min(Old->Stacks + 1, FMath::Max(1, Status.MaxStacks));
 	Old->Magnitude = FMath::Max(Old->Magnitude, Status.Magnitude);
 	Old->EndTime = FMath::Max(Old->EndTime, Time + Seconds);
@@ -254,7 +255,7 @@ void UMMOStatusComponent::Publish()
 	for (const FActive& A : Active)
 	{
 		FMMOStatusView* View = Next.FindByPredicate([&A](const FMMOStatusView& V) { return V.Type == A.Type && (V.Duration >= LongSeconds) == A.bLong; });
-		if (!View) { Next.Add({ A.Type, A.EndTime, A.Duration, A.Magnitude, uint8(A.Stacks) }); continue; }
+		if (!View) { Next.Add({ A.Type, A.EndTime, A.Duration, A.Magnitude, uint8(A.Stacks), A.Visual.Get() }); continue; }
 		// Several authors: one symbol, with all their stacks.
 		View->Stacks = uint8(FMath::Min(99, View->Stacks + A.Stacks));
 		if (A.EndTime > View->EndTime) { View->EndTime = A.EndTime; View->Duration = A.Duration; }
@@ -286,7 +287,7 @@ void UMMOStatusComponent::UpdateVisuals()
 	}
 	for (const FMMOStatusView& View : Shown)
 	{
-		const TObjectPtr<UMMOAbilityVisual>* Visual = Visuals->Visuals.Find(View.Type);
+		const TObjectPtr<UMMOAbilityVisual>* Visual = View.Visual ? &View.Visual : Visuals->Visuals.Find(View.Type);
 		if (!Visual || !*Visual) { continue; }
 		// Prolonged ones go on without starting again.
 		float Longest = GetRemaining(View);

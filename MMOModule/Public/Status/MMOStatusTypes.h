@@ -65,6 +65,8 @@ struct MMOMODULE_API FMMOStatusApply
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Status") float Magnitude = 0.f;
 	/** Putting it on again adds a stack up to this number. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Status", meta = (ClampMin = "1", ClampMax = "20")) int32 MaxStacks = 1;
+	/** Shown instead of the usual effect of this status: ice around the feet where others are held by roots. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Status") TObjectPtr<UMMOAbilityVisual> Visual;
 };
 
 /** What everybody may know about a status: enough to draw it. */
@@ -80,10 +82,12 @@ struct MMOMODULE_API FMMOStatusView
 	/** For speeds, which the owning client has to know to predict its own movement. */
 	UPROPERTY(BlueprintReadOnly, Category = "Status") float Magnitude = 0.f;
 	UPROPERTY(BlueprintReadOnly, Category = "Status") uint8 Stacks = 1;
+	/** See FMMOStatusApply::Visual. */
+	UPROPERTY(BlueprintReadOnly, Category = "Status") TObjectPtr<UMMOAbilityVisual> Visual;
 
 	bool operator==(const FMMOStatusView& Other) const
 	{
-		return Type == Other.Type && EndTime == Other.EndTime && Duration == Other.Duration && Magnitude == Other.Magnitude && Stacks == Other.Stacks;
+		return Type == Other.Type && EndTime == Other.EndTime && Duration == Other.Duration && Magnitude == Other.Magnitude && Stacks == Other.Stacks && Visual == Other.Visual;
 	}
 };
 

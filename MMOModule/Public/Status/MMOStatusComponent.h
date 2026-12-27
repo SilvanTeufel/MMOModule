@@ -93,6 +93,8 @@ private:
 		float EndTime = 0.f, Duration = 0.f, NextTick = 0.f;
 		int32 Stacks = 1;
 		bool bLong = false;
+		/** An asset, kept by the ability it belongs to. */
+		TWeakObjectPtr<UMMOAbilityVisual> Visual;
 	};
 	/** Server only. */
 	TArray<FActive> Active;

@@ -28,9 +28,9 @@ struct FMMOOrbs
 
 /**
  * For spells with FMMOSpell::Orbs. The first use calls the missiles up and costs mana; they circle the caster, and every
- * further use fires one of them: at the selected enemy, or without one straight ahead at whoever is in the way. The
- * missiles of several spells can circle at the same time, each spell on a ring of its own. The server decides
- * everything; the circles are worked out from the synchronised clock on every machine.
+ * further use fires one of them: at the selected enemy, or without one straight ahead at whoever is in the way. Only one
+ * spell circles at a time: calling up the missiles of another one makes the old ones go. The server decides everything;
+ * the circle is worked out from the synchronised clock on every machine.
  */
 UCLASS(ClassGroup = (MMO))
 class MMOMODULE_API UMMOOrbComponent : public UActorComponent
@@ -44,17 +44,15 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbs", meta = (Units = "cm")) float CircleRadius = 95.f;
-	/** From one spell to the next. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbs", meta = (Units = "cm")) float RingDistance = 34.f;
+	/** Above the middle of the body. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbs", meta = (Units = "cm")) float CircleHeight = 6.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbs") float DegreesPerSecond = 150.f;
 	/** At least so long between two missiles. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbs", meta = (Units = "s", ClampMin = "0.03")) float Interval = 0.35f;
-	/** Spells that circle at once; one more takes the place of the oldest. */
-	static constexpr int32 MaxRings = 3;
 
 	/** How many circle the player for this spell. */
 	int32 Num(int32 Class, int32 Spell) const { const FMMOOrbs* Ring = Find(Class * 100 + Spell); return Ring ? Ring->Count : 0; }
-	/** Of all spells together. */
+	/** Of whatever spell it is. */
 	UFUNCTION(BlueprintPure, Category = "Orbs") int32 GetCount() const;
 
 	/** Server. */

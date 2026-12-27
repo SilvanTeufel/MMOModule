@@ -77,6 +77,14 @@ struct MMOMODULE_API FMMOEffectLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") FRotator Spin = FRotator::ZeroRotator;
 	/** Turned to a different side every time, so that no two look the same. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bRandomTurn = false;
+	/**
+	 * So many copies of the mesh, spread over the area and each standing on the ground there: spikes of ice, stones. They
+	 * shoot up one after the other from the middle outwards, lean outwards, and sink back at the end. The area is that of
+	 * the ability (bAbilityRadius), or a ring around the feet of whoever has the status.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Scatter", meta = (ClampMin = "0", ClampMax = "60")) int32 Scatter = 0;
+	/** The part of the area in the middle that stays empty. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect|Scatter", meta = (ClampMin = "0", ClampMax = "1")) float ScatterInner = 0.25f;
 	/** Only where somebody was really hit: blood. Areas show it at everybody who stands in them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bNeedsBody = false;
 	/** Bone or socket for Cast and Release. Empty: the middle of the body. */
@@ -206,6 +214,8 @@ private:
 		const FLinearColor& Tint = FLinearColor(0.f, 0.f, 0.f, 0.f), int32 Bodies = 0);
 	/** What bNeedsBody asks for, at everybody within the area. */
 	void AddBodies(const FFlight& Flight, const FRotator& Facing);
+	/** The pieces of a layer with Scatter. */
+	void AddScattered(const FMMOEffectLayer& Layer, AActor* Anchor, const FVector& Center, float Seconds, float Radius, FName Key, const FLinearColor& Tint);
 	void Show(FLive& Item);
 	void Hide(FLive& Item);
 	void Place(FLive& Item, float Age);

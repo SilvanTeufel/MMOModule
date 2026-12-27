@@ -66,12 +66,9 @@ FTransform UMMOOrbComponent::Place(const FMMOOrbs& Ring, int32 Index) const
 {
 	const AMMOPlayerCharacter* Player = GetPlayer();
 	const double Time = Player->GetSyncedTimeSeconds();
-	// The spell decides about the ring, so that nothing jumps when another one is used up.
-	const int32 Which = Ring.Spell % MaxRings;
-	const double Way = Which == 1 ? -1.0 : 1.0, Radius = CircleRadius + Which * RingDistance;
-	const double Angle = Way * FMath::DegreesToRadians(FMath::Fmod(Time * DegreesPerSecond * CircleRadius / Radius, 360.0) + 360.0 * Index / FMath::Max<int32>(1, Ring.Places));
-	const FVector At = Player->GetActorLocation() + FVector(FMath::Cos(Angle) * Radius, FMath::Sin(Angle) * Radius, 22.0 + 16.0 * (Which - 1) + 9.0 * FMath::Sin(FMath::Fmod(Time, 1000.0) * 2.4 + Index * 1.7));
-	return FTransform(FRotator(0.0, FMath::RadiansToDegrees(Angle) + 90.0 * Way, 0.0), At); // the tip points along the way
+	const double Angle = FMath::DegreesToRadians(FMath::Fmod(Time * DegreesPerSecond, 360.0) + 360.0 * Index / FMath::Max<int32>(1, Ring.Places));
+	const FVector At = Player->GetActorLocation() + FVector(FMath::Cos(Angle) * CircleRadius, FMath::Sin(Angle) * CircleRadius, CircleHeight + 6.0 * FMath::Sin(FMath::Fmod(Time, 1000.0) * 2.4 + Index * 1.7));
+	return FTransform(FRotator(0.0, FMath::RadiansToDegrees(Angle) + 90.0, 0.0), At); // the tip points along the way
 }
 
 // ---- Server ------------------------------------------------------------------------------------
@@ -88,8 +85,7 @@ void UMMOOrbComponent::Conjure(int32 Class, int32 Index, const FMMOSpell& Spell)
 	New.Class = uint8(Class);
 	New.Spell = uint8(Index);
 	New.Count = New.Places = uint8(FMath::Clamp(Spell.Orbs, 1, 12));
-	Rings.RemoveAll([&New](const FMMOOrbs& One) { return One.Key() == New.Key(); });
-	if (Rings.Num() >= MaxRings) { Rings.RemoveAt(0); }
+	Rings.Reset(); // the missiles of another spell go
 	Rings.Add(New);
 	Changed();
 	Multicast_Conjure(New.Class, New.Spell);
