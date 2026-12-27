@@ -12,6 +12,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 #include "MMOLog.h"
+#include "Settings/MMOModuleSettings.h"
 
 namespace
 {
@@ -54,7 +55,8 @@ void FMMOLanguage::Apply()
 	FString Code;
 	if (!GConfig || !GConfig->GetString(Section, TEXT("Language"), Code, GGameUserSettingsIni) || Code.IsEmpty())
 	{
-		Code = FInternationalization::Get().GetDefaultLanguage()->GetTwoLetterISOLanguageName();
+		Code = UMMOModuleSettings::Get()->DefaultLanguage;
+		if (Code.IsEmpty()) { Code = FInternationalization::Get().GetDefaultLanguage()->GetTwoLetterISOLanguageName(); }
 	}
 	Load(GetAll().Contains(Code) ? Code : FString(TEXT("en")));
 }

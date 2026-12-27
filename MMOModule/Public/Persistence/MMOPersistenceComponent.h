@@ -118,6 +118,8 @@ private:
 	void HandleRoster(const FMMORoster& Loaded);
 	/** Server: brings the line of this character up to date and writes the list if it matters. */
 	void UpdateRoster(bool bWrite);
+	/** A character of every class, once for each account. */
+	void OfferClasses();
 	void ShowName(const FString& Name);
 	/** Server: everything is written, this client begins anew with the chosen character. */
 	void Reenter(const FGuid& Id);

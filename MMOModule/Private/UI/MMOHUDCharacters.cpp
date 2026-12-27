@@ -195,7 +195,7 @@ void AMMOHUD::DrawCharacters(AMMOPlayerCharacter* Player)
 		Icon(Class ? EMMOIcon(Class->Symbol) : EMMOIcon::Person, RX + 12.f, RY + 10.f, 32.f, Class ? Class->Color : Soft);
 		Text(Fit(One.Name, 12.f, 250.f, true), RX + 60.f, RY + 6.f, 12.f, Gold, 0.f, true);
 		const FTimespan Ago = Now - One.PlayedAt;
-		const FString When = bMine ? Say(NSLOCTEXT("MMOHUD", "InTheGame", "in the game")) : Ago.GetTotalMinutes() < 60.0 ? Say(NSLOCTEXT("MMOHUD", "NMinAgo", "{0} min ago"), FMath::Max(1, int32(Ago.GetTotalMinutes())))
+		const FString When = One.PlayedAt.GetTicks() == 0 ? Say(NSLOCTEXT("MMOHUD", "NeverPlayed", "new")) : bMine ? Say(NSLOCTEXT("MMOHUD", "InTheGame", "in the game")) : Ago.GetTotalMinutes() < 60.0 ? Say(NSLOCTEXT("MMOHUD", "NMinAgo", "{0} min ago"), FMath::Max(1, int32(Ago.GetTotalMinutes())))
 			: Ago.GetTotalHours() < 48.0 ? Say(NSLOCTEXT("MMOHUD", "NHAgo", "{0} h ago"), int32(Ago.GetTotalHours())) : Say(NSLOCTEXT("MMOHUD", "NDaysAgo", "{0} days ago"), int32(Ago.GetTotalDays()));
 		const FMMORace* Folk = Classes && Classes->ClassSet ? Classes->ClassSet->Races.FindByPredicate([&One](const FMMORace& R) { return R.Id == One.RaceId; }) : nullptr;
 		Text(Say(NSLOCTEXT("MMOHUD", "LevelNNNN", "Level {0}{1}{2}  ·  {3}"), One.Level, Folk ? *(TEXT(" ") + Folk->DisplayName.ToString()) : TEXT(""), Class ? *(TEXT(" ") + Class->DisplayName.ToString()) : TEXT(""), *When), RX + 60.f, RY + 29.f, 9.5f, Soft);

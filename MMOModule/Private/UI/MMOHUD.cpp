@@ -440,7 +440,7 @@ void AMMOHUD::DrawPrompt(AMMOPlayerCharacter* Player)
 			else if (Train->IsHalting()) { Message = Say(NSLOCTEXT("MMOHUD", "NNGetOffDepartsInNS", "{0}   [{1}]  get off   (departs in {2} s)"), *Station, *Key, FString::Printf(TEXT("%.0f"), Train->GetSecondsLeft())); }
 			else { Message = Say(NSLOCTEXT("MMOHUD", "NextStopNInNSNJumpOff", "Next stop: {0} in {1} s   [{2}]  jump off"), *Station, FString::Printf(TEXT("%.0f"), Train->GetSecondsLeft()), *Key); }
 		}
-		else if (Player->GetMount() != Mount) { Message = FString::Printf(TEXT("[%s]  %s: %s"), *Key, *Mount->DisplayName.ToString(), Mount->GetRider(0) ? TEXT("mitfahren") : TEXT("aufsteigen")); }
+		else if (Player->GetMount() != Mount) { Message = Mount->GetRider(0) ? Say(NSLOCTEXT("MMOHUD", "NRideAlongN", "[{0}]  {1}: ride along"), *Key, *Mount->DisplayName.ToString()) : Say(NSLOCTEXT("MMOHUD", "NMountN", "[{0}]  {1}: mount"), *Key, *Mount->DisplayName.ToString()); }
 		else if (Mount->bCanFly && !Player->IsPassenger()) { Message = Say(NSLOCTEXT("MMOHUD", "NAscendNDescendNDismount", "[{0}] ascend    [{1}] descend    [{2}] dismount"), *KeyOf(EMMOCommand::Jump), *KeyOf(EMMOCommand::Crouch), *Key); }
 		else { Message = Say(NSLOCTEXT("MMOHUD", "NDismount", "[{0}]  dismount"), *Key); }
 	}
@@ -448,9 +448,10 @@ void AMMOHUD::DrawPrompt(AMMOPlayerCharacter* Player)
 	{
 		Symbol = EMMOIcon::Eye;
 		Color = FLinearColor(0.7f, 0.85f, 1.f);
-		const TCHAR* Verb = Portal->Kind == EMMOPortalKind::Exit ? TEXT("verlassen") : Portal->Kind == EMMOPortalKind::Arena ? TEXT("anmelden") : Portal->Kind == EMMOPortalKind::GroupBoard ? TEXT("lesen") : Portal->Kind == EMMOPortalKind::Guild || Portal->Kind == EMMOPortalKind::Auction || Portal->Kind == EMMOPortalKind::Trainer ? TEXT("ansprechen") : TEXT("betreten");
+		const FString Verb = Portal->Kind == EMMOPortalKind::Exit ? Say(NSLOCTEXT("MMOHUD", "VerbLeave", "Leave")) : Portal->Kind == EMMOPortalKind::Arena ? Say(NSLOCTEXT("MMOHUD", "VerbSignUp", "Sign up")) : Portal->Kind == EMMOPortalKind::GroupBoard ? Say(NSLOCTEXT("MMOHUD", "VerbRead", "Read"))
+			: Portal->Kind == EMMOPortalKind::Guild || Portal->Kind == EMMOPortalKind::Auction || Portal->Kind == EMMOPortalKind::Trainer ? Say(NSLOCTEXT("MMOHUD", "VerbTalk", "Talk")) : Say(NSLOCTEXT("MMOHUD", "VerbEnter", "Enter"));
 		const AMMOInstance* Inside = Player->GetInstance();
-		Message = FString::Printf(TEXT("[%s]  %s %s"), *Key, Portal->Kind == EMMOPortalKind::Exit && Inside ? *Inside->DisplayName.ToString() : *Portal->DisplayName.ToString(), Verb);
+		Message = Say(NSLOCTEXT("MMOHUD", "KeyVerbPlace", "[{0}]  {1}: {2}"), *Key, *Verb, Portal->Kind == EMMOPortalKind::Exit && Inside ? *Inside->DisplayName.ToString() : *Portal->DisplayName.ToString());
 	}
 	else if (const AMMOItemPickup* Pickup = Cast<AMMOItemPickup>(Thing))
 	{

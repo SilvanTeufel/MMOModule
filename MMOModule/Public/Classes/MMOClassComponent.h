@@ -14,7 +14,7 @@ class AMMOPlayerCharacter;
  * changed them.
  *
  * The class is chosen when the character is created and stays, see ChooseClass: weapons of other classes cannot be
- * equipped then. A character without a chosen class has the one that belongs to the weapon in the hands.
+ * equipped then. Only where nothing is saved, as in tests, the weapon in the hands decides; see SettleClass.
  *
  * The subclass can be changed at any time outside of a fight, see ChooseBranch. Every subclass keeps its own
  * distribution of the points, so changing it never costs anything.
@@ -46,6 +46,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") FName GetChosenClass() const { return ChosenClass; }
 	/** Server. Unknown ids count as None. */
 	void ChooseClass(FName Id);
+	/** Server: characters from before there was a choice keep the class they have at this moment. */
+	void SettleClass();
 	/** Whether this character may hold such a weapon. */
 	bool AllowsWeapon(EMMOWeaponStyle Style) const;
 	UMMOClassData* GetClassData(int32 Class) const;
@@ -84,7 +86,7 @@ public:
 	void Save(TMap<FName, int32>& Out) const;
 	void Restore(const TMap<FName, int32>& In);
 
-	static constexpr int32 MaxTalents = 24;
+	static constexpr int32 MaxTalents = 48;
 
 private:
 	/** MaxTalents per class. */

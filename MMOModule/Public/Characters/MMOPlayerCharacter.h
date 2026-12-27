@@ -829,6 +829,7 @@ private:
 
 	/** Server. */
 	void ActivateSpell(int32 Class, int32 Slot);
+	void BeginCast(int32 Class, int32 Slot, float Seconds);
 
 	/** XP/level progression component (kill credit + level-up stat gains). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "MMO|Progression", meta = (AllowPrivateAccess = "true"))
