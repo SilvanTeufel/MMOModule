@@ -4,6 +4,7 @@
 // the spot, the head that follows the camera, and blows that turn the whole body, standing and running. "shots" takes pictures.
 
 #include "CoreMinimal.h"
+#include "Animation/AnimMontage.h"
 
 #if !UE_BUILD_SHIPPING
 

@@ -3,6 +3,7 @@
 #include "Visual/MMOSoundSet.h"
 #include "Settings/MMOModuleSettings.h"
 #include "Sound/SoundBase.h"
+#include "Misc/PackageName.h"
 #include "UObject/StrongObjectPtr.h"
 
 const UMMOSoundSet* UMMOSoundSet::Get()
