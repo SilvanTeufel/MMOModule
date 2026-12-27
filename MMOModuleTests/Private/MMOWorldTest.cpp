@@ -38,6 +38,10 @@
 #include "Mass/MassActorBindingComponent.h"
 #include "World/MMOMount.h"
 #include "World/MMORailway.h"
+#include "World/MMORespawnPoint.h"
+#include "Abilities/MMOGameplayAbility.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
 #include "World/MMOTrain.h"
 
 namespace MMOWorldTest
@@ -681,6 +685,38 @@ namespace MMOWorldTest
 		});
 	}
 
+	/** Whoever dies out there wakes up in the hospital, and can walk out of it. */
+	static void AddHospital()
+	{
+		static TArray<FVector> Woke;
+		for (int32 Round = 0; Round < 3; ++Round)
+		{
+			Add(FString::Printf(TEXT("Tod %d: im Krankenhaus wieder da"), Round + 1), 45.f, [Round]()
+			{
+				if (Round == 0 && GMark == 0) { Woke.Reset(); }
+				if (GMark == 0) { GMark = 1; Me()->TeleportServer(FVector(1200.0, 1200.0, 160.0)); return false; }
+				if (GMark == 1 && GTime > 1.5f) { GMark = 2; UMMOGameplayAbility::ApplyEffectDamage(Me(), -100000.f, Me()); return false; }
+				if (GMark == 2 && Me()->IsMMODead()) { GMark = 3; GClock = GTime; }
+				if (GMark == 3 && GTime - GClock > 1.5f) { GMark = 4; if (Round == 0) { Shot(TEXT("hospital_dead")); } }
+				if (GMark < 4 || Me()->IsMMODead()) { return false; }
+				if (GMark == 4) { GMark = 5; GClock = GTime; }
+				if (GTime - GClock < 2.f) { return false; }
+				const AMMORespawnPoint* Bed = First<AMMORespawnPoint>([](AMMORespawnPoint& P) { return FVector::Dist2D(P.GetActorLocation(), Me()->GetActorLocation()) < 60.0; });
+				Shot(FString::Printf(TEXT("hospital_%d"), Round));
+				Woke.AddUnique(Bed ? Bed->GetActorLocation() : FVector::ZeroVector);
+				GNote = FString::Printf(TEXT("bei %s, %.0f ueber dem Boden, Leben %.0f"), *GetNameSafe(Bed), Bed ? Me()->GetActorLocation().Z - Bed->GetActorLocation().Z : -1.0, Me()->Attributes->GetHealth());
+				return Bed && FMath::Abs(Me()->GetActorLocation().Z - Bed->GetActorLocation().Z - Me()->GetSimpleCollisionHalfHeight()) < 25.0 && Me()->Attributes->GetHealth() > 1.f;
+			});
+		}
+		Add(TEXT("aus dem Krankenhaus hinaus"), 30.f, []()
+		{
+			const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GWorldPtr.Get());
+			UNavigationPath* Path = Nav ? UNavigationSystemV1::FindPathToLocationSynchronously(GWorldPtr.Get(), Me()->GetActorLocation(), FVector(1200.0, 300.0, 0.0)) : nullptr;
+			GNote = FString::Printf(TEXT("Weg %.0f cm, vollstaendig %d"), Path ? Path->GetPathLength() : -1.0, Path && Path->IsValid() && !Path->IsPartial());
+			return Path && Path->IsValid() && !Path->IsPartial();
+		});
+	}
+
 	static void AddArena()
 	{
 		Add(TEXT("Arena: anmelden"), 12.f, []()
@@ -693,6 +729,12 @@ namespace MMOWorldTest
 			if (GMark < 2 || GTime < 3.5f) { return false; }
 			GNote = FString::Printf(TEXT("Schlange %d"), Me()->GetArena()->GetQueuedSize());
 			return Me()->GetArena()->GetQueuedSize() == 2;
+		});
+		Add(TEXT("Arena: mit dem X wieder abmelden"), 6.f, []()
+		{
+			AMMOHUD* Hud = Cast<AMMOHUD>(PC()->GetHUD());
+			if (GMark == 0) { if (GTime < 0.5f) { return false; } GMark = 1; Shot(TEXT("arena_queue")); GNote = Hud->GetBoxNames().Contains(FName(TEXT("arena_leave"))) ? TEXT("X ist da") : TEXT("kein X"); Hud->NotifyHitBoxClick(TEXT("arena_leave")); }
+			return GTime > 1.5f && GNote == TEXT("X ist da") && Me()->GetArena()->GetQueuedSize() == 0;
 		});
 		Add(TEXT("Arena: Uebungskampf"), 40.f, []()
 		{
@@ -782,6 +824,7 @@ namespace MMOWorldTest
 		if (Wants(TEXT("gear"))) { AddGear(); }
 		if (Wants(TEXT("vr"))) { AddVR(); }
 		if (Wants(TEXT("arena"))) { AddArena(); }
+		if (Wants(TEXT("hospital"))) { AddHospital(); }
 		for (const TCHAR* Kind : { TEXT("Dampfwerk"), TEXT("Krypta"), TEXT("Kristalllabor") }) { if (Wants(Kind)) { AddDungeon(Kind); } }
 		if (Wants(TEXT("train"))) { AddTrain(); }
 	}
@@ -802,7 +845,7 @@ namespace MMOWorldTest
 		return false;
 	}
 
-	static FAutoConsoleCommandWithWorldAndArgs GWorldTest(TEXT("MMO.Test.World"), TEXT("Visits the places of the big zone. Arguments: solid, onto, mount, ride, map, camps, inn, guild, gear, vr, arena, Dampfwerk, Krypta, Kristalllabor, train, shots"),
+	static FAutoConsoleCommandWithWorldAndArgs GWorldTest(TEXT("MMO.Test.World"), TEXT("Visits the places of the big zone. Arguments: solid, onto, mount, ride, map, camps, inn, guild, gear, vr, arena, hospital, Dampfwerk, Krypta, Kristalllabor, train, shots"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*)
 		{
 			MMOTestRun::Begin();

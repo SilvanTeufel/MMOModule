@@ -30,6 +30,7 @@
 #include "UI/MMOPreviewStage.h"
 #include "Store/MMOVendor.h"
 #include "Visual/MMOEffects.h"
+#include "Visual/MMOSoundSet.h"
 #include "World/MMOMount.h"
 
 namespace MMOVisualTest
@@ -43,7 +44,7 @@ namespace MMOVisualTest
 	static bool GShots = false;
 	static FVector GPoint, GNormal, GFrom;
 	static int32 GStartedBefore[5];
-	static TArray<double> GSpeeds;
+	static TArray<double> GSpeeds; static TArray<double> GFrames; static TArray<FVector> GPlaces; static double GLastWorld = 0.0;
 	static FVector GLast;
 
 	static APlayerController* PC() { return GWorldPtr.IsValid() ? GWorldPtr->GetFirstPlayerController() : nullptr; }
@@ -222,22 +223,34 @@ namespace MMOVisualTest
 					FCollisionQueryParams Params(NAME_None, false, Me());
 					if (Me()->GetMount()) { Params.AddIgnoredActor(Me()->GetMount()); }
 					const float Free = GWorldPtr->SweepSingleByObjectType(Hit, At, At + Dir * 6000.0, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(70.f), Params) ? Hit.Distance : 6000.f;
-					if (Free > Best) { Best = Free; Yaw = i * 15.f; }
+					// Kerbs and platforms count too: going up one is no even movement.
+					const FVector Low = At - FVector(0.0, 0.0, Me()->GetMount() ? At.Z - Me()->GetMount()->GetActorLocation().Z - 14.0 : Me()->GetSimpleCollisionHalfHeight() - 14.0);
+					const float FreeLow = GWorldPtr->SweepSingleByObjectType(Hit, Low, Low + Dir * 6000.0, Dir.ToOrientationQuat(), FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeBox(FVector(10.0, 75.0, 6.0)), Params) ? Hit.Distance : 6000.f;
+					if (FMath::Min(Free, FreeLow) > Best) { Best = FMath::Min(Free, FreeLow); Yaw = i * 15.f; }
 				}
 				PC()->SetControlRotation(FRotator(-10.f, Yaw, 0.f));
-				Walk(1.f); GMark = 1; GSpeeds.Reset(); GFree = Best;
+				Walk(1.f); GMark = 1; GSpeeds.Reset(); GFrames.Reset(); GPlaces.Reset(); GFree = Best;
 			}
 			// In the saddle the rider sways with the horse, on purpose. There the way of the horse counts.
 			const FVector Now = Me()->GetMount() ? Me()->GetMount()->GetActorLocation() : Me()->GetMesh()->GetComponentLocation();
-			if (GTime > 1.2f && GDelta > 0.f) { GSpeeds.Add(FVector::Dist(Now, GLast) / GDelta); }
-			GLast = Now;
+			if (GTime > 1.2f && GDelta > 0.f && GWorldPtr->GetTimeSeconds() != GLastWorld) { GSpeeds.Add(FVector::Dist(Now, GLast) / GDelta); GFrames.Add(GDelta); GPlaces.Add(Now); }
+			GLast = Now; GLastWorld = GWorldPtr->GetTimeSeconds(); // the editor now and then leaves the world out for a frame: that is no standing still
 			if (GTime < 3.2f) { return false; }
 			Walk(0.f);
 			double Mean = 0.0, Square = 0.0;
 			for (double V : GSpeeds) { Mean += V / GSpeeds.Num(); }
 			for (double V : GSpeeds) { Square += FMath::Square(V - Mean) / GSpeeds.Num(); }
 			const double Uneven = Mean > 1.0 ? FMath::Sqrt(Square) / Mean : 1.0;
-			GNote = FString::Printf(TEXT("%.0f cm/s, schwankt um %.1f %%, %d Bilder in 2 s, %.0f m freie Bahn"), Mean, Uneven * 100.0, GSpeeds.Num(), GFree / 100.f);
+			// One long frame of the computer is not the same as uneven movement: say how many frames are off, and how long the worst one was.
+			int32 Off = 0, Worst = 0;
+			for (int32 i = 0; i < GSpeeds.Num(); ++i)
+			{
+				Off += FMath::Abs(GSpeeds[i] - Mean) > Mean * 0.1;
+				if (FMath::Abs(GSpeeds[i] - Mean) > FMath::Abs(GSpeeds[Worst] - Mean)) { Worst = i; }
+			}
+			GNote = FString::Printf(TEXT("%.0f cm/s, schwankt um %.1f %%, %d Bilder in 2 s, %.0f m freie Bahn, %d daneben, schlimmstes Nr. %d mit %.0f cm/s in %.1f ms (davor %.1f ms)"), Mean, Uneven * 100.0, GSpeeds.Num(), GFree / 100.f,
+				Off, Worst, GSpeeds.Num() ? GSpeeds[Worst] : 0.0, GSpeeds.Num() ? GFrames[Worst] * 1000.0 : 0.0, Worst > 0 ? GFrames[Worst - 1] * 1000.0 : 0.0);
+			if (GPlaces.IsValidIndex(Worst - 1)) { GNote += FString::Printf(TEXT(", bei %s, Schritt %s"), *GPlaces[Worst].ToCompactString(), *(GPlaces[Worst] - GPlaces[Worst - 1]).ToCompactString()); }
 			if (Uneven >= Allowed) { GTime = 1e6f; } // measured is measured: going on would only add the standing still
 			return Uneven < Allowed;
 		});
@@ -328,6 +341,23 @@ namespace MMOVisualTest
 	{
 		const bool bAll = !Args.ContainsByPredicate([](const FString& A) { return A == TEXT("walls") || A == TEXT("gear") || A == TEXT("abilities") || A == TEXT("windows"); });
 		Add(TEXT("Spieler bereit"), 60.f, []() { GFirst = Me()->GetActorLocation(); return Me()->Attributes && Me()->Attributes->GetMaxHealth() > 0.f && Me()->GetVelocity().Size() < 5.f && GTime > 8.f; });
+		if (UMMOSoundSet::Get())
+		{
+			// Tests run without sound; that a recording is picked can be told all the same.
+			Add(TEXT("Aufnahmen statt einfacher Klaenge"), 5.f, []()
+			{
+				int32 Simple = 0, Takes = 0;
+				for (const TPair<TObjectPtr<USoundBase>, FMMOSoundTakes>& One : UMMOSoundSet::Get()->Sounds)
+				{
+					float Pitch = 1.f;
+					USoundBase* Heard = UMMOSoundSet::Pick(One.Key, &Pitch);
+					Simple += !Heard || Heard == One.Key || Pitch < 0.8f || Pitch > 1.25f;
+					Takes += One.Value.Takes.Num();
+				}
+				GNote = FString::Printf(TEXT("%d Klaenge, %d Aufnahmen, %d ohne"), UMMOSoundSet::Get()->Sounds.Num(), Takes, Simple);
+				return Simple == 0 && Takes > 0;
+			});
+		}
 		if (bAll || Args.Contains(TEXT("walls")))
 		{
 			AddEven(TEXT("gleichmaessig laufen"), 0.06);

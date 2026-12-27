@@ -9,6 +9,7 @@
 
 #include "Characters/MMOPlayerCharacter.h"
 #include "Classes/MMOClassComponent.h"
+#include "Classes/MMOOrbComponent.h"
 #include "Classes/MMOSpells.h"
 #include "Components/CapsuleComponent.h"
 #include "Containers/Ticker.h"
@@ -41,6 +42,7 @@ namespace MMOFightTest
 	static APlayerController* PC() { return GWorldPtr.IsValid() ? GWorldPtr->GetFirstPlayerController() : nullptr; }
 	static AMMOPlayerCharacter* Me() { return PC() ? Cast<AMMOPlayerCharacter>(PC()->GetPawn()) : nullptr; }
 	static float Health(const AUnitBase* U) { return U && U->Attributes ? U->Attributes->GetHealth() : 0.f; }
+	static int32 Orbs(int32 Slot) { return Me()->GetOrbs()->Num(Me()->GetClasses()->GetCurrentIndex(), Slot); }
 	static bool InMass(AUnitBase* U) { return U && U->MassActorBindingComponent && U->MassActorBindingComponent->GetEntityHandle().IsSet(); }
 	static void Add(const FString& Name, float Limit, TFunction<bool()> Run) { GSteps.Add({ Name, MoveTemp(Run), Limit }); }
 	static void Walk(float Forward) { if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("MMO.Test.CtrlForward"))) { Var->Set(Forward, ECVF_SetByConsole); } }
@@ -120,7 +122,7 @@ namespace MMOFightTest
 				for (int32 Slot = 0; Slot < 5; ++Slot)
 				{
 					const FMMOSpell* Spell = Me()->GetSpellInfo(Slot);
-					if (!Spell || Me()->GetAbilityCooldownRemaining(Slot) > 0.f || Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || Me()->Attributes->GetMana() < Spell->ManaCost) { continue; }
+					if (!Spell || Me()->GetAbilityCooldownRemaining(Slot) > 0.f || Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || (Orbs(Slot) == 0 && Me()->Attributes->GetMana() < Spell->ManaCost)) { continue; }
 					if (Spell->IsFriendly() && Health(Me()) > 0.6f * GMine) { continue; }
 					if (!Spell->IsFriendly() && Far > (Spell->Shape == EMMOSpellShape::AroundCaster ? Spell->Radius : Spell->Range)) { continue; }
 					Me()->ActivateAbilitySlot(Slot);
@@ -217,19 +219,21 @@ namespace MMOFightTest
 				if (Me()->GetCurrentTarget() != Want) { Me()->Server_SetTarget(Want); return false; }
 				if (Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || Me()->GetAbilityCooldownRemaining(Slot) > 0.f) { return false; }
 				if (GTime < 0.6f) { return false; }
+				if (Spell->Orbs > 0 && Orbs(Slot) == 0) { Me()->ActivateAbilitySlot(Slot); return false; } // called up first, fired then
 				GFull = Health(Foe); GClock = GTime; GMark = 1;
 				Me()->ActivateAbilitySlot(Slot);
 				return false;
 			}
+			const float Cast = Spell->Orbs > 0 ? 0.f : Spell->CastTime;
 			const float Since = GTime - GClock, Flight = Spell->FlightSpeed > 0.f ? 2600.f / Spell->FlightSpeed : 0.f;
 			const float Lost = GFull - Health(Foe);
-			const bool bUsed = Me()->GetAbilityCooldownRemaining(Slot) > 0.f;
+			const bool bUsed = Spell->Orbs > 0 ? Orbs(Slot) < Spell->Orbs : Me()->GetAbilityCooldownRemaining(Slot) > 0.f;
 			GNote = FString::Printf(TEXT("%s (Reichweite %.0f): eingesetzt %d, Schaden %.0f von %.0f"), *Spell->DisplayName.ToString(), Reach, bUsed, Lost, MMOSpells::GetAmount(*Me(), *Spell));
 			const bool bHit = Lost > 0.5f * MMOSpells::GetAmount(*Me(), *Spell);
 			// Shot into the sky: used all the same, and an arrow does not hit who stands on the ground.
-			if (Case == ECase::Above && Since > Spell->CastTime + 0.2f && bUsed) { return true; }
+			if (Case == ECase::Above && Since > Cast + 0.2f && bUsed) { return true; }
 			if (bHit && Case != ECase::Above) { return true; }
-			if (Since > Spell->CastTime + Spell->HitDelay + Flight + 0.8f) { GTime = 1000.f; }
+			if (Since > Cast + Spell->HitDelay + Flight + 0.8f) { GTime = 1000.f; }
 			return false;
 		});
 	}

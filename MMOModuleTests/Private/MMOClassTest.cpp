@@ -115,6 +115,8 @@ namespace MMOClassTest
 		return true;
 	}
 
+	static int32 Orbs(int32 Slot) { return Me()->GetOrbs()->Num(Me()->GetClasses()->GetCurrentIndex(), Slot); }
+
 	/** Slots below 0 are the abilities of the race: -1 the first, -2 the second. */
 	static void AddSpell(int32 InSlot, const FString& Label)
 	{
@@ -131,6 +133,8 @@ namespace MMOClassTest
 				if (!Prepare(Spell->Shape == EMMOSpellShape::AroundCaster ? Spell->Radius * 0.8f : Spell->Range > 0.f ? Spell->Range * 0.8f : 1000.f)) { return false; }
 				Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
 				if (Me()->GetGCDRemaining() > 0.f || Me()->IsCasting() || Me()->GetAbilityCooldownRemaining(Slot) > 0.f) { return false; }
+				// Missiles are called up first, and it is the next use that fires one.
+				if (Spell->Orbs > 0 && Orbs(Slot) == 0) { Me()->ActivateAbilitySlot(Slot); return false; }
 				GSeen = GSeenSelf = 0;
 				GHurt = GHealed = GMoved = false;
 				GBefore = GLast = Health(Me());
@@ -148,7 +152,7 @@ namespace MMOClassTest
 			GHealed |= Spell->Heal > 0.f && Mine > GLast + 0.5f * MMOSpells::GetAmount(*Me(), *Spell);
 			GLast = Mine;
 			GMoved |= FVector::Dist2D(GFrom, Me()->GetActorLocation()) > 40.0;
-			const float Release = Spell->CastTime;
+			const float Release = Spell->Orbs > 0 ? 0.f : Spell->CastTime;
 			if (GMark == 1 && Release > 0.5f && Since > Release * 0.6f) { Shot(Label + FString::Printf(TEXT("%d_a"), Slot)); GMark = 2; }
 			if (GMark <= 2 && Since > Release + 0.3f) { Shot(Label + FString::Printf(TEXT("%d_b"), Slot)); GMark = 3; }
 			if (GMark == 3 && Since > Release + FMath::Max(0.55f, Spell->HitDelay + 0.35f)) { Shot(Label + FString::Printf(TEXT("%d_c"), Slot)); GMark = 4; }
@@ -160,11 +164,12 @@ namespace MMOClassTest
 			GNote = FString::Printf(TEXT("%s: Schaden %d, Heilung %d, bewegt %d, Gegner:%s, selbst:%s%s"), *Spell->DisplayName.ToString(), GHurt, GHealed, GMoved, *Names(GSeen), *Names(GSeenSelf),
 				Missing ? *(TEXT(", FEHLT:") + Names(Missing)) : TEXT(""));
 			const bool bVisual = Spell->Visual != nullptr;
+			if (Spell->Orbs > 0) { Me()->GetOrbs()->Clear(); }
 			return (!Missing && bDamage && bHeal && bVisual) || (GTime = 1000.f, false);
 		});
 	}
 
-	/** The missiles that circle the mage: called up for mana, fired for nothing. */
+	/** The missiles that circle the mage: called up for mana, fired one by one for nothing. */
 	static void AddOrbs()
 	{
 		static float Mana = 0.f;
@@ -206,9 +211,9 @@ namespace MMOClassTest
 			if (!Conjure(TEXT("orbs_circle")) || GTime - GClock < 1.7f) { return false; }
 			const float Cost = Me()->GetSpellInfo(Slot)->ManaCost;
 			GNote = FString::Printf(TEXT("%d kreisen, %d gezeichnet, Mana -%.0f von %.0f, Gegner -%.0f"), Me()->GetOrbs()->GetCount(), Me()->GetOrbs()->GetNumShown(), GBefore, Cost, 5000.f - Health(GFoes[0].Get()));
-			return Me()->GetOrbs()->GetCount() == 5 && Me()->GetOrbs()->GetNumShown() == 5 && FMath::Abs(GBefore - Cost) < 3.f;
+			return Orbs(Slot) == 3 && Me()->GetOrbs()->GetNumShown() == 3 && FMath::Abs(GBefore - Cost) < 3.f;
 		});
-		AddAlive(TEXT("erneut: alle auf das Ziel, ohne Mana"), 12.f, [Ready, MyMana]()
+		AddAlive(TEXT("erneut: genau eine auf das Ziel, ohne Mana"), 12.f, [Ready, MyMana]()
 		{
 			AUnitBase* Foe = GFoes[0].Get();
 			if (GMark == 0)
@@ -223,8 +228,54 @@ namespace MMOClassTest
 			if (GMark == 1 && GTime - GClock > 0.45f) { Shot(TEXT("orbs_fire")); GMark = 2; }
 			if (GTime - GClock < 2.2f) { return false; }
 			const float One = MMOSpells::GetAmount(*Me(), *Me()->GetSpellInfo(Slot)), Lost = 5000.f - Health(Foe);
-			GNote = FString::Printf(TEXT("-%.0f Leben bei 5 mal %.0f, noch %d"), Lost, One, Me()->GetOrbs()->GetCount());
-			return Me()->GetOrbs()->GetCount() == 0 && Lost > One * 4.f;
+			GNote = FString::Printf(TEXT("-%.0f Leben bei einmal %.0f, noch %d"), Lost, One, Orbs(Slot));
+			return Orbs(Slot) == 2 && Lost > One * 0.7f && Lost < One * 1.6f;
+		});
+		AddAlive(TEXT("die anderen zwei, dann erst die Abklingzeit"), 12.f, [Ready]()
+		{
+			AUnitBase* Foe = GFoes[0].Get();
+			if (GMark == 0) { if (!Ready() || !Prepare(1500.f)) { return false; } GMark = 1; }
+			// Hammering on the key: never faster than the interval.
+			if (GMark < 3 && Orbs(Slot) > 0) { const int32 Was = Orbs(Slot); Me()->ActivateAbilitySlot(Slot); if (Orbs(Slot) < Was) { if (GMark == 1) { GClock = GTime; } else { GBefore = GTime - GClock; GBefore2 = Me()->GetAbilityCooldownRemaining(Slot); GClock = GTime; } ++GMark; } return false; }
+			if (GTime - GClock < 1.6f) { return false; }
+			const float One = MMOSpells::GetAmount(*Me(), *Me()->GetSpellInfo(Slot)), Lost = 5000.f - Health(Foe);
+			GNote = FString::Printf(TEXT("%.2f s dazwischen, danach Abklingzeit %.1f, -%.0f bei zweimal %.0f"), GBefore, GBefore2, Lost, One);
+			return Orbs(Slot) == 0 && GBefore > 0.3f && GBefore < 0.6f && GBefore2 > 2.f && Lost > One * 1.4f && Lost < One * 2.8f;
+		});
+		AddAlive(TEXT("drei Zauber kreisen zugleich, Talente geben mehr"), 25.f, []()
+		{
+			UMMOClassComponent* C = Me()->GetClasses();
+			const int32 Class = C->GetCurrentIndex();
+			if (GMark == 0)
+			{
+				C->ResetClass(Class);
+				int32 t = 0;
+				for (const FMMOClassBranch& Branch : C->GetCurrentClass()->Branches)
+				{
+					const int32 First = t;
+					for (const FMMOClassTalent& T : Branch.Talents) { if (T.NeedsPoints == 0) { C->Invest(Class, t); C->Invest(Class, t); } ++t; }
+					t = First;
+					for (const FMMOClassTalent& T : Branch.Talents) { if (T.Effect == EMMOTalentEffect::Orbs && T.NeedsPoints == 2) { C->Invest(Class, t); C->Invest(Class, t); } ++t; }
+				}
+				GMark = 1;
+			}
+			if (!Prepare(1500.f)) { return false; }
+			Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
+			for (const int32 One : { 0, 1, 5 })
+			{
+				if (Orbs(One) > 0) { continue; }
+				if (Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting() && Me()->GetAbilityCooldownRemaining(One) <= 0.f) { Me()->ActivateAbilitySlot(One); }
+				GClock = GTime;
+				return false;
+			}
+			if (GTime - GClock < 1.3f) { return false; }
+			if (GMark == 1) { GMark = 2; Shot(TEXT("orbs_three")); }
+			GNote = FString::Printf(TEXT("%d, %d und %d, gezeichnet %d"), Orbs(0), Orbs(1), Orbs(5), Me()->GetOrbs()->GetNumShown());
+			const bool bOk = Orbs(0) == 5 && Orbs(1) == 5 && Orbs(5) == 5 && Me()->GetOrbs()->GetNumShown() == 15;
+			if (GTime - GClock < 1.8f) { return false; }
+			Me()->GetOrbs()->Clear();
+			C->ResetClass(Class);
+			return bOk;
 		});
 		AddAlive(TEXT("leer und ohne Mana: nichts"), 10.f, [Ready]()
 		{
@@ -249,15 +300,16 @@ namespace MMOClassTest
 			if (GMark == 4 && GTime - GClock > 0.35f) { GMark = 5; Shot(TEXT("orbs_straight")); GBefore = FMath::FindDeltaAngleDegrees(GFrom.Rotation().Yaw, double(Me()->GetActorRotation().Yaw)); }
 			if (GTime - GClock < 2.2f) { return false; }
 			const float One = MMOSpells::GetAmount(*Me(), *Me()->GetSpellInfo(Slot)), Other = 5000.f - Health(GFoes[1].Get()), Lost = 5000.f - Health(Foe) + Other; // whoever is first in the way
-			GNote = FString::Printf(TEXT("-%.0f Leben (Nachbar -%.0f) bei 5 mal %.0f, noch %d, Gegner %.0f cm weg, %.0f Grad daneben, %.0f hoeher"), Lost, Other, One, Me()->GetOrbs()->GetCount(), GFrom.Size2D(), GBefore, GFrom.Z);
-			return Me()->GetOrbs()->GetCount() == 0 && Lost > One * 2.f;
+			GNote = FString::Printf(TEXT("-%.0f Leben (Nachbar -%.0f) bei einmal %.0f, noch %d, Gegner %.0f cm weg, %.0f Grad daneben, %.0f hoeher"), Lost, Other, One, Orbs(Slot), GFrom.Size2D(), GBefore, GFrom.Z);
+			return Orbs(Slot) == 2 && Lost > One * 0.7f;
 		});
 		AddAlive(TEXT("andere Waffe: Kugeln weg"), 20.f, [Conjure]()
 		{
+			if (GMark == 0) { Me()->GetOrbs()->Clear(); }
 			if (GMark < 3) { Conjure(nullptr); return false; }
 			UMMOInventoryComponent* Bag = Me()->GetInventory();
 			if (GMark == 3) { Before = Me()->GetOrbs()->GetCount(); GNote = FString::Printf(TEXT("vorher %d"), Before); Bag->EquipItem(Bag->GetItemDef("sword_iron")); GMark = 4; GClock = GTime; return false; }
-			if (GMark == 4 && GTime - GClock > 0.6f) { GMark = Me()->GetOrbs()->GetCount() == 0 && Before == 5 ? 5 : 6; Bag->EquipItem(Bag->GetItemDef("staff_oak")); GClock = GTime; }
+			if (GMark == 4 && GTime - GClock > 0.6f) { GMark = Me()->GetOrbs()->GetCount() == 0 && Before == 3 ? 5 : 6; Bag->EquipItem(Bag->GetItemDef("staff_oak")); GClock = GTime; }
 			return GMark == 5 && GTime - GClock > 1.f;
 		});
 	}
@@ -307,7 +359,7 @@ namespace MMOClassTest
 			for (int32 Branch = 0; Branch < 3; ++Branch)
 			{
 				C->ResetClass(Class);
-				for (int32 Round = 0; Round < 12; ++Round) { for (int32 T = 0; T < 5; ++T) { C->Invest(Class, Branch * 5 + T); } }
+				for (int32 Round = 0; Round < 12; ++Round) { for (int32 T = 0; T < 15; ++T) { C->Invest(Class, Branch * 15 + T); } }
 				++Tried;
 				Changed += Numbers() != Plain && C->GetMainBranch(Class) >= 0;
 			}
@@ -421,9 +473,15 @@ namespace MMOClassTest
 					C->ResetClass(Class);
 					int32 Talent = 0;
 					for (int32 i = 0; i < Branch; ++i) { Talent += C->GetCurrentClass()->Branches[i].Talents.Num(); }
-					C->Invest(Class, Talent);
-					GNote = C->GetCurrentClass()->Branches[Branch].DisplayName.ToString();
-					return C->GetMainBranch(Class) == Branch;
+					// A choice in every row, from the first point on.
+					const TArray<FMMOClassTalent>& Talents = C->GetCurrentClass()->Branches[Branch].Talents;
+					TMap<int32, int32> Rows;
+					int32 Open = 0, Least = 99;
+					for (int32 t = 0; t < Talents.Num(); ++t) { ++Rows.FindOrAdd(Talents[t].NeedsPoints); Open += C->CanInvest(Class, Talent + t); }
+					for (const TPair<int32, int32>& Row : Rows) { Least = FMath::Min(Least, Row.Value); }
+					C->Invest(Class, Talent + 5); // not the first one
+					GNote = FString::Printf(TEXT("%s: %d Reihen mit je mindestens %d, %d sofort waehlbar"), *C->GetCurrentClass()->Branches[Branch].DisplayName.ToString(), Rows.Num(), Least, Open);
+					return C->GetMainBranch(Class) == Branch && Rows.Num() == 5 && Least >= 3 && Open >= 3;
 				});
 				for (int32 Slot = Branch == 0 ? 8 : 10; Slot < 13; ++Slot) { AddSpell(Slot, FString::Printf(TEXT("%s_Z%d_"), *Name, Branch)); }
 			}

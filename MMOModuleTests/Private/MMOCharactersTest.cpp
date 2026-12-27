@@ -17,6 +17,7 @@
 #include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
 #include "MMOLog.h"
+#include "Inventory/MMOInventoryComponent.h"
 #include "MMOTestRun.h"
 #include "Persistence/MMOPersistenceComponent.h"
 #include "Persistence/MMOSaveGamePersistence.h"
@@ -25,7 +26,7 @@
 
 namespace MMOCharactersTest
 {
-	static int32 GStep = 0;
+	static int32 GStep = 0, GCount = 0;
 	static double GSince = 0.0;
 	static FGuid GFirst, GSecond;
 	static bool GShots = false;
@@ -66,11 +67,22 @@ namespace MMOCharactersTest
 		{
 		case 0:
 			// The list arrives a moment before the character itself is loaded, and until then the server ignores requests.
-			if (Roster.Characters.Num() != 1 || !Saves->WhyStay().IsEmpty()) { GListed = 0.0; return true; }
+			if (Roster.Characters.Num() < 1 || !Saves->WhyStay().IsEmpty()) { GListed = 0.0; return true; }
 			if (GListed == 0.0) { GListed = Time; }
 			if (Time < 3.0 || Time - GListed < 1.0) { return true; }
 			MMOTestRun::Check(true, TEXT("erster Charakter steht in der Liste"), Roster.Characters[0].Name);
 			GFirst = Saves->GetCharacterId();
+			{
+				// A character of every class is waiting, and the class of the one that is played does not follow the weapon any more.
+				const UMMOClassComponent* Classes = Me->GetClasses();
+				TSet<FName> Offered;
+				for (const FMMOCharacterEntry& One : Roster.Characters) { Offered.Add(One.Id == GFirst ? Classes->GetChosenClass() : One.ClassId); }
+				MMOTestRun::Check(Roster.Characters.Num() == Classes->NumClasses() && Offered.Num() == Classes->NumClasses() && !Offered.Contains(NAME_None), TEXT("von jeder Klasse einer"), FString::Printf(TEXT("%d Charaktere, %d Klassen"), Roster.Characters.Num(), Offered.Num()));
+				const FName Before = Classes->GetChosenClass();
+				if (bServer) { for (const TCHAR* Item : { TEXT("staff_oak"), TEXT("bow_hunter") }) { Me->GetInventory()->EquipItem(Me->GetInventory()->GetItemDef(Item)); } }
+				MMOTestRun::Check(!Before.IsNone() && Classes->GetCurrentClass() && Classes->GetCurrentClass()->Id == Before, TEXT("Klasse steht fest, egal welche Waffe"), Before.ToString());
+				GCount = Roster.Characters.Num();
+			}
 			if (bServer) { Wallet->AddGold(7777 - Wallet->GetGold()); }
 			Saves->Server_RenameCharacter(TEXT("alrik"));
 			Hud->ToggleCharacters();
@@ -78,7 +90,7 @@ namespace MMOCharactersTest
 			return true;
 		case 1:
 			if (Time < 3.0) { return true; }
-			MMOTestRun::Check(Name == TEXT("Alrik") && Roster.Characters[0].Name == Name, TEXT("umbenannt"), Name);
+			MMOTestRun::Check(Name == TEXT("Alrik") && Roster.Find(GFirst)->Name == Name, TEXT("umbenannt"), Name);
 			Hud->NotifyHitBoxClick(TEXT("chars_new"));
 			// By the keyboard, as a player does it.
 			for (const FKey& Key : { EKeys::B, EKeys::X, EKeys::BackSpace, EKeys::R, EKeys::E, EKeys::N, EKeys::A }) { Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.f)); }
@@ -97,7 +109,7 @@ namespace MMOCharactersTest
 			Next();
 			return true;
 		case 4:
-			if (!Saves->GetCharacterId().IsValid() || Saves->GetCharacterId() == GFirst || Roster.Characters.Num() != 2 || !Roster.Find(Saves->GetCharacterId()) || (bServer && !Saves->HasLoaded()) || Name.Contains(TEXT("-"))) { return true; }
+			if (!Saves->GetCharacterId().IsValid() || Saves->GetCharacterId() == GFirst || Roster.Characters.Num() != GCount + 1 || !Roster.Find(Saves->GetCharacterId()) || (bServer && !Saves->HasLoaded()) || Name.Contains(TEXT("-"))) { return true; }
 			GSecond = Saves->GetCharacterId();
 			MMOTestRun::Check(Name == TEXT("Brena") && (!bServer || (Wallet->GetGold() != 7777 && Me->GetProgression()->Level == 1)), TEXT("neuer Charakter faengt von vorn an"), FString::Printf(TEXT("%s, Gold %d"), *Name, Wallet->GetGold()));
 			MMOTestRun::Check(Me->GetRace() && Me->GetRace()->Id == Me->GetClasses()->ClassSet->Races[1].Id && Me->GetClasses()->GetCurrentIndex() == 1, TEXT("Klasse und Rasse wie gewaehlt"),
@@ -112,7 +124,7 @@ namespace MMOCharactersTest
 			Next();
 			return true;
 		case 6:
-			if (Saves->GetCharacterId() != GFirst || Roster.Characters.Num() != 2 || (bServer && !Saves->HasLoaded()) || Name != TEXT("Alrik")) { return true; }
+			if (Saves->GetCharacterId() != GFirst || Roster.Characters.Num() != GCount + 1 || (bServer && !Saves->HasLoaded()) || Name != TEXT("Alrik")) { return true; }
 			MMOTestRun::Check(!Me->GetRace(), TEXT("der erste behaelt seine Gestalt"), FString());
 			MMOTestRun::Check((!bServer || Wallet->GetGold() == 7777) && (!bServer || Roster.Find(GSecond)->Level == 2), TEXT("zurueck zum ersten, alles noch da"), FString::Printf(TEXT("Gold %d, zweiter Stufe %d"), Wallet->GetGold(), Roster.Find(GSecond)->Level));
 			Next();
@@ -130,14 +142,14 @@ namespace MMOCharactersTest
 		case 9:
 			if (Time < 1.0) { return true; }
 			Hud->NotifyHitBoxClick(FName(TEXT("chars_delete_") + GSecond.ToString(EGuidFormats::Digits)));
-			MMOTestRun::Check(Roster.Characters.Num() == 2, TEXT("Loeschen fragt nach"), FString());
+			MMOTestRun::Check(Roster.Characters.Num() == GCount + 1, TEXT("Loeschen fragt nach"), FString());
 			Hud->NotifyHitBoxClick(FName(TEXT("chars_delete_") + GSecond.ToString(EGuidFormats::Digits)));
 			Next();
 			return true;
 		default:
 			if (Time < 2.0) { return true; }
 			UMMOSaveGamePersistence::Flush();
-			MMOTestRun::Check(Roster.Characters.Num() == 1 && (!bServer || FPaths::FileExists(UMMOSaveGamePersistence::FileOf(GSlot))), TEXT("geloescht, die Datei bleibt"), GSlot);
+			MMOTestRun::Check(Roster.Characters.Num() == GCount && (!bServer || FPaths::FileExists(UMMOSaveGamePersistence::FileOf(GSlot))), TEXT("geloescht, die Datei bleibt"), GSlot);
 			MMOTestRun::End();
 			return false;
 		}

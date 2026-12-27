@@ -24,6 +24,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Instances/MMOPortal.h"
 #include "Inventory/MMOInventoryComponent.h"
+#include "Persistence/MMOPersistenceComponent.h"
 #include "Inventory/MMOSupplyComponent.h"
 #include "World/MMOItemPickup.h"
 #include "MMOLog.h"
@@ -123,7 +124,8 @@ namespace MMOEconomyTest
 				if (!World.IsValid() && Context.World() && Context.World()->IsGameWorld() && Context.World()->GetFirstPlayerController()) { World = Context.World(); }
 			}
 			if (!World.IsValid()) { if ((Waited += Dt) < 90.f) { return true; } Check(false, TEXT("Start"), TEXT("kein Spieler")); MMOTestRun::End(); return false; }
-			if (!Me() || !Hud()) { return true; }
+			// The sets are given with the first load, which takes seconds on a busy computer.
+			if (!Me() || !Hud() || (Me()->HasAuthority() && !Me()->GetPersistence()->HasLoaded())) { return true; }
 			Time += Dt;
 			if (Steps.IsEmpty()) { if (Time < 8.f) { return true; } if (bSets) { AddSets(); } else { AddAll(); } Time = 0.f; }
 			const bool bFirst = !bEntered;
