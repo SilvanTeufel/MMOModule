@@ -3,6 +3,7 @@
 #include "Abilities/MMOGameplayAbility.h"
 #include "Components/PrimitiveComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "Status/MMOStatusComponent.h"
 #include "Talents/MMOTalentComponent.h"
 #include "Combat/MMODuelComponent.h"
@@ -218,6 +219,14 @@ void UMMOGameplayAbility::ApplyEffectDamage(AActor* Target, float SignedAmount, 
 	const AUnitBase* Unit = Cast<AUnitBase>(Target);
 	const float Before = Unit && Unit->Attributes ? Unit->Attributes->GetHealth() : 0.f;
 	TargetASC->ApplyGameplayEffectToSelf(GE, 1.f, Ctx);
+	if (Unit && Unit->Attributes)
+	{
+		AMMOPlayerCharacter* Author = Cast<AMMOPlayerCharacter>(Instigator);
+		const float Change = Unit->Attributes->GetHealth() - Before;
+		if (SignedAmount > 0.f) { UMMOThreatComponent::NoteHealing(Author, Unit, Change); }
+		// What a shield swallowed was meant as well.
+		else if (UMMOThreatComponent* Threat = Author ? UMMOThreatComponent::Find(Target) : nullptr) { Threat->Add(Author, FMath::Max(-Change, -SignedAmount)); }
+	}
 	if (UMMOStatusComponent* Status = Unit && Unit->Attributes ? UMMOStatusComponent::Find(Target) : nullptr) { Status->NoteDamage(Before - Unit->Attributes->GetHealth()); }
 }
 

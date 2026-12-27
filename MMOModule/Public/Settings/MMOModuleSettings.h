@@ -31,6 +31,8 @@ struct FMMOMobValues
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "0")) float Damage = 10.f;
 	/** Any shield, however small, swallows a whole blow, and nothing on the screen shows it. So usually none. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "0")) float Shield = 0.f;
+	/** How far a blow or shot reaches from body to body, in cm. 0 = as in the class. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mob", meta = (ClampMin = "0")) float Reach = 0.f;
 };
 
 /**
@@ -44,14 +46,15 @@ class MMOMODULE_API UMMOModuleSettings : public UDeveloperSettings
 public:
 	UMMOModuleSettings()
 	{
-		auto Mob = [this](const TCHAR* Name, float Health, float Damage)
+		auto Mob = [this](const TCHAR* Name, float Health, float Damage, float Reach = 0.f)
 		{
 			FMMOMobValues Values;
 			Values.Health = Health;
 			Values.Damage = Damage;
+			Values.Reach = Reach;
 			MobValues.Add(FSoftClassPath(FString::Printf(TEXT("/MMOModule/MMOModule/Blueprints/Mobs/BP_MMOMob_%s.BP_MMOMob_%s_C"), Name, Name)), Values);
 		};
-		Mob(TEXT("Wolf"), 150.f, 9.f);
+		Mob(TEXT("Wolf"), 150.f, 9.f, 110.f); // it bites
 		Mob(TEXT("Bandit"), 120.f, 14.f);
 		Mob(TEXT("Waldschrecken"), 300.f, 9.f);
 	}
@@ -260,6 +263,12 @@ public:
 	/** Seconds to wait for an LLM reply before falling back to the template. */
 	UPROPERTY(config, EditAnywhere, Category = "Quests", meta = (ClampMin = "1.0", ClampMax = "30.0"))
 	float QuestTextTimeoutSeconds = 8.f;
+
+	// ---- Characters -----------------------------------------------------------------------
+
+	/** Bodies, hair, colours and tattoos of the character creator. None = everybody keeps the mesh of the Blueprint. */
+	UPROPERTY(config, EditAnywhere, Category = "Characters", meta = (AllowedClasses = "/Script/MMOModule.MMOAppearanceSet"))
+	TSoftObjectPtr<class UMMOAppearanceSet> Appearances = TSoftObjectPtr<class UMMOAppearanceSet>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Characters/Human/DA_MMO_Appearances.DA_MMO_Appearances")));
 
 	// ---- Sound ----------------------------------------------------------------------------
 

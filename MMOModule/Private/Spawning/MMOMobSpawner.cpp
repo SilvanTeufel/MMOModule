@@ -2,6 +2,7 @@
 
 #include "Spawning/MMOMobSpawner.h"
 #include "Spawning/MMOLeashComponent.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "Actors/Waypoint.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Components/BoxComponent.h"
@@ -193,6 +194,7 @@ namespace
 		A->SetAttributeHealth(Health);
 		A->SetAttributeAttackDamage(Base.Damage * Settings.MobDamageFactor * (1.f + Settings.MobDamagePerLevel * Above));
 		if (!Values) { return; }
+		if (Base.Reach > 0.f) { A->SetAttributeRange(Base.Reach); }
 		A->SetAttributeMaxShield(Base.Shield);
 		A->SetAttributeShield(Base.Shield);
 		if (Base.Shield <= 0.f) { A->SetAttributeShieldRegeneration(0.f); }
@@ -245,6 +247,7 @@ AUnitBase* AMMOMobSpawner::SpawnMob(UWorld* World, TSubclassOf<AUnitBase> Class,
 	if (UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Unit->GetWorld())) { Nav->UpdateActorInNavOctree(*Unit); }
 	Unit->GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Unit, [Unit]() { Unit->UpdateNavigationRelevance(); }));
 	MMOServerUnit::Reduce(*Unit);
+	NewObject<UMMOThreatComponent>(Unit)->RegisterComponent();
 	if (LeashRadius > 0.f || Around)
 	{
 		UMMOLeashComponent* Leash = NewObject<UMMOLeashComponent>(Unit);
@@ -298,6 +301,7 @@ AUnitBase* AMMOMobSpawner::SpawnOne()
 			for (TActorIterator<AMMOMobSpawner> It(GetWorld()); It; ++It) { if (It->MobTeamId >= 0 && It->MobTeamId < 63) { Unit->AlliedTeamsMask |= 1LL << It->MobTeamId; } }
 		}
 		if (const FName Contract = UMMOContractSubsystem::IdOf(*this); !Contract.IsNone()) { Unit->Tags.Add(Contract); }
+		if (UMMOThreatComponent* Threat = UMMOThreatComponent::Find(Unit)) { Threat->HelpRadius = HelpRadius; }
 		Spawned.Add(Unit);
 		UE_LOG(LogMMO, Log, TEXT("%s spawned mob %s (team %d, idx %d). Alive=%d/%d"),
 			*GetName(), *Unit->GetName(), MobTeamId, Unit->UnitIndex, Spawned.Num(), MaxAlive);

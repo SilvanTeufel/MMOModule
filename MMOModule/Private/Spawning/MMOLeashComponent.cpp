@@ -12,6 +12,7 @@
 #include "MassEntitySubsystem.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/Signals/MySignals.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "TimerManager.h"
 
 namespace
@@ -80,6 +81,7 @@ void UMMOLeashComponent::Check()
 
 	const bool bStart = !bReturning;
 	bReturning = true;
+	if (UMMOThreatComponent* Threat = bStart ? UMMOThreatComponent::Find(Unit) : nullptr) { Threat->Clear(); }
 	const float MaxHealth = Unit->Attributes->GetMaxHealth();
 	if (Unit->Attributes->GetHealth() < MaxHealth)
 	{
