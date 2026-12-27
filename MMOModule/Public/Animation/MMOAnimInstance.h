@@ -90,6 +90,7 @@ public:
 
 	/** Moves the upper body, and the legs too while standing. Any slot name will do. A looping one ends with StopLoop. */
 	void PlayBodyMontage(UAnimMontage* Montage, bool bLoop);
+	bool IsLooping() const { return Looping != nullptr; }
 	void StopLoop();
 
 	/** For tests: what is on screen right now. */

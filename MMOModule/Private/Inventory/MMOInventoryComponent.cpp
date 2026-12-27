@@ -25,7 +25,8 @@
 namespace
 {
 	/** Painted by the body material, in the order the material expects. */
-	const EMMOEquipSlot GLookSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves, EMMOEquipSlot::Belt };
+	const EMMOEquipSlot GLookSlots[] = { EMMOEquipSlot::Helmet, EMMOEquipSlot::Chest, EMMOEquipSlot::Gloves, EMMOEquipSlot::Belt, EMMOEquipSlot::Legs, EMMOEquipSlot::Feet };
+	static_assert(UE_ARRAY_COUNT(GLookSlots) * 2 == UMMOInventoryComponent::NumLookFloats);
 	constexpr int32 GNumSlots = MMONumEquipSlots;
 }
 
@@ -331,7 +332,7 @@ int32 UMMOInventoryComponent::GetNeededLevel(const FMMOItemDef& Item) const
 	return !Item.SetId.IsNone() && UMMOModuleSettings::Get()->bTryOutSets ? 1 : Item.RequiredLevel;
 }
 
-void UMMOInventoryComponent::GiveClassSets()
+void UMMOInventoryComponent::GiveClassSets(bool bOnlyLegsAndFeet)
 {
 	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
 	if (!Player || !Player->HasAuthority() || !ItemTable || !UMMOModuleSettings::Get()->bTryOutSets) { return; }
@@ -341,6 +342,7 @@ void UMMOInventoryComponent::GiveClassSets()
 	int32 Num = 0;
 	ItemTable->ForeachRow<FMMOItemDef>(TEXT("MMOSets"), [&](const FName& Id, const FMMOItemDef& Item)
 	{
+		if (bOnlyLegsAndFeet && Item.Slot != EMMOEquipSlot::Legs && Item.Slot != EMMOEquipSlot::Feet) { return; }
 		if (Item.SetId.IsNone() || Item.ForClass != Mine || EquippedIds.Contains(Id) || BagItemIds.Contains(Id)) { return; }
 		BagItemIds.Add(Id); // also beyond the size of the bag
 		++Num;
@@ -684,6 +686,7 @@ void UMMOInventoryComponent::RebuildVisuals()
 		VisualComps.Reset();
 		Dress(*Body, VisualComps);
 		DressedIds = EquippedIds;
+		if (AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner())) { Player->RefreshAppearance(); } // a helmet covers the hair
 		PartsFade = bVisualsBuilt ? 0.f : 1.f;
 		for (USceneComponent* Part : VisualComps)
 		{
@@ -712,7 +715,7 @@ void UMMOInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 void UMMOInventoryComponent::PlayChangeSound(const USceneComponent& Where)
 {
-	// A whole set at once (loading, a preset) is one sound, not eight.
+	// A whole set at once (loading, a preset) is one sound, not ten.
 	EMMOEquipSound Kind = EMMOEquipSound::Remove;
 	for (int32 i = 0; i < EquippedIds.Num(); ++i)
 	{
@@ -760,17 +763,35 @@ bool UMMOInventoryComponent::StepLooks(float DeltaTime)
 	return bDone;
 }
 
+static void PackLook(const FMMOItemLook& L, float Fade, float* Out)
+{
+	const auto Bits = [](float V, int32 Max) { return FMath::RoundToInt(FMath::Clamp(V, 0.f, 1.f) * Max); };
+	// Whole numbers below 2^24 survive a float exactly.
+	Out[0] = float(Bits(L.Color.R, 255) * 65536 + Bits(L.Color.G, 255) * 256 + Bits(L.Color.B, 255));
+	Out[1] = float(int32(L.Pattern) + Bits(L.Metallic, 15) * 4 + Bits(L.Roughness, 15) * 64 + Bits(L.Glow, 15) * 1024 + Bits(Fade, 63) * 16384);
+}
+
 void UMMOInventoryComponent::GetLookData(float (&Out)[NumLookFloats]) const
 {
-	for (int32 i = 0; i < UE_ARRAY_COUNT(Looks); ++i)
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Looks); ++i) { PackLook(Looks[i].Look, Looks[i].Fade, &Out[i * 2]); }
+}
+
+void UMMOInventoryComponent::GetLookDataOf(const TArray<FName>& Ids, float (&Out)[NumLookFloats]) const
+{
+	for (float& Each : Out) { Each = 0.f; }
+	for (const FName Id : Ids)
 	{
-		const FMMOItemLook& L = Looks[i].Look;
-		auto Bits = [](float V, int32 Max) { return FMath::RoundToInt(FMath::Clamp(V, 0.f, 1.f) * Max); };
-		// Whole numbers below 2^24 survive a float exactly.
-		Out[i * 2] = float(Bits(L.Color.R, 255) * 65536 + Bits(L.Color.G, 255) * 256 + Bits(L.Color.B, 255));
-		Out[i * 2 + 1] = float(int32(L.Pattern) + Bits(L.Metallic, 15) * 4 + Bits(L.Roughness, 15) * 64
-			+ Bits(L.Glow, 15) * 1024 + Bits(Looks[i].Fade, 63) * 16384);
+		const FMMOItemDef Item = LookupItem(Id);
+		for (int32 i = 0; i < UE_ARRAY_COUNT(GLookSlots); ++i)
+		{
+			if (Item.IsValid() && Item.Slot == GLookSlots[i] && Item.VisualMode == EMMOEquipVisualMode::Material) { PackLook(Item.Look, 1.f, &Out[i * 2]); }
+		}
 	}
+}
+
+bool UMMOInventoryComponent::HidesHair(const TArray<FName>& Ids) const
+{
+	return Ids.ContainsByPredicate([this](FName Id) { const FMMOItemDef Item = LookupItem(Id); return Item.IsValid() && Item.Slot == EMMOEquipSlot::Helmet && !Item.bShowsHair; });
 }
 
 void UMMOInventoryComponent::SetWeaponHidden(bool bHidden)
@@ -837,7 +858,7 @@ void UMMOInventoryComponent::SetWeaponSlung(bool bSlung)
 	}
 }
 
-void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const
+void UMMOInventoryComponent::DressIn(const TArray<FName>& Ids, USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const
 {
 	AActor* Wearer = Body.GetOwner();
 	bool bWeapon = false;
@@ -852,7 +873,7 @@ void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectP
 		Made->RegisterComponent();
 		Out.Add(Made);
 	};
-	for (const FName Id : EquippedIds)
+	for (const FName Id : Ids)
 	{
 		const FMMOItemDef Item = LookupItem(Id);
 		if (!Item.IsValid()) { continue; }
@@ -894,13 +915,36 @@ void UMMOInventoryComponent::Dress(USkeletalMeshComponent& Body, TArray<TObjectP
 FName UMMOInventoryComponent::FindSimplestWeapon() const
 {
 	const AMMOPlayerCharacter* Player = Cast<AMMOPlayerCharacter>(GetOwner());
+	return Player && Player->GetClasses() ? FindSimplestWeapon([Player](EMMOWeaponStyle Style) { return Player->GetClasses()->AllowsWeapon(Style); }) : FName();
+}
+
+TArray<FName> UMMOInventoryComponent::GetShowcase(const UMMOClassData& Class) const
+{
+	TMap<EMMOEquipSlot, TPair<int32, FName>> Best;
+	if (ItemTable)
+	{
+		ItemTable->ForeachRow<FMMOItemDef>(TEXT("GetShowcase"), [&](const FName& Row, const FMMOItemDef& Item)
+		{
+			if (Item.SetId.IsNone() || Item.ForClass != Class.Id || Item.Slot == EMMOEquipSlot::Helmet) { return; }
+			const TPair<int32, FName>* Old = Best.Find(Item.Slot);
+			if (!Old || Item.RequiredLevel < Old->Key) { Best.Add(Item.Slot, { Item.RequiredLevel, Row }); }
+		});
+	}
+	TArray<FName> Out;
+	for (const auto& Each : Best) { Out.Add(Each.Value.Value); }
+	if (!Best.Contains(EMMOEquipSlot::Weapon)) { Out.Add(FindSimplestWeapon([&Class](EMMOWeaponStyle Style) { return Class.WeaponStyles.Contains(Style); })); }
+	return Out;
+}
+
+FName UMMOInventoryComponent::FindSimplestWeapon(TFunctionRef<bool(EMMOWeaponStyle)> Allows) const
+{
 	FName Best;
 	int32 Least = MAX_int32;
-	if (!ItemTable || !Player || !Player->GetClasses()) { return Best; }
+	if (!ItemTable) { return Best; }
 	ItemTable->ForeachRow<FMMOItemDef>(TEXT("FindSimplestWeapon"), [&](const FName& Row, const FMMOItemDef& Item)
 	{
 		const int32 Worth = Item.RequiredLevel * 100000 + int32(Item.Rarity) * 10000 + FMath::Min(9999, Item.Price);
-		if (Item.Slot == EMMOEquipSlot::Weapon && !Item.Consumable.IsValid() && Item.RequiredLevel <= 1 && Worth < Least && Player->GetClasses()->AllowsWeapon(Item.WeaponStyle)) { Best = Row; Least = Worth; }
+		if (Item.Slot == EMMOEquipSlot::Weapon && !Item.Consumable.IsValid() && Item.RequiredLevel <= 1 && Worth < Least && Allows(Item.WeaponStyle)) { Best = Row; Least = Worth; }
 	});
 	return Best;
 }
