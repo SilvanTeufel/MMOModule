@@ -94,6 +94,7 @@ bool UMMOCastBarWidget::IsAllHidden() const
 void UMMOCastBarWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (const UWorld* World = GetWorld()) { DeltaTime = World->GetDeltaSeconds(); } // casts run on the clock of the game, not on that of the interface
 	const APlayerController* PC = GetOwningPlayer();
 	AMMOPlayerCharacter* Player = PC ? Cast<AMMOPlayerCharacter>(PC->GetPawn()) : nullptr;
 	const AHUD* Hud = PC ? PC->GetHUD() : nullptr;
@@ -113,6 +114,7 @@ void UMMOCastBarWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 			Show(true);
 		}
 		Shown = LastProgress = View.Progress;
+		LastSecondsLeft = View.SecondsLeft;
 		TimerBar->SetPercent(Shown);
 		TimerBar->SetFillColorAndOpacity(View.Color);
 		if (SpellName) { SpellName->SetText(View.Name); }
@@ -125,8 +127,8 @@ void UMMOCastBarWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	}
 	else if (bWasBusy)
 	{
-		// The last picture before the end is a little short of it, on a client by the way of a packet.
-		const bool bDone = LastProgress > 0.93f;
+		// The last picture before the end is a little short of it, on a client by the way of a packet, and by more the fewer pictures there are.
+		const bool bDone = LastProgress > 0.93f || LastSecondsLeft <= DeltaTime * 1.5f + 0.02f;
 		Fade = bDone ? 0.25f : 0.8f;
 		if (bDone) { Shown = 1.f; TimerBar->SetPercent(1.f); }
 		else

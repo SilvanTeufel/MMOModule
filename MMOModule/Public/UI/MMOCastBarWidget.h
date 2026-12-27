@@ -49,4 +49,5 @@ private:
 	// Shown at first, so that the first frame without a cast hides every part.
 	bool bShown = true, bWasBusy = false;
 	float Shown = 0.f, LastProgress = 0.f, Fade = 0.f;
+	float LastSecondsLeft = 0.f;
 };
