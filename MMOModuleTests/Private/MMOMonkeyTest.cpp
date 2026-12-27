@@ -204,6 +204,8 @@ namespace MMOMonkeyTest
 				const UMMOModuleSettings& Set = *UMMOModuleSettings::Get();
 				MMOTestRun::Check(W && W->GetHealPotions() >= Set.StartHealPotions && W->GetManaPotions() >= Set.StartManaPotions, TEXT("Traenke zum Start"),
 					FString::Printf(TEXT("%d Heil, %d Mana"), W ? W->GetHealPotions() : -1, W ? W->GetManaPotions() : -1));
+				const int32 Scrolls = P.GetSupplies()->GetCount(Set.TeleportScroll);
+				MMOTestRun::Check(Scrolls >= Set.StartTeleportScrolls, TEXT("Teleportrollen zum Start"), FString::FromInt(Scrolls));
 				UE_LOG(LogMMO, Display, TEXT("Fenster %s"), *Open(0));
 				Go(1);
 				return true;

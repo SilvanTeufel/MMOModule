@@ -157,6 +157,7 @@ namespace MMOVisualTest
 				Walk(0.f);
 				if (Target) { Look(Target->GetActorLocation()); }
 				if (Me()->GetAbilityCooldownRemaining(Slot) > 0.f || Me()->GetGCDRemaining() > 0.f || Me()->GetVelocity().Size() > 5.f || Me()->IsCasting()) { return false; }
+				Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana()); // all abilities one after the other are more than anybody can pay
 				for (int32 i = 0; i < 5; ++i) { GStartedBefore[i] = Effects()->GetNumStarted(EMMOEffectPhase(i)); }
 				Me()->ActivateAbilitySlot(Slot);
 				GMark = 1; GClock = GTime;
@@ -268,7 +269,13 @@ namespace MMOVisualTest
 		GWorldPtr->OverlapMultiByObjectType(Hits, Me()->GetActorLocation() + FVector(0.0, 0.0, 10.0), FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeCapsule(25.f, 40.f), Params);
 		for (const FOverlapResult& Hit : Hits)
 		{
-			if (Hit.GetComponent() && Hit.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block) { ++GInside; GInsideOf = GetNameSafe(Hit.GetActor()); return; }
+			if (Hit.GetComponent() && Hit.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block) 
+			{
+				++GInside;
+				const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+				GInsideOf = FString::Printf(TEXT("%s (%s Nr. %d) bei %s"), *GetNameSafe(Hit.GetActor()), Mesh ? *GetNameSafe(Mesh->GetStaticMesh()) : *GetNameSafe(Hit.GetComponent()), Hit.ItemIndex, *Me()->GetActorLocation().ToCompactString());
+				return;
+			}
 		}
 	}
 

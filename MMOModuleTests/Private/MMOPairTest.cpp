@@ -8,6 +8,7 @@
 
 #if !UE_BUILD_SHIPPING
 
+#include "Visual/MMOEffects.h"
 #include "Abilities/MMOGameplayAbility.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Classes/MMOClassComponent.h"
@@ -106,7 +107,7 @@ namespace MMOPairTest
 				Buff.Type = EMMOStatus::Might; Buff.Seconds = 1800.f; Buff.Magnitude = 0.1f;
 				UMMOStatusComponent::Apply(P[0].Get(), Buff, P[1].Get());
 				P[1]->GetSupplies()->Add(TEXT("food_bread"));
-				P[1]->GetSupplies()->UseSlot(UMMOSupplyComponent::FirstSlot + UMMOSupplyComponent::NumPotions);
+				P[1]->GetSupplies()->UseSlot(P[1]->GetSupplies()->FindSlot(TEXT("food_bread")));
 			}
 			GNote = FString::Printf(TEXT("Macht %d, isst %d"), UMMOStatusComponent::Find(P[0].Get())->Has(EMMOStatus::Might), P[1]->GetSupplies()->IsEating());
 			return GTime > 10.f && UMMOStatusComponent::Find(P[0].Get())->Has(EMMOStatus::Might) && P[1]->GetSupplies()->IsEating();
@@ -132,6 +133,20 @@ namespace MMOPairTest
 			// One every second.
 			if (GMark >= 3 && GMark < 6 && GTime > 7.f + GMark) { ++GMark; P[0]->MMO_DebugActivateSlot(Slot); GNote += FString::Printf(TEXT(" %d"), P[0]->GetOrbs()->GetCount()); }
 			return GMark == 6 && GTime > 15.f && GNote.EndsWith(TEXT("nach 7 s 3 2 1 0"));
+		});
+		Add(TEXT("festgefroren, fuer alle zu sehen"), 8.f, []()
+		{
+			const FMMOSpell* Nova = P[0]->GetSpellInfo(2);
+			if (GMark == 0 && Nova && Nova->Statuses.Num())
+			{
+				GMark = 1;
+				FMMOStatusApply Ice = Nova->Statuses[0];
+				Ice.Seconds = 5.f; // long enough for MMO.Test.Watch
+				UMMOStatusComponent::Apply(P[1].Get(), Ice, P[0].Get());
+			}
+			const FMMOStatusView* Shown = UMMOStatusComponent::Find(P[1].Get())->GetShown().FindByPredicate([](const FMMOStatusView& V) { return V.Visual != nullptr; });
+			if (Shown) { GNote = GetNameSafe(Shown->Visual); }
+			return GTime > 5.5f && GNote.Contains(TEXT("Frozen"));
 		});
 		Add(TEXT("Arena 1 gegen 1 mit Wertung"), 60.f, []()
 		{
@@ -202,6 +217,7 @@ namespace MMOPairTest
 				if (const UMMOClassData* Class = Who.GetClasses()->GetCurrentClass()) { Out += FString::Printf(TEXT(" %s/%d"), *Class->DisplayName.ToString(), Who.GetClasses()->GetMainBranch(Who.GetClasses()->GetCurrentIndex())); }
 				const UMMOStatusComponent* Status = UMMOStatusComponent::Find(&Who);
 				for (int32 i = 0; Status && i < int32(EMMOStatus::Count); ++i) { if (Status->Has(EMMOStatus(i))) { Out += TEXT(" ") + StaticEnum<EMMOStatus>()->GetNameStringByIndex(i); } }
+				if (Status) { for (const FMMOStatusView& V : Status->GetShown()) { if (V.Visual) { Out += TEXT(" Bild ") + V.Visual->GetName(); } } }
 				if (Who.GetOrbs()->GetCount() > 0 || Who.GetOrbs()->GetNumShown() > 0) { Out += FString::Printf(TEXT(" Kugeln %d gezeichnet %d"), Who.GetOrbs()->GetCount(), Who.GetOrbs()->GetNumShown()); }
 				if (Who.GetSupplies()->IsEating()) { Out += TEXT(" isst ") + Who.GetSupplies()->GetMeal().ToString(); }
 				return Out;

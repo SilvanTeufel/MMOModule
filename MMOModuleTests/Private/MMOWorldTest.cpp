@@ -620,7 +620,7 @@ namespace MMOWorldTest
 				if (GMark == 1)
 				{
 					GMark = 2;
-					Me()->ActivateAbilitySlot(UMMOSupplyComponent::FirstSlot + UMMOSupplyComponent::NumPotions + Meal); // an empty kind keeps its place
+					Me()->ActivateAbilitySlot(Has->FindSlot(Meal ? TEXT("drink_tea") : TEXT("food_roast")));
 					return false;
 				}
 				if (GMark == 2 && GTime > 6.f && !Has->IsEating()) { GNote = TEXT("isst nicht"); GMark = 9; }
