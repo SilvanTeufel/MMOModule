@@ -152,6 +152,11 @@ void UMMOCharacterRigComponent::AddCameraDistance(float Delta)
 	SpringArm->TargetArmLength = ThirdPersonDistance + ExtraDistance;
 }
 
+void UMMOCharacterRigComponent::ZoomCamera(float Notches)
+{
+	AddCameraDistance(ThirdPersonDistance * (FMath::Pow(1.f + ZoomStep, -Notches) - 1.f));
+}
+
 void UMMOCharacterRigComponent::SetExtraDistance(float Distance)
 {
 	WantedExtraDistance = Distance;

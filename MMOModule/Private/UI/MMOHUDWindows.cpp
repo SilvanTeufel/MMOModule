@@ -115,10 +115,10 @@ void AMMOHUD::DrawInventory(AMMOPlayerCharacter* Player)
 	// Worn things in a circle around it, roughly where they belong.
 	static const struct { EMMOEquipSlot Slot; EMMOIcon Symbol; float Angle; } Around[] =
 	{
-		{ EMMOEquipSlot::Helmet, EMMOIcon::Helm, -67.5f }, { EMMOEquipSlot::Necklace, EMMOIcon::Necklace, -22.5f },
-		{ EMMOEquipSlot::Belt, EMMOIcon::Belt, 22.5f }, { EMMOEquipSlot::Ring2, EMMOIcon::Ring, 67.5f },
-		{ EMMOEquipSlot::Ring1, EMMOIcon::Ring, 112.5f }, { EMMOEquipSlot::Weapon, EMMOIcon::Sword, 157.5f },
-		{ EMMOEquipSlot::Gloves, EMMOIcon::Gauntlet, 202.5f }, { EMMOEquipSlot::Chest, EMMOIcon::Plate, 247.5f },
+		{ EMMOEquipSlot::Helmet, EMMOIcon::Helm, -72.f }, { EMMOEquipSlot::Necklace, EMMOIcon::Necklace, -36.f },
+		{ EMMOEquipSlot::Belt, EMMOIcon::Belt, 0.f }, { EMMOEquipSlot::Ring2, EMMOIcon::Ring, 36.f }, { EMMOEquipSlot::Feet, EMMOIcon::Boot, 72.f },
+		{ EMMOEquipSlot::Legs, EMMOIcon::Trousers, 108.f }, { EMMOEquipSlot::Ring1, EMMOIcon::Ring, 144.f }, { EMMOEquipSlot::Weapon, EMMOIcon::Sword, 180.f },
+		{ EMMOEquipSlot::Gloves, EMMOIcon::Gauntlet, 216.f }, { EMMOEquipSlot::Chest, EMMOIcon::Plate, 252.f },
 	};
 	const float Size = 62.f;
 	for (const auto& Place : Around)

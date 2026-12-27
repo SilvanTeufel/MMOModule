@@ -316,6 +316,12 @@ MMO_FIGHT_TEST(Healer)
 MMO_FIGHT_TEST(Values)
 #undef MMO_FIGHT_TEST
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayThreat, "MMOModule.Play.Threat", Flags)
+bool FMMOPlayThreat::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Threat"), 200.0); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayCreator, "MMOModule.Play.Creator", Flags)
+bool FMMOPlayCreator::RunTest(const FString&) { return RunInMap(*this, TEXT("Zone_Testgelaende"), TEXT("MMO.Test.Creator"), 120.0); }
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMMOPlayCharacters, "MMOModule.Play.Characters", Flags)
 bool FMMOPlayCharacters::RunTest(const FString&)
 {

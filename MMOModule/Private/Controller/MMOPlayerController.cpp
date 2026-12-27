@@ -400,6 +400,7 @@ void AMMOPlayerController::SwitchAbilityBar(int32 Step)
 void AMMOPlayerController::OnZoom(const FInputActionValue& Value)
 {
 	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()); Hud && Hud->IsMapOpen()) { Hud->ZoomMap(Value.Get<float>()); return; }
+	if (AMMOHUD* Hud = Cast<AMMOHUD>(GetHUD()); Hud && Hud->IsCreating()) { Hud->ZoomFigure(Value.Get<float>()); return; }
 	if (!IsInputKeyDown(EKeys::LeftControl) && !IsInputKeyDown(EKeys::RightControl))
 	{
 		// One notch, one step: fast wheels send several at once.
@@ -410,7 +411,7 @@ void AMMOPlayerController::OnZoom(const FInputActionValue& Value)
 	}
 	if (MMOCharacter && MMOCharacter->GetRig())
 	{
-		MMOCharacter->GetRig()->AddCameraDistance(-Value.Get<float>() * 50.f);
+		MMOCharacter->GetRig()->ZoomCamera(Value.Get<float>());
 	}
 }
 

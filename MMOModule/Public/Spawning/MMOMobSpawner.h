@@ -76,6 +76,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
 	float AggroRadius = 900.f;
 
+	/** Others of the camp this near join in when one of them is attacked. 0 = everybody for himself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float HelpRadius = 600.f;
+
 	/** Height above the spawner to spawn at (collision adjust drops them to the ground). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Spawn")
 	float SpawnZOffset = 120.f;

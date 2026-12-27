@@ -12,7 +12,7 @@ class USkeletalMesh;
 class UTexture2D;
 
 /**
- * Equipment slots. The first three are VISUAL (a mesh attaches to the body); the rest are stat-only.
+ * Equipment slots. Helmet, chest, gloves, legs and feet show on the body; the rest are stat-only.
  * Belt is stat-only but its ExtraBagSlots grows the inventory.
  */
 UENUM(BlueprintType)
@@ -26,6 +26,9 @@ enum class EMMOEquipSlot : uint8
 	Ring2,
 	Belt,
 	Weapon,
+	/** Behind the others, so that saved games keep their places. */
+	Legs,
+	Feet,
 	None UMETA(Hidden)
 };
 
@@ -66,7 +69,8 @@ enum class EMMOEquipSound : uint8
 /** True for slots whose item shows a mesh on the character. */
 FORCEINLINE bool MMOIsVisualSlot(EMMOEquipSlot Slot)
 {
-	return Slot == EMMOEquipSlot::Helmet || Slot == EMMOEquipSlot::Chest || Slot == EMMOEquipSlot::Gloves;
+	return Slot == EMMOEquipSlot::Helmet || Slot == EMMOEquipSlot::Chest || Slot == EMMOEquipSlot::Gloves
+		|| Slot == EMMOEquipSlot::Legs || Slot == EMMOEquipSlot::Feet;
 }
 
 /**
@@ -254,6 +258,10 @@ struct MMOMODULE_API FMMOItemDef : public FTableRowBase
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")
 	TArray<FMMOItemPart> Parts;
+
+	/** Helmets: the hair stays visible, as under a circlet. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual", meta = (EditCondition = "Slot == EMMOEquipSlot::Helmet"))
+	bool bShowsHair = false;
 
 	/** Shown in slots. Without one the interface draws a symbol that fits slot and pattern. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item|Visual")

@@ -48,6 +48,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<USoundBase> EatSound;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<USoundBase> DrinkSound;
 
+	/** Upper body: raises a flask to the mouth. None = only the glow. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<class UAnimMontage> DrinkMontage;
+	/** In the left hand meanwhile. Coloured by custom primitive data 0-2. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<class UStaticMesh> FlaskMesh;
+	/** On the bone hand_l. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") FTransform FlaskOffset;
+	/** The flask of a potion that is being drunk, or null. */
+	class UStaticMeshComponent* GetFlask() const { return Flask; }
+
 	/** Shown while a teleport scroll is read, at the place left behind and at the one arrived at. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MMO|Supplies") TObjectPtr<class UMMOAbilityVisual> TeleportVisual;
 
@@ -106,6 +115,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> MealSound;
 	FVector MealPlace = FVector::ZeroVector;
 	float LastHealth = 0.f, NextBite = 0.f;
+
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Flask;
+	FTimerHandle FlaskTimer;
+	void DropFlask();
 
 	AMMOPlayerCharacter* GetPlayer() const;
 	float Now() const;

@@ -291,6 +291,7 @@ void UMMOPersistenceComponent::GatherState(FMMOCharacterState& Out) const
 	}
 	if (const UMMOClassComponent* Classes = Character->GetClasses()) { Classes->Save(Out.ClassTalents); Out.ClassId = Classes->GetChosenClass(); }
 	Out.RaceId = Character->GetRace() ? Character->GetRace()->Id : FName();
+	Out.Appearance = Character->GetAppearance();
 	if (const UMMOStatusComponent* Status = Character->GetStatus()) { Status->SaveLong(Out.Buffs); }
 	if (const UWeaponComponent* Wallet = Character->GetWeaponComponent())
 	{
@@ -322,6 +323,13 @@ void UMMOPersistenceComponent::GiveStartScrolls()
 	if (Character && Character->GetInventory()->GetItemDef(Set.TeleportScroll).Consumable.IsValid()) { Character->GetSupplies()->Add(Set.TeleportScroll, Set.StartTeleportScrolls); }
 }
 
+void UMMOPersistenceComponent::DressPerson(const FMMOAppearance& Look)
+{
+	const UMMOAppearanceSet* Set = Character ? UMMOAppearanceSet::Get() : nullptr;
+	// Whoever is older than the character creator gets a look that stays the same from now on.
+	if (Set) { Character->SetAppearance(Look.IsSet() ? Look : Set->Roll(int32(GetTypeHash(CharacterId)), Character->GetRace())); }
+}
+
 void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 {
 	if (!Character)
@@ -336,6 +344,7 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 		Prog->RestoreState(State.Attributes.Level, State.Attributes.Experience);
 	}
 	Character->SetRace(State.RaceId);
+	DressPerson(State.Appearance);
 	if (UMMOClassComponent* Classes = Character->GetClasses()) { Classes->ChooseClass(State.ClassId); } // before the weapon, which has to suit it
 	if (UMMOInventoryComponent* Inv = Character->GetInventory())
 	{
@@ -366,7 +375,7 @@ void UMMOPersistenceComponent::ApplyState(const FMMOCharacterState& State)
 	if (State.SaveVersion < 3) { GiveStartPotions(); }
 	if (State.SaveVersion < 5) { GiveStartScrolls(); }
 	Character->GetProfessions()->Restore(EMMOProfession(State.Profession), State.ProfessionSkill, State.Materials);
-	if (State.SaveVersion < 4) { Character->GetInventory()->GiveClassSets(); }
+	if (State.SaveVersion < 6) { Character->GetInventory()->GiveClassSets(State.SaveVersion >= 4); } // trousers and boots came with 6
 	if (UMMOQuestComponent* Q = Character->GetQuests())
 	{
 		Q->RestoreQuests(State.Quests); // after inventory so Collect progress recomputes correctly
@@ -472,6 +481,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		UE_LOG(LogMMO, Log, TEXT("Persistence: no prior save — starting a fresh character."));
 		const FMMOCharacterEntry* Fresh = Roster.Find(CharacterId);
 		if (Fresh && Character && Character->GetClasses()) { Character->GetClasses()->ChooseClass(Fresh->ClassId); Character->SetRace(Fresh->RaceId); }
+		DressPerson(Fresh ? Fresh->Appearance : FMMOAppearance());
 		if (Character && Character->GetInventory()) { Character->GetInventory()->GiveStartItems(); Character->GetInventory()->GiveClassSets(); }
 		GiveStartPotions();
 		GiveStartScrolls();
@@ -572,6 +582,7 @@ void UMMOPersistenceComponent::UpdateRoster(bool bWrite)
 	Entry->ClassIndex = Character->GetClasses() ? Character->GetClasses()->GetCurrentIndex() : INDEX_NONE;
 	Entry->ClassId = Character->GetClasses() ? Character->GetClasses()->GetChosenClass() : FName();
 	Entry->RaceId = Character->GetRace() ? Character->GetRace()->Id : FName();
+	Entry->Appearance = Character->GetAppearance();
 	Entry->MapName = MapOf(this);
 	Entry->PlayedAt = FDateTime::UtcNow();
 	Roster.Chosen = CharacterId;
@@ -602,6 +613,7 @@ void UMMOPersistenceComponent::OfferClasses()
 		Entry.ClassId = Data->Id;
 		Entry.ClassIndex = i;
 		Entry.RaceId = Races.Num() ? Races[i % Races.Num()].Id : FName();
+		if (const UMMOAppearanceSet* Set = UMMOAppearanceSet::Get()) { Entry.Appearance = Set->Roll(int32(GetTypeHash(Entry.Id)), Races.Num() ? &Races[i % Races.Num()] : nullptr); }
 		Entry.MapName = MapOf(this);
 		Roster.Characters.Add(Entry);
 	}
@@ -652,7 +664,7 @@ void UMMOPersistenceComponent::Server_PlayCharacter_Implementation(const FGuid& 
 	if (bLoaded && !bReplaced && Id != CharacterId && Roster.Find(Id)) { Reenter(Id); }
 }
 
-void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString& Name, FName ClassId, FName RaceId)
+void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString& Name, FName ClassId, FName RaceId, const FMMOAppearance& Appearance)
 {
 	const FString Clean = FMMORoster::CleanName(Name);
 	FText Why = WhyStay();
@@ -670,6 +682,7 @@ void UMMOPersistenceComponent::Server_NewCharacter_Implementation(const FString&
 	Entry.ClassId = Class != INDEX_NONE ? ClassId : FName();
 	Entry.ClassIndex = Class;
 	Entry.RaceId = Classes && Classes->ClassSet && Classes->ClassSet->Races.ContainsByPredicate([RaceId](const FMMORace& One) { return One.Id == RaceId; }) ? RaceId : FName();
+	Entry.Appearance = Appearance; // checked when it is put on
 	Entry.MapName = MapOf(this);
 	Entry.PlayedAt = FDateTime::UtcNow();
 	Reenter(FGuid(Entry.Id));

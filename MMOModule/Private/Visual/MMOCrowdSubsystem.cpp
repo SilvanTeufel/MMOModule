@@ -13,6 +13,7 @@
 #include "Inventory/MMOInventoryComponent.h"
 #include "Settings/MMOModuleSettings.h"
 #include "Visual/MMOCrowdBodyComponent.h"
+#include "Characters/MMOAppearance.h"
 #include "Visual/MMOCrowdLook.h"
 
 namespace
@@ -117,6 +118,10 @@ void UMMOCrowdSubsystem::Tick(float DeltaTime)
 		float Gear[UMMOInventoryComponent::NumLookFloats] = {};
 		if (Player->GetInventory()) { Player->GetInventory()->GetLookData(Gear); }
 		Batch.Data.Append(Gear, UE_ARRAY_COUNT(Gear));
+		float Person[UMMOAppearanceSet::NumFloats] = {};
+		if (const UMMOAppearanceSet* Set = UMMOAppearanceSet::Get(); Set && Player->GetAppearance().IsSet()) { Set->Pack(Player->GetAppearance(), Player->GetRace(), Player->GetInventory() && Player->GetInventory()->HidesHair(), Person); }
+		Batch.Data.Append(Person, UE_ARRAY_COUNT(Person));
+		static_assert(4 + UE_ARRAY_COUNT(Gear) + UE_ARRAY_COUNT(Person) == NumCustomData);
 		++NumInstanced;
 	}
 	AddMobs(DeltaTime);

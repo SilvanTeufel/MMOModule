@@ -164,7 +164,7 @@ void UMMOAuctionSubsystem::Read(const AMMOPlayerCharacter& Who, EMMOAuctionPage 
 		{
 		case EMMOAuctionPage::All:       bFits = Item.IsValid(); break;
 		case EMMOAuctionPage::Weapons:   bFits = bGear && Item.Slot == EMMOEquipSlot::Weapon; break;
-		case EMMOAuctionPage::Armor:     bFits = bGear && (Item.Slot <= EMMOEquipSlot::Gloves || Item.Slot == EMMOEquipSlot::Belt); break;
+		case EMMOAuctionPage::Armor:     bFits = bGear && (Item.Slot <= EMMOEquipSlot::Gloves || Item.Slot == EMMOEquipSlot::Belt || Item.Slot == EMMOEquipSlot::Legs || Item.Slot == EMMOEquipSlot::Feet); break;
 		case EMMOAuctionPage::Jewelry:   bFits = bGear && Item.Slot >= EMMOEquipSlot::Necklace && Item.Slot <= EMMOEquipSlot::Ring2; break;
 		case EMMOAuctionPage::Materials: bFits = Item.bMaterial; break;
 		case EMMOAuctionPage::Supplies:  bFits = Item.Consumable.IsValid(); break;

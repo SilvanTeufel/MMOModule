@@ -7,6 +7,7 @@
 #include "Quests/MMOQuestTypes.h"
 #include "Talents/MMOTalentTypes.h"
 #include "Inventory/MMOSupplyComponent.h"
+#include "Characters/MMOAppearance.h"
 #include "MMOCharacterState.generated.h"
 
 /** Health/mana/XP. Restored as raw state, never by replaying the events that produced it. */
@@ -37,8 +38,8 @@ struct MMOMODULE_API FMMOCharacterState
 {
 	GENERATED_BODY()
 
-	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. 3: has got the potions for the start. 4: professions, and the sets to try out. 5: has got the teleport scrolls. */
-	static constexpr int32 CurrentVersion = 5;
+	/** 2: money, potions, class talents, map, time. Older ones load with these left as they are. 3: has got the potions for the start. 4: professions, and the sets to try out. 5: has got the teleport scrolls. 6: appearance; has got trousers and boots of the sets. */
+	static constexpr int32 CurrentVersion = 6;
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") int32 SaveVersion = 1;
 	/** UTC. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FDateTime SavedAt;
@@ -76,6 +77,7 @@ struct MMOMODULE_API FMMOCharacterState
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName ClassId;
 	/** See FMMORace. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") FName RaceId;
+	UPROPERTY(BlueprintReadWrite, Category = "MMO") FMMOAppearance Appearance;
 	/** Points in the classes, "Mage.Embers" -> rank. See UMMOClassComponent::Save. */
 	UPROPERTY(BlueprintReadWrite, Category = "MMO") TMap<FName, int32> ClassTalents;
 

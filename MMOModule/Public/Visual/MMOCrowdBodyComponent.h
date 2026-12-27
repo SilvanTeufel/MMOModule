@@ -36,6 +36,9 @@ private:
 	/** Smoothed ground speed. The host moves units by transform, so the actor's own velocity stays zero. */
 	float Pace = 0.f;
 	double AttackStart = -1.0;
+	/** The step in the walk or run, in seconds of the animation, and which of them. */
+	double Phase = -1.0;
+	int32 Gait = 0;
 	double DeathStart = -1.0;
 	/** Lying down while asleep. */
 	double SleepStart = -1.0;

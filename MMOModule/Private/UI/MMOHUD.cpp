@@ -336,6 +336,23 @@ void AMMOHUD::DrawTarget(AMMOPlayerCharacter* Player)
 			: FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(Health), FMath::CeilToInt(MaxHealth)));
 	if (bMana) { Bar(X + 82.f, Y + 59.f, W - 94.f, 15.f, A.GetMana() / A.GetMaxMana(), ManaColor, FString::Printf(TEXT("%d / %d"), FMath::CeilToInt(A.GetMana()), FMath::CeilToInt(A.GetMaxMana()))); }
 
+	// Whom it is after, as soon as there is more than one.
+	if (const TArray<FMMOThreatLine>& Angry = Player->GetTargetThreat(); Angry.Num() > 1)
+	{
+		const float TX = X + W + 8.f, TW = 176.f, Row = 21.f;
+		Tile(PanelMaterial, TX, Y, TW, 25.f + Row * Angry.Num(), FLinearColor(1.f, 1.f, 1.f, 0.9f), 1);
+		Text(Say(NSLOCTEXT("MMOHUD", "Threat", "Threat")), TX + 10.f, Y + 5.f, 9.f, FLinearColor(1.f, 0.85f, 0.5f), 0.f, true);
+		for (int32 i = 0; i < Angry.Num(); ++i)
+		{
+			const FMMOThreatLine& One = Angry[i];
+			const float RY = Y + 22.f + i * Row;
+			const FLinearColor Danger = One.bVictim ? FLinearColor(0.7f, 0.06f, 0.04f) : One.Percent >= 80 ? FLinearColor(0.75f, 0.35f, 0.03f) : FLinearColor(0.16f, 0.3f, 0.12f);
+			Bar(TX + 7.f, RY, TW - 14.f, 18.f, One.Percent / 100.f, Danger);
+			Text(Fit(One.Player ? UnitLabel(One.Player) : FString(TEXT("?")), 8.5f, TW - 66.f, One.Player == Player), TX + 13.f, RY + 2.f, 8.5f, One.Player == Player ? FLinearColor(1.f, 0.92f, 0.6f) : FLinearColor::White, 0.f, One.Player == Player);
+			Text(FString::Printf(TEXT("%d %%"), One.Percent), TX + TW - 13.f, RY + 2.f, 8.5f, FLinearColor::White, 1.f, true);
+		}
+	}
+
 	// What harms it first, then what helps it.
 	float Below = Y + 88.f;
 	if (const float Used = DrawStatuses(Target, X + 2.f, Below, 30.f, 0.f, true, 1, 9); Used > 0.f) { Below += Used + 14.f; }

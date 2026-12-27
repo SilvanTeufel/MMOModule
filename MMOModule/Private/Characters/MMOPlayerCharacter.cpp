@@ -48,6 +48,7 @@
 #include "Classes/MMOClassComponent.h"
 #include "Classes/MMOOrbComponent.h"
 #include "Classes/MMOSpells.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "Status/MMOStatusComponent.h"
 #include "Progression/MMOProgressionComponent.h"
 #include "Inventory/MMOInventoryComponent.h"
@@ -122,7 +123,7 @@ AMMOPlayerCharacter::AMMOPlayerCharacter(const FObjectInitializer& ObjectInitial
 
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArm"));
 	SpringArm->SetupAttachment(GetCapsuleComponent());
-	SpringArm->TargetArmLength = 400.f;
+	SpringArm->TargetArmLength = 750.f;
 	SpringArm->bUsePawnControlRotation = true;
 	SpringArm->bDoCollisionTest = true;
 	SpringArm->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
@@ -283,6 +284,9 @@ void AMMOPlayerCharacter::BeginPlay()
 		MeshComp->SetComponentTickEnabled(true);
 	}
 	MMOServerUnit::Reduce(*this);
+	// Somebody, until a character is loaded: each one looks different, and none is a puppet.
+	if (const UMMOAppearanceSet* Set = HasAuthority() && !Appearance.IsSet() ? UMMOAppearanceSet::Get() : nullptr) { SetAppearance(Set->Roll(GetUniqueID() * 7919 + FMath::Rand(), GetRace())); }
+	else { RefreshAppearance(); }
 	// Units tick four times a second. A player sends input and glides between snapshots in Tick: every frame where
 	// somebody watches, and often enough on a server that casts end on time.
 	SetActorTickInterval(GetNetMode() == NM_DedicatedServer ? 0.1f : 0.f);
@@ -397,6 +401,8 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 			}
 		}
 
+		UpdateThreat(DeltaSeconds);
+
 		// Tab-target auto-attack. Fire the weapon at the current target while it is hostile and in
 		// range (WoW-style: a selected enemy is auto-attacked; no target = no auto-attack).
 		if (!bIsDeadMMO)
@@ -413,6 +419,7 @@ void AMMOPlayerCharacter::Tick(float DeltaSeconds)
 				{
 					AutoAttackTimer = 0.f;
 					Progression->MarkEngaged(TargetUnit);
+					if (UMMOThreatComponent* Threat = UMMOThreatComponent::Find(TargetUnit)) { Threat->Add(this, Damage); } // the projectile belongs to the WeaponModule and does not tell
 					FirePrimaryAt(TargetUnit->GetActorLocation());
 				}
 				else if (BasicAttack(TargetUnit)) { AutoAttackTimer = 0.f; }
@@ -623,6 +630,9 @@ void AMMOPlayerCharacter::Server_FirePrimary_Implementation(FVector_NetQuantize 
 	{
 		// Aimed fire has no target. Whoever stands where the shot is aimed counts as engaged.
 		for (AActor* Hit : Aimed) { Progression->MarkEngaged(Cast<AUnitBase>(Hit)); }
+		float ShotDamage = 0.f, ShotInterval = 0.f, ShotRange = 0.f;
+		GetAttackStats(ShotDamage, ShotInterval, ShotRange);
+		if (UMMOThreatComponent* Threat = Aimed.Num() ? UMMOThreatComponent::Find(Aimed[0]) : nullptr) { Threat->Add(this, ShotDamage); }
 		FirePrimaryAt(AimLocation);
 		return;
 	}
@@ -730,11 +740,11 @@ void AMMOPlayerCharacter::SetWeaponPutAway(bool bAway)
 	if (Inventory) { Inventory->SetWeaponHidden(bAway); }
 }
 
-void AMMOPlayerCharacter::HoldBackAutoAttack()
+void AMMOPlayerCharacter::HoldBackAutoAttack(float Seconds)
 {
 	float Damage = 0.f, Interval = 0.f, Range = 0.f;
 	GetAttackStats(Damage, Interval, Range);
-	AutoAttackTimer = FMath::Min(AutoAttackTimer, Interval - 0.8f);
+	AutoAttackTimer = FMath::Min(AutoAttackTimer, Interval - Seconds);
 }
 
 void AMMOPlayerCharacter::ShowSpell(int32 Class, int32 Index, const TArray<AActor*>& Targets, const FVector& Location, const FMMOSpell& Spell)
@@ -1937,6 +1947,8 @@ void AMMOPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	// To everyone: drives the death presentation (hide corpse) and the owning client's input freeze.
 	DOREPLIFETIME(AMMOPlayerCharacter, bIsDeadMMO);
 	DOREPLIFETIME(AMMOPlayerCharacter, Race);
+	DOREPLIFETIME(AMMOPlayerCharacter, Appearance);
+	DOREPLIFETIME_CONDITION(AMMOPlayerCharacter, TargetThreat, COND_OwnerOnly);
 	DOREPLIFETIME(AMMOPlayerCharacter, Instance);
 	DOREPLIFETIME(AMMOPlayerCharacter, InstanceTeam);
 
@@ -2057,7 +2069,51 @@ const FMMORace* AMMOPlayerCharacter::GetRace() const
 float AMMOPlayerCharacter::GetBodyScale() const
 {
 	const FMMORace* Mine = GetRace();
-	return Mine ? Mine->Scale : 1.f;
+	const UMMOAppearanceSet* Set = Appearance.IsSet() ? UMMOAppearanceSet::Get() : nullptr;
+	return (Mine ? Mine->Scale : 1.f) * (Set ? Set->HeightOf(Appearance) : 1.f);
+}
+
+UMMOCrowdLook* AMMOPlayerCharacter::GetCrowdLook() const
+{
+	const UMMOAppearanceSet* Set = Appearance.IsSet() ? UMMOAppearanceSet::Get() : nullptr;
+	const FMMOBodyForm* Form = Set && Set->Bodies.IsValidIndex(Appearance.Body - 1) ? &Set->Bodies[Appearance.Body - 1] : nullptr;
+	return Form && Form->Crowd ? Form->Crowd : CrowdLook;
+}
+
+void AMMOPlayerCharacter::SetAppearance(const FMMOAppearance& Wanted)
+{
+	const UMMOAppearanceSet* Set = UMMOAppearanceSet::Get();
+	if (!HasAuthority() || !Set || !Wanted.IsSet()) { return; }
+	Appearance = Set->Clean(Wanted, GetRace());
+	OnRep_Appearance();
+}
+
+void AMMOPlayerCharacter::OnRep_Appearance()
+{
+	OnRep_Race(); // the size
+}
+
+void AMMOPlayerCharacter::RefreshAppearance()
+{
+	const UMMOAppearanceSet* Set = Appearance.IsSet() && GetNetMode() != NM_DedicatedServer ? UMMOAppearanceSet::Get() : nullptr;
+	if (Set && GetMesh()) { Set->Apply(*GetMesh(), Appearance, GetRace(), Inventory && Inventory->HidesHair()); }
+}
+
+void AMMOPlayerCharacter::UpdateThreat(float DeltaSeconds)
+{
+	if ((ThreatTimer += DeltaSeconds) < 0.4f) { return; }
+	ThreatTimer = 0.f;
+	TArray<FMMOThreatLine> Lines;
+	if (const UMMOThreatComponent* Threat = UMMOThreatComponent::Find(CurrentTarget); Threat && Threat->GetList().Num() > 1)
+	{
+		const float Full = FMath::Max(1.f, Threat->GetThreat(Threat->GetVictim()));
+		for (const UMMOThreatComponent::FEntry& One : Threat->GetList())
+		{
+			AMMOPlayerCharacter* Player = One.Player.Get();
+			if (Player && Lines.Num() < 5) { Lines.Add({ Player, uint8(FMath::Clamp(FMath::RoundToInt(One.Threat / Full * 100.f), 0, 255)), Player == Threat->GetVictim() }); }
+		}
+	}
+	if (Lines != TargetThreat) { TargetThreat = MoveTemp(Lines); }
 }
 
 float AMMOPlayerCharacter::GetRaceTrait(EMMORaceTrait Trait) const
@@ -2104,6 +2160,7 @@ void AMMOPlayerCharacter::OnRep_Race()
 		Body->SetRelativeScale3D(HumanScale * GetBodyScale());
 		StandingMesh.SetScale3D(HumanScale * GetBodyScale());
 	}
+	RefreshAppearance();
 	if (Rig && IsLocallyControlled()) { Rig->ApplyViewMode(Rig->GetViewMode()); }
 	RefreshMoveParams();
 }

@@ -19,7 +19,7 @@ DECLARE_MULTICAST_DELEGATE(FMMOOnBagChanged);
 /**
  * Character inventory + equipment.
  *
- * Eight equip slots (see EMMOEquipSlot) plus a bag whose
+ * Ten equip slots (see EMMOEquipSlot) plus a bag whose
  * capacity is BaseBagSlots + the equipped belt's ExtraBagSlots. Equipping a visual item attaches its mesh
  * to a body socket in one of three modes (per item): an InstancedStaticMesh (cheapest — one instance per
  * player, the WeaponModule-style ISM approach), a plain StaticMesh component, or a SkeletalMesh that
@@ -71,7 +71,7 @@ public:
 	float LookFadeSeconds = 0.8f;
 
 	/** Two floats each for helmet, chest, gloves and belt. The body material unpacks them. */
-	static constexpr int32 NumLookFloats = 8;
+	static constexpr int32 NumLookFloats = 12;
 
 	/** First custom primitive data index on the mesh. 0-3 belong to the vertex animation of the instanced double. */
 	static constexpr int32 FirstLookIndex = 4;
@@ -82,7 +82,14 @@ public:
 	 * Attach the meshes of everything that is worn to Body, which may belong to somebody else than the owner (the figure
 	 * in the inventory window). Components are added to Out.
 	 */
-	void Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const;
+	void Dress(USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const { DressIn(EquippedIds, Body, Out); }
+	/** The same with other things, for somebody who does not exist yet. */
+	void DressIn(const TArray<FName>& Ids, USkeletalMeshComponent& Body, TArray<TObjectPtr<USceneComponent>>& Out) const;
+	/** What the body material paints for these things. */
+	void GetLookDataOf(const TArray<FName>& Ids, float (&Out)[NumLookFloats]) const;
+	/** The hair is under a helmet. */
+	bool HidesHair(const TArray<FName>& Ids) const;
+	bool HidesHair() const { return HidesHair(EquippedIds); }
 
 	/** Not seen while both hands are busy with something else. */
 	void SetWeaponHidden(bool bHidden);
@@ -96,6 +103,9 @@ public:
 
 	/** The weapon a beginner of the chosen class starts with. */
 	FName FindSimplestWeapon() const;
+	FName FindSimplestWeapon(TFunctionRef<bool(EMMOWeaponStyle)> Allows) const;
+	/** What somebody of this class looks like with its first set, without the helmet. */
+	TArray<FName> GetShowcase(const class UMMOClassData& Class) const;
 	/** Server: hand out StartItems and a weapon of the class, unless something was loaded or earned before. */
 	void GiveStartItems();
 
@@ -157,7 +167,7 @@ public:
 	/** Share of additional damage and healing from the sets that are worn. */
 	float GetSetPower() const { return SetPower; }
 	/** Server: every set of the class of this player into the bag, to try them out. */
-	void GiveClassSets();
+	void GiveClassSets(bool bOnlyLegsAndFeet = false);
 
 	/** Server: remove up to Count of ItemId from the bag; returns how many were removed. */
 	int32 RemoveFromBag(FName ItemId, int32 Count);

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Status/MMOStatusComponent.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "Abilities/MMOGameplayAbility.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Characters/Unit/UnitBase.h"
@@ -198,7 +199,12 @@ bool UMMOStatusComponent::Add(const FMMOStatusApply& Status, AActor* Instigator)
 	LastHealth = Unit->Attributes->GetHealth();
 	if (Status.Type == EMMOStatus::Shield) { ApplyShield(Old->Magnitude); }
 	Publish();
-	if (Status.Type == EMMOStatus::Taunt) { Unit->FocusEntityTarget(Cast<AUnitBase>(Instigator)); }
+	if (Status.Type == EMMOStatus::Taunt)
+	{
+		// Afterwards it stays with whoever taunted, until somebody else hurts it more.
+		if (UMMOThreatComponent* Threat = UMMOThreatComponent::Find(Unit)) { Threat->Taunt(Cast<AMMOPlayerCharacter>(Instigator)); }
+		Unit->FocusEntityTarget(Cast<AUnitBase>(Instigator));
+	}
 	SetComponentTickEnabled(true);
 	return true;
 }
@@ -226,7 +232,11 @@ void UMMOStatusComponent::Finish(int32 Index)
 	const EMMOStatus Type = Active[Index].Type;
 	Active.RemoveAt(Index);
 	if (Type == EMMOStatus::Shield) { ApplyShield(0.f); }
-	if (Type == EMMOStatus::Taunt) { GetUnit()->RemoveFocusEntityTarget(); }
+	if (Type == EMMOStatus::Taunt)
+	{
+		GetUnit()->RemoveFocusEntityTarget();
+		if (UMMOThreatComponent* Threat = UMMOThreatComponent::Find(GetUnit())) { Threat->Steer(); }
+	}
 }
 
 void UMMOStatusComponent::Remove(EMMOStatus Type)

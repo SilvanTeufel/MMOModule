@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Progression/MMOProgressionComponent.h"
+#include "Spawning/MMOThreatComponent.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Inventory/MMOInventoryComponent.h"
@@ -176,6 +177,7 @@ void UMMOProgressionComponent::MarkEngaged(AUnitBase* Unit)
 	FEngagement& Engagement = Engaged.FindOrAdd(Unit);
 	Engagement.Time = GetWorld()->GetTimeSeconds();
 	Engagement.bCredited = false; // a revived opponent counts again
+	if (UMMOThreatComponent* Threat = UMMOThreatComponent::Find(Unit)) { Threat->Add(Cast<AMMOPlayerCharacter>(GetOwner()), 1.f); } // noticed, even if the blow does nothing
 }
 
 bool UMMOProgressionComponent::HasEngaged(const AUnitBase* Unit) const

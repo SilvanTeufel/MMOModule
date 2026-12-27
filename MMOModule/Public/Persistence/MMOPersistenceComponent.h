@@ -75,7 +75,7 @@ public:
 	/** Saves this character, and comes back into the world with the other one. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_PlayCharacter(const FGuid& Id);
 	/** Creates a character of this class (UMMOClassData::Id) and race (FMMORace::Id) and plays it. */
-	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_NewCharacter(const FString& Name, FName ClassId, FName RaceId);
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_NewCharacter(const FString& Name, FName ClassId, FName RaceId, const FMMOAppearance& Appearance);
 	/** Off the list. The file stays on the server, an administrator can bring the character back. Not the one being played. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Persistence") void Server_DeleteCharacter(const FGuid& Id);
 	/** The one being played. */
@@ -111,6 +111,7 @@ private:
 
 	/** Apply a loaded state to the live character (server). */
 	void ApplyState(const FMMOCharacterState& State);
+	void DressPerson(const FMMOAppearance& Look);
 	void GiveStartPotions();
 	void GiveStartScrolls();
 

@@ -2,6 +2,7 @@
 
 #include "Inventory/MMOSupplyComponent.h"
 #include "Abilities/MMOGameplayAbility.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/MMOAnimInstance.h"
 #include "Characters/MMOPlayerCharacter.h"
 #include "Components/AudioComponent.h"
@@ -17,6 +18,7 @@
 #include "Progression/MMOProgressionComponent.h"
 #include "Sound/SoundBase.h"
 #include "Status/MMOStatusComponent.h"
+#include "TimerManager.h"
 #include "UI/MMOIcons.h"
 #include "Visual/MMOEffects.h"
 #include "Visual/MMOSoundSet.h"
@@ -196,6 +198,7 @@ void UMMOSupplyComponent::DrinkPotion(bool bHeal)
 	Restore(bHeal ? PotionAmount : 0.f, bHeal ? 0.f : PotionAmount);
 	PotionReady = Now() + PotionCooldown;
 	Multicast_Drink(bHeal ? 0 : 1);
+	Player->HoldBackAutoAttack(1.5f);
 	Player->ForceNetUpdate();
 }
 
@@ -225,6 +228,7 @@ void UMMOSupplyComponent::UseSlot(int32 Slot)
 		Restore(What.Health, What.Mana);
 		for (const FMMOStatusApply& Buff : What.Buffs) { UMMOStatusComponent::Apply(Player, Buff, Player); }
 		Multicast_Drink(2);
+		Player->HoldBackAutoAttack(1.5f);
 		Player->ForceNetUpdate();
 		return;
 	}
@@ -367,6 +371,37 @@ void UMMOSupplyComponent::Multicast_Drink_Implementation(uint8 Which)
 	const TObjectPtr<UMMOAbilityVisual>* Visual = Visuals && Which < 2 ? Visuals->Visuals.Find(Which == 0 ? EMMOStatus::Regen : EMMOStatus::Insight) : nullptr; // an elixir shows its own statuses
 	if (Effects && Visual) { Effects->PlayCast(*Visual, Player, 1.5f, TEXT("Potion")); }
 	if (PotionSound) { UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(PotionSound), Player->GetActorLocation()); }
+
+	// A cast that is under way keeps the hands; from the saddle and while sitting the arms are free.
+	UMMOAnimInstance* Anim = Player->GetMesh() ? Cast<UMMOAnimInstance>(Player->GetMesh()->GetAnimInstance()) : nullptr;
+	if (!Anim || !DrinkMontage || Player->IsCasting() || Player->IsMMODead() || Anim->IsLooping()) { return; }
+	DropFlask();
+	Anim->PlayBodyMontage(DrinkMontage, false);
+	if (Player->GetWeaponStyle() == EMMOWeaponStyle::Bow || Player->GetWeaponStyle() == EMMOWeaponStyle::Shield) { Player->SetWeaponPutAway(true); } // that arm holds something
+	if (FlaskMesh)
+	{
+		static const FLinearColor Colors[] = { FLinearColor(0.75f, 0.02f, 0.03f), FLinearColor(0.03f, 0.12f, 0.85f), FLinearColor(0.1f, 0.6f, 0.12f) };
+		const FLinearColor Color = Colors[FMath::Min<int32>(Which, 2)];
+		Flask = NewObject<UStaticMeshComponent>(Player);
+		Flask->SetStaticMesh(FlaskMesh);
+		Flask->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Flask->SetCanEverAffectNavigation(false);
+		Flask->SetupAttachment(Player->GetMesh(), TEXT("hand_l"));
+		Flask->SetRelativeTransform(FlaskOffset);
+		Flask->RegisterComponent();
+		Flask->SetOwnerNoSee(Player->GetMesh()->bOwnerNoSee);
+		Flask->SetVisibility(Player->GetMesh()->IsVisible());
+		for (int32 i = 0; i < 3; ++i) { Flask->SetCustomPrimitiveDataFloat(i, Color.Component(i)); }
+	}
+	GetWorld()->GetTimerManager().SetTimer(FlaskTimer, this, &UMMOSupplyComponent::DropFlask, FMath::Max(0.2f, DrinkMontage->GetPlayLength() - 0.12f));
+}
+
+void UMMOSupplyComponent::DropFlask()
+{
+	GetWorld()->GetTimerManager().ClearTimer(FlaskTimer);
+	if (Flask) { Flask->DestroyComponent(); Flask = nullptr; }
+	AMMOPlayerCharacter* Player = GetPlayer();
+	if (Player && !IsEating() && !(Player->GetProfessions() && Player->GetProfessions()->IsWorking())) { Player->SetWeaponPutAway(false); }
 }
 
 void UMMOSupplyComponent::Multicast_Read_Implementation(float Seconds)

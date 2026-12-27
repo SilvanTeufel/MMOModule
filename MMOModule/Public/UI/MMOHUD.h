@@ -6,6 +6,7 @@
 #include "Input/MMOControls.h"
 #include "GameFramework/HUD.h"
 #include "Economy/MMOAuctionTypes.h"
+#include "Characters/MMOAppearance.h"
 #include "MMOHUD.generated.h"
 
 class AMMOPlayerCharacter;
@@ -85,6 +86,12 @@ public:
 	/** The characters of the account: play another one, make a new one. */
 	void ToggleCharacters();
 	bool IsCharactersOpen() const { return bCharactersOpen; }
+	/** The character creator is open. */
+	bool IsCreating() const;
+	/** The figure in it. Positive: closer. */
+	void ZoomFigure(float Steps);
+	const FMMOAppearance& GetPickedLook() const { return PickedLook; }
+	const struct FMMORace* GetPickedRace() const;
 	/** A name is being typed: every key goes to it. */
 	bool IsTyping() const { return Typing != ETyping::Nothing && (Typing == ETyping::Price ? bAuctionOpen : bCharactersOpen); }
 	void OnTyped(const FKey& Key, bool bShift);
@@ -305,8 +312,30 @@ private:
 	int32 PickedClass = -1, PickedRace = 0;
 	/** Above the middle of a unit. */
 	static float TopOf(const AActor& Unit);
-	void DrawRaceChoice(const UMMOClassComponent& Classes, float X, float Y, float W, float H);
-	void DrawClassChoice(const UMMOClassComponent& Classes, float X, float Y, float W, float H);
+
+	// --- Character creator (MMOHUDCreator.cpp) ---
+	void BeginCreator(const AMMOPlayerCharacter& Player);
+	/** True if it was one of its buttons. */
+	bool OnCreatorClick(const FString& What, const FString& Id);
+	void DrawCreator(AMMOPlayerCharacter* Player);
+	void DrawFigure(AMMOPlayerCharacter* Player, float X, float Y, float W, float H);
+	/** The list on the left at X, the explanation on the right at RX. */
+	void DrawRaceStep(const UMMOClassComponent& Classes, float X, float Y, float W, float RX, float RW, float H);
+	void DrawLookStep(float X, float Y, float W, float RX, float RW, float H);
+	void DrawClassStep(const UMMOClassComponent& Classes, float X, float Y, float W, float RX, float RW, float H);
+	void Stepper(const FString& Label, const FString& Field, const FString& Shown, int32 Value, int32 Num, float X, float Y, float W);
+	void Swatches(const FString& Label, const FString& Field, const TArray<FLinearColor>& Colors, int32 Value, float X, float Y, float W);
+	void Slider(const FString& Label, const FString& Field, const FString& Low, const FString& High, int32 Value, float X, float Y, float W);
+	/** Breaks lines. Returns the height. */
+	float Paragraph(const FString& String, float X, float Y, float W, float Size, const FLinearColor& Color, int32 MaxLines);
+	/** 0 race and body, 1 looks, 2 class and name. */
+	int32 CreatorStep = 0;
+	FMMOAppearance PickedLook;
+	/** 0 the whole figure, 1 the face. */
+	float FigureZoom = 0.f, FigureWanted = 0.f;
+	/** What the figure wears to show a class. */
+	const class UMMOClassData* ShowcaseOf = nullptr;
+	TArray<FName> Showcase;
 	/** Deleting asks once more. */
 	FGuid DeleteAsk;
 	int32 ContractPage = 0;
