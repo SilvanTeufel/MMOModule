@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
+#include "Characters/MMOAppearance.h"
 #include "MMORoster.generated.h"
 
 /** One line in the list of characters: enough to choose by, without loading the character itself. */
@@ -20,6 +21,7 @@ struct MMOMODULE_API FMMOCharacterEntry
 	/** Chosen at creation, see UMMOClassComponent::ChooseClass. None in characters from before there was a choice, until they are played again. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName ClassId;
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName RaceId;
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") FMMOAppearance Appearance;
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName MapName;
 	/** UTC. Zero = never. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FDateTime PlayedAt;

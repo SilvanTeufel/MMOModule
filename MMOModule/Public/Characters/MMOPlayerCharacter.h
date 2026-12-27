@@ -10,6 +10,7 @@
 #include "Mass/MMOMovementFragments.h"
 #include "Animation/MMOAnimInstance.h"
 #include "Classes/MMOClassTypes.h"
+#include "Characters/MMOAppearance.h"
 #include "MMOPlayerCharacter.generated.h"
 
 class USpringArmComponent;
@@ -41,6 +42,18 @@ struct FMMOSpellLook
 	UPROPERTY() uint8 Angle = 0; // in steps of two degrees
 	UPROPERTY() uint8 Shots = 1;
 	UPROPERTY() uint8 Pulses = 1;
+};
+
+/** Somebody a mob is angry at. */
+USTRUCT(BlueprintType)
+struct FMMOThreatLine
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") TObjectPtr<class AMMOPlayerCharacter> Player;
+	/** Of the threat of the one who is attacked, in percent. */
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") uint8 Percent = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "MMO") bool bVictim = false;
+	bool operator==(const FMMOThreatLine& Other) const { return Player == Other.Player && Percent == Other.Percent && bVictim == Other.bVictim; }
 };
 
 /** One slot of the action bar as the interface draws it. */
@@ -286,7 +299,8 @@ public:
 
 	// ---- Distant look ------------------------------------------------------------------------
 
-	class UMMOCrowdLook* GetCrowdLook() const { return CrowdLook; }
+	/** That of the chosen body, else CrowdLook. */
+	class UMMOCrowdLook* GetCrowdLook() const;
 
 	/** Client: true hides the skeletal mesh because UMMOCrowdSubsystem draws an instance instead. */
 	void SetCrowdBody(bool bCrowd);
@@ -346,7 +360,19 @@ public:
 	const struct FMMORace* GetRace() const;
 	/** What the race adds of this, for the weapon in the hands. */
 	float GetRaceTrait(enum class EMMORaceTrait Trait) const;
-	/** Of the body, see FMMORace::Scale. */
+	/** Server: what the player chose in the character creator. Whatever does not exist becomes something that does. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Appearance") void SetAppearance(const FMMOAppearance& Wanted);
+	UFUNCTION(BlueprintPure, Category = "MMO|Appearance") const FMMOAppearance& GetAppearance() const { return Appearance; }
+	/** Every machine: puts the body, the hair and the colours on. */
+	void RefreshAppearance();
+
+	/** The owner only: who is on the list of the selected mob, the angriest first. */
+	const TArray<FMMOThreatLine>& GetTargetThreat() const { return TargetThreat; }
+
+	/** Server: the next automatic attack must not cut the movement of the arms short. */
+	void HoldBackAutoAttack(float Seconds = 0.8f);
+
+	/** Of the body, see FMMORace::Scale and FMMOAppearance::Height. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") float GetBodyScale() const;
 	/** From the middle of the pawn up to a place on the body that is so far above it in a human. */
 	float ScaleHeight(float Height) const { const float Half = GetSimpleCollisionHalfHeight(); return (Height + Half) * GetBodyScale() - Half; }
@@ -503,8 +529,6 @@ private:
 	/** Server: cooldowns, mana and the global cooldown. */
 	bool IsReady(int32 Index, float ManaCost, bool bGCD);
 	void PayFor(int32 Index, float ManaCost, float Cooldown, bool bGCD);
-	/** The next automatic attack must not cut the movement of an ability short. */
-	void HoldBackAutoAttack();
 
 	/** Fire the finished cast's effect (server). */
 	void CompleteCast();
@@ -647,6 +671,11 @@ private:
 	/** Number in UMMOClassSet::Races + 1. */
 	UPROPERTY(ReplicatedUsing = OnRep_Race) uint8 Race = 0;
 	UFUNCTION() void OnRep_Race();
+	UPROPERTY(ReplicatedUsing = OnRep_Appearance) FMMOAppearance Appearance;
+	UFUNCTION() void OnRep_Appearance();
+	UPROPERTY(Replicated) TArray<FMMOThreatLine> TargetThreat;
+	float ThreatTimer = 0.f;
+	void UpdateThreat(float DeltaSeconds);
 	/** As the Blueprint has it. */
 	FVector HumanScale = FVector::ZeroVector;
 

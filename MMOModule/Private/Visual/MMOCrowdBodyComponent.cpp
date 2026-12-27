@@ -84,6 +84,21 @@ FVector4f UMMOCrowdBodyComponent::Animate(float DeltaTime, double Now)
 		if (!bSwinging) { AttackStart = GetUnit()->UnitState == UnitData::Attack ? Now : -1.0; }
 		if (AttackStart >= 0.0 && Pace < 60.f) { return Once(Look->Attack, AttackStart); }
 	}
-	const FIntPoint Range = Pace > Look->RunAbove ? Look->Run : Pace > 30.f ? Look->Walk : Look->Idle;
+	const bool bRuns = Pace > Look->RunAbove * (Gait == 2 ? 0.88f : 1.f), bWalks = !bRuns && Pace > (Gait == 1 ? 20.f : 30.f);
+	const float Natural = bRuns ? Look->RunSpeed : bWalks ? Look->WalkSpeed : 0.f;
+	if (Phase < 0.0) { Phase = (GetUniqueID() % 97) * 0.13; }
+	if (Natural > 0.f)
+	{
+		// The feet follow the ground: counted here, because a rate that changes would make the material jump.
+		const FIntPoint Steps = bRuns ? Look->Run : Look->Walk;
+		const double Length = Seconds(Steps), Rate = FMath::Clamp(Pace * float(1.0 / FMath::Max(0.1, GetUnit()->GetMesh()->GetComponentScale().X)) / Natural, 0.5f, 1.8f);
+		Gait = bRuns ? 2 : 1;
+		Phase = FMath::Fmod(Phase + DeltaTime * Rate, Length);
+		// (Now + Offset) * Rate has to be the phase, in every frame anew.
+		const double Offset = Phase - FMath::Fmod(Now, Length);
+		return FVector4f(float(Offset < 0.0 ? Offset + Length : Offset), 1.f, float(Steps.X), float(Steps.Y));
+	}
+	Gait = 0;
+	const FIntPoint Range = bRuns ? Look->Run : bWalks ? Look->Walk : Look->Idle;
 	return FVector4f((GetUniqueID() % 97) * 0.13f, 1.f, float(Range.X), float(Range.Y)); // the offset keeps a crowd from marching in step
 }

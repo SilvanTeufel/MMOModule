@@ -33,6 +33,8 @@ namespace MMOHUDText
 		case EMMOEquipSlot::Ring1:
 		case EMMOEquipSlot::Ring2:    return Say(NSLOCTEXT("MMOHUD", "Ring", "Ring"));
 		case EMMOEquipSlot::Belt:     return Say(NSLOCTEXT("MMOHUD", "Belt", "Belt"));
+		case EMMOEquipSlot::Legs:     return Say(NSLOCTEXT("MMOHUD", "Legs", "Legs"));
+		case EMMOEquipSlot::Feet:     return Say(NSLOCTEXT("MMOHUD", "Boots", "Boots"));
 		case EMMOEquipSlot::Weapon:   return Say(NSLOCTEXT("MMOHUD", "Weapon", "Weapon"));
 		default:                      return FString();
 		}

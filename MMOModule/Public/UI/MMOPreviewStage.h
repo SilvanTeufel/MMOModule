@@ -3,10 +3,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Characters/MMOAppearance.h"
 #include "GameFramework/Actor.h"
 #include "MMOPreviewStage.generated.h"
 
 class AMMOPlayerCharacter;
+class UMMOInventoryComponent;
 class USceneCaptureComponent2D;
 class USkeletalMeshComponent;
 class UTextureRenderTarget2D;
@@ -25,6 +27,8 @@ public:
 
 	/** Dress like Player and take a picture. */
 	void Show(const AMMOPlayerCharacter& Player);
+	/** Somebody who does not exist yet, in these things. Zoom: 0 the whole figure, 1 the face. The items come from Player. */
+	void ShowPerson(const AMMOPlayerCharacter& Player, const struct FMMOAppearance& Look, const struct FMMORace* Race, const TArray<FName>& Things, float Zoom);
 	void Turn(float Degrees) { Yaw += Degrees; }
 
 	UTextureRenderTarget2D* GetPicture() const { return Picture; }
@@ -36,7 +40,16 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<USceneCaptureComponent2D> Camera;
 	UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> Picture;
 	UPROPERTY(Transient) TArray<TObjectPtr<USceneComponent>> Pieces;
+	/** False: there has just been a picture. */
+	bool Begin(const AMMOPlayerCharacter& Player);
+	void Wear(const UMMOInventoryComponent& Gear, const TArray<FName>& Things);
+	void Aim(float Size, float Zoom);
 	TArray<FName> Worn;
-	float Yaw = 18.f;
+	/** What has been put on last, to do it only once. */
+	FMMOAppearance Person;
+	const FMMORace* Folk = nullptr;
+	bool bHairHidden = false;
+	UPROPERTY(Transient) TObjectPtr<class UAnimSequence> Playing;
+	float Yaw = -14.f;
 	double LastPicture = 0.0;
 };

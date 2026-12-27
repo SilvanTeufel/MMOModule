@@ -29,7 +29,7 @@ class MMOMODULE_API UMMOCrowdSubsystem : public UTickableWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 NumCustomData = 12;
+	static constexpr int32 NumCustomData = 24;
 
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;

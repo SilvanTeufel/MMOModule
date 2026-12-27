@@ -144,6 +144,8 @@ namespace
 			if (Item.EquipSound == EMMOEquipSound::Tech) { return EMMOIcon::PowerArmor; }
 			return bHeavy ? EMMOIcon::Plate : EMMOIcon::Jerkin;
 		case EMMOEquipSlot::Gloves:   return bHeavy ? EMMOIcon::Gauntlet : EMMOIcon::Glove;
+		case EMMOEquipSlot::Legs:     return EMMOIcon::Trousers;
+		case EMMOEquipSlot::Feet:     return EMMOIcon::Boot;
 		case EMMOEquipSlot::Necklace: return EMMOIcon::Necklace;
 		case EMMOEquipSlot::Belt:     return Item.ExtraBagSlots > 4 ? EMMOIcon::PouchBelt : EMMOIcon::Belt;
 		case EMMOEquipSlot::Weapon:

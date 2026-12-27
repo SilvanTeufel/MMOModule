@@ -9,7 +9,7 @@ enum class EMMOIcon : uint8
 {
 	Cap, Helm, Hood, HornedHelm, Jerkin, Plate, Glove, Gauntlet,
 	Necklace, Ring, Belt, PouchBelt, Sword, Staff, Bow, Gun,
-	Fist, Pelt, Badge, Potion, Coin, Bag, Scroll, Star,
+	Fist, Trousers, Badge, Potion, Coin, Bag, Scroll, Star,
 	Trophy, Shield, Gear, Bolt, Slash, Shockwave, Heal, HeavyShot,
 	Lock, Close, Plus, Minus, Check, Arrow, Skull, Horse,
 	Heart, Drop, Exclamation, Trade, Duel, Party, Eye, Target,

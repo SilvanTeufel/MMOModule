@@ -254,6 +254,16 @@ struct MMOMODULE_API FMMORace
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") TArray<FMMORacePassive> Passives;
 	/** On the first bar, behind the spells of the class. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race") TArray<FMMOSpell> Spells;
+
+	/** Morph target of the bodies in UMMOAppearanceSet: ears, nose, chin. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race|Look") FName Morph;
+	/** Small folk have a larger head for their size. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race|Look", meta = (ClampMin = "0.8", ClampMax = "1.6")) float HeadSize = 1.f;
+	/** Added to the build everybody chooses, 1 = from usual to heavy. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race|Look", meta = (ClampMin = "-1", ClampMax = "1.5")) float Stout = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race|Look") bool bHorns = false;
+	/** Colours of the skin. Empty = those of everybody. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Race|Look") TArray<FLinearColor> Skins;
 };
 
 /** All classes and races of a game. */
