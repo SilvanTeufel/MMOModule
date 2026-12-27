@@ -17,6 +17,7 @@
 #include "Status/MMOStatusComponent.h"
 #include "UI/MMOIcons.h"
 #include "Visual/MMOEffects.h"
+#include "Visual/MMOSoundSet.h"
 
 #define LOCTEXT_NAMESPACE "MMOSupplies"
 
@@ -286,7 +287,7 @@ void UMMOSupplyComponent::OnRep_Meal()
 	}
 	if (USoundBase* Sound = Item.Consumable.Kind == EMMOConsumableKind::Drink ? DrinkSound : EatSound)
 	{
-		MealSound = UGameplayStatics::SpawnSoundAttached(Sound, Player->GetRootComponent());
+		MealSound = UGameplayStatics::SpawnSoundAttached(UMMOSoundSet::Pick(Sound), Player->GetRootComponent());
 	}
 }
 
@@ -298,7 +299,7 @@ void UMMOSupplyComponent::Multicast_Drink_Implementation(uint8 Which)
 	const UMMOStatusVisuals* Visuals = Player->GetStatus() ? Player->GetStatus()->GetVisuals() : nullptr;
 	const TObjectPtr<UMMOAbilityVisual>* Visual = Visuals && Which < 2 ? Visuals->Visuals.Find(Which == 0 ? EMMOStatus::Regen : EMMOStatus::Insight) : nullptr; // an elixir shows its own statuses
 	if (Effects && Visual) { Effects->PlayCast(*Visual, Player, 1.5f, TEXT("Potion")); }
-	if (PotionSound) { UGameplayStatics::PlaySoundAtLocation(this, PotionSound, Player->GetActorLocation()); }
+	if (PotionSound) { UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(PotionSound), Player->GetActorLocation()); }
 }
 
 #undef LOCTEXT_NAMESPACE

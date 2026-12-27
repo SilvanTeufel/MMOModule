@@ -115,6 +115,14 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Players")
 	bool bTryOutSets = true;
 
+	/** For trying things out: every account finds a character of each class on its list. Whatever is deleted there stays away. */
+	UPROPERTY(config, EditAnywhere, Category = "Players")
+	bool bCharacterPerClass = true;
+
+	/** Two letters. The language of the interface until a player picks another one in the menu. Empty = that of the system. */
+	UPROPERTY(config, EditAnywhere, Category = "Players")
+	FString DefaultLanguage = TEXT("en");
+
 	// ---- Professions and auction house -------------------------------------------------------
 
 	/** Class of AMMOResourceNode that lists the trees of the scenery and takes their place when one is felled. */
@@ -253,6 +261,10 @@ public:
 	/** What putting on equipment sounds like. */
 	UPROPERTY(config, EditAnywhere, Category = "Sound", meta = (AllowedClasses = "/Script/MMOModule.MMOEquipSounds"))
 	TSoftObjectPtr<class UMMOEquipSounds> EquipSounds = TSoftObjectPtr<class UMMOEquipSounds>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Audio/DA_MMO_EquipSounds.DA_MMO_EquipSounds")));
+
+	/** Recordings in place of the simple sounds, several takes for each. Missing or empty = the simple ones. */
+	UPROPERTY(config, EditAnywhere, Category = "Sound")
+	TSoftObjectPtr<class UMMOSoundSet> SoundSet = TSoftObjectPtr<class UMMOSoundSet>(FSoftObjectPath(TEXT("/MMOModule/MMOModule/Audio/ElevenLabs/DA_MMO_SoundSet.DA_MMO_SoundSet")));
 
 	// ---- VR -------------------------------------------------------------------------------
 

@@ -16,6 +16,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Professions/MMOResourceNode.h"
 #include "Store/MMOVendor.h"
+#include "Visual/MMOSoundSet.h"
 
 #define LOCTEXT_NAMESPACE "MMOProfessions"
 
@@ -368,7 +369,7 @@ void UMMOProfessionComponent::TickComponent(float DeltaTime, ELevelTick TickType
 			StrikesShown = Due;
 			if (Work.Node) { Work.Node->ShowStrike(Player->GetActorLocation()); }
 			const TObjectPtr<USoundBase>* Sound = StrikeSounds.Find(Work.Kind);
-			if (Sound && *Sound) { UGameplayStatics::PlaySoundAtLocation(this, *Sound, Player->GetActorLocation() + Player->GetActorForwardVector() * 80.0, 1.f, FMath::FRandRange(0.92f, 1.08f)); }
+			if (Sound && *Sound) { UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(*Sound), Player->GetActorLocation() + Player->GetActorForwardVector() * 80.0, 1.f, FMath::FRandRange(0.92f, 1.08f)); }
 		}
 	}
 
@@ -392,7 +393,7 @@ void UMMOProfessionComponent::OnRep_Work()
 	StrikesShown = 0;
 	AMMOPlayerCharacter* Player = GetPlayer();
 	if (!Player || GetNetMode() == NM_DedicatedServer) { return; }
-	if (!IsWorking() && Shown != EMMOWork::None && Shown != EMMOWork::Chop && Player->IsLocallyControlled() && DoneSound && Now() >= ShownEnd - 0.3f) { UGameplayStatics::PlaySound2D(this, DoneSound, 0.6f); }
+	if (!IsWorking() && Shown != EMMOWork::None && Shown != EMMOWork::Chop && Player->IsLocallyControlled() && DoneSound && Now() >= ShownEnd - 0.3f) { UGameplayStatics::PlaySound2D(this, UMMOSoundSet::Pick(DoneSound), 0.6f); }
 	ShownEnd = Work.End; // broken off before that: no sound of success
 	if (Shown == Work.Kind) { return; }
 	Shown = Work.Kind;

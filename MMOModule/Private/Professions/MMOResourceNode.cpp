@@ -15,6 +15,7 @@
 #include "Settings/MMOModuleSettings.h"
 #include "TimerManager.h"
 #include "World/MMOItemPickup.h"
+#include "Visual/MMOSoundSet.h"
 
 namespace
 {
@@ -239,7 +240,7 @@ void AMMOResourceNode::OnRep_Gone()
 	Angle = 0.f;
 	Speed = 4.f;
 	Grown = bGone ? 0.f : 0.02f;
-	if (bFalling && FallSound) { UGameplayStatics::PlaySoundAtLocation(this, FallSound, GetActorLocation() + FVector(0.0, 0.0, 200.0)); }
+	if (bFalling && FallSound) { UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(FallSound), GetActorLocation() + FVector(0.0, 0.0, 200.0)); }
 	Refresh();
 }
 
@@ -301,7 +302,7 @@ void AMMOResourceNode::Tick(float DeltaSeconds)
 			if (Angle >= Ground)
 			{
 				Angle = Ground;
-				if (!bCrashed && CrashSound) { UGameplayStatics::PlaySoundAtLocation(this, CrashSound, GetActorLocation() + FRotator(0.f, FallYaw, 0.f).Vector() * 300.0); }
+				if (!bCrashed && CrashSound) { UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(CrashSound), GetActorLocation() + FRotator(0.f, FallYaw, 0.f).Vector() * 300.0); }
 				bCrashed = true;
 				Speed = Speed > 25.f ? -0.16f * Speed : 0.f; // bounces once or twice
 			}

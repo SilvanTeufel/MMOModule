@@ -4,6 +4,7 @@
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
+#include "Visual/MMOSoundSet.h"
 
 AMMOPortal::AMMOPortal()
 {
@@ -34,7 +35,7 @@ void AMMOPortal::BeginPlay()
 {
 	Super::BeginPlay();
 	SetNetAddressable(); // for the interact request of a client
-	if (HumSound && GetNetMode() != NM_DedicatedServer) { Hum->SetSound(HumSound); Hum->Play(); }
+	if (HumSound && GetNetMode() != NM_DedicatedServer) { Hum->SetSound(UMMOSoundSet::Pick(HumSound)); Hum->Play(); }
 }
 
 AMMOPortal* AMMOPortal::FindNear(const AActor& Who, EMMOPortalKind Kind, float Slack)

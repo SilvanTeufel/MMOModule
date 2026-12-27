@@ -18,6 +18,7 @@
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Sound/SoundBase.h"
+#include "Visual/MMOSoundSet.h"
 
 namespace
 {
@@ -305,7 +306,11 @@ void UMMOEffectSubsystem::Show(FLive& Item)
 	if (Layer.LightIntensity > 0.f)
 	{
 		UPointLightComponent* Light = Take(FreeLights, [](UPointLightComponent& C) { C.SetMobility(EComponentMobility::Movable); C.SetCastShadows(false); });
-		Light->SetLightColor(Layer.Color.GetClamped());
+		// The glow of a fire is no coloured lamp: paler than the flames, and without a shine on the floor, which would show as a hard disc.
+		const FLinearColor Glow = Layer.Color.GetClamped();
+		Light->SetLightColor(FMath::Lerp(Glow, FLinearColor(1.f, 0.9f, 0.8f) * Glow.GetMax(), 0.4f));
+		Light->SetSpecularScale(0.f);
+		Light->SetSourceRadius(30.f);
 		Light->SetAttenuationRadius(Layer.LightRadius);
 		Item.Light = Light;
 	}
@@ -326,7 +331,12 @@ void UMMOEffectSubsystem::Show(FLive& Item)
 		}
 	}
 	if (Layer.Shake > 0.f) { UMMOCameraShake::Hit(*GetWorld(), At.GetLocation(), Layer.Shake); }
-	if (Layer.Sound) { UGameplayStatics::PlaySoundAtLocation(this, Layer.Sound, At.GetLocation()); }
+	if (Layer.Sound)
+	{
+		float Pitch = 1.f;
+		USoundBase* Heard = UMMOSoundSet::Pick(Layer.Sound, &Pitch);
+		UGameplayStatics::PlaySoundAtLocation(this, Heard, At.GetLocation(), 1.f, Pitch);
+	}
 }
 
 void UMMOEffectSubsystem::Hide(FLive& Item)
