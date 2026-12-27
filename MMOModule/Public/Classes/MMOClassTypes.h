@@ -99,11 +99,13 @@ struct MMOMODULE_API FMMOSpell
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bCleanses = false;
 
 	/**
-	 * More than 0: the first use costs the mana and calls up so many missiles, which circle the caster. The next one is
-	 * free, fires them at the selected enemy or straight ahead, and starts the cooldown. See UMMOOrbComponent. The visual
-	 * needs a Flight layer; its cast montages are played when the missiles leave.
+	 * More than 0: the first use takes the cast time and the mana and calls up so many missiles, which circle the caster.
+	 * Every further use is free and fires one of them at the selected enemy or straight ahead; the last one starts the
+	 * cooldown. See UMMOOrbComponent. The visual needs a Flight layer.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect", meta = (ClampMin = "0", ClampMax = "12")) int32 Orbs = 0;
+	/** They take the colour of the subclass. Such a visual has the gesture of the shot in its cast montages. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Effect") bool bOrbsInBranchColor = false;
 
 	/** From the release until the blow lands or the missile leaves the hand. The montages are made for it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Timing", meta = (Units = "s")) float HitDelay = 0.2f;
@@ -128,7 +130,9 @@ enum class EMMOTalentEffect : uint8
 	/** A part added per rank. */
 	LifeSteal, Execute, Behind,
 	/** Adds a status to what the spell does, or makes it stronger if it is there already. PerRank is its magnitude. */
-	AddStatus, AddSelfStatus
+	AddStatus, AddSelfStatus,
+	/** Missiles more per rank, for spells with Orbs. */
+	Orbs
 };
 
 USTRUCT(BlueprintType)
@@ -147,7 +151,7 @@ struct MMOMODULE_API FMMOClassTalent
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent", meta = (ClampMin = "1", ClampMax = "9")) int32 MaxRank = 3;
 	/** For AddStatus and AddSelfStatus. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent") FMMOStatusApply Status;
-	/** So many points must be spent in the branch before. */
+	/** So many points must be spent in the branch before. Talents with the same number stand side by side, to choose from. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent") int32 NeedsPoints = 0;
 };
 
@@ -166,7 +170,7 @@ struct MMOMODULE_API FMMOClassBranch
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Branch") TArray<FMMOSpell> Buffs;
 };
 
-/** A class: five spells and three subclasses. Which one a player has depends on the weapon in the hands. */
+/** A class: five spells and three subclasses. It is chosen when a character is created. */
 UCLASS(BlueprintType)
 class MMOMODULE_API UMMOClassData : public UPrimaryDataAsset
 {

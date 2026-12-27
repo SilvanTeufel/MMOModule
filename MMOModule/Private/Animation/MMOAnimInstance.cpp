@@ -208,10 +208,12 @@ private:
 		FCSPose<FCompactPose> Whole;
 		Whole.InitPose(Pose);
 		FTransform Knee[2], Foot[2];
+		FVector Thigh[2];
 		FCompactPoseBoneIndex Bone[2][3] = { { Hips, Hips, Hips }, { Hips, Hips, Hips } };
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			for (int32 i = 0; i < 3; ++i) { Bone[Side][i] = FindBone(Bones, Legs[Side][i]); if (Bone[Side][i].GetInt() == INDEX_NONE) { return; } }
+			Thigh[Side] = Whole.GetComponentSpaceTransform(Bone[Side][0]).GetLocation();
 			Knee[Side] = Whole.GetComponentSpaceTransform(Bone[Side][1]);
 			Foot[Side] = Whole.GetComponentSpaceTransform(Bone[Side][2]);
 		}
@@ -222,7 +224,9 @@ private:
 		const FQuat Half = Around(0.25f * (FootYaw[0] + FootYaw[1]));
 		const FTransform SpineIn = Back.GetRelativeTransform(Hip);
 		Hip.SetRotation(Half * Hip.GetRotation());
-		Hip.AddToTranslation(FVector(0.0, 0.0, -0.12 * (FootLift[0] + FootLift[1]) - 0.02 * FMath::Abs(FootYaw[0] - FootYaw[1])));
+		// The weight goes over to the leg that stands, and the knees give a little.
+		const FVector Across = (Foot[1].GetLocation() - Foot[0].GetLocation()).GetSafeNormal2D();
+		Hip.AddToTranslation(Across * (0.35 * (FootLift[0] - FootLift[1])) + FVector(0.0, 0.0, -0.9 - 0.14 * (FootLift[0] + FootLift[1])));
 		FTransform NewBack = SpineIn * Hip;
 		NewBack.SetRotation(Back.GetRotation());
 		Changed.Add(FBoneTransform(Hips, Hip));
@@ -232,11 +236,15 @@ private:
 		{
 			const FQuat Turn = Around(FootYaw[Side]);
 			const FVector Goal = Turn.RotateVector(Foot[Side].GetLocation()) + FVector(0.0, 0.0, FootLift[Side]);
-			const FVector Ahead = Turn.RotateVector(FVector::YAxisVector);
 			// Off the ground the toes hang down a little.
-			const FQuat Toes(Turn.RotateVector(FVector::XAxisVector), FMath::DegreesToRadians(-1.6 * FootLift[Side]));
+			const FQuat Toes(Turn.RotateVector(FVector::XAxisVector), FMath::DegreesToRadians(-2.2 * FootLift[Side]));
 			FTransform A = Whole.GetComponentSpaceTransform(Bone[Side][0]), B = Whole.GetComponentSpaceTransform(Bone[Side][1]), C = Whole.GetComponentSpaceTransform(Bone[Side][2]);
-			AnimationCore::SolveTwoBoneIK(A, B, C, Turn.RotateVector(Knee[Side].GetLocation()) + Ahead * 40.0, Goal, false, 1.0, 1.02);
+			// The knee keeps the side it bends to in the pose and turns between the hips and the toes. Anything else knocks the knees together or bows the legs.
+			const FVector Line = (Foot[Side].GetLocation() - Thigh[Side]).GetSafeNormal();
+			FVector Bend = FVector::VectorPlaneProject(Knee[Side].GetLocation() - Thigh[Side], Line);
+			Bend = Bend.GetSafeNormal() * FMath::Min(1.0, Bend.Size() / 6.0) + FVector::YAxisVector * 0.35; // a straight leg bends forwards
+			Bend = Around(0.3f * FootYaw[Side] + 0.125f * (FootYaw[0] + FootYaw[1])).RotateVector(Bend);
+			AnimationCore::SolveTwoBoneIK(A, B, C, (A.GetLocation() + Goal) * 0.5 + Bend.GetSafeNormal() * 80.0, Goal, false, 1.0, 1.02);
 			C.SetRotation((Toes * Turn * Foot[Side].GetRotation()).GetNormalized());
 			Changed.Reset();
 			Changed.Add(FBoneTransform(Bone[Side][0], A));
@@ -415,14 +423,16 @@ void UMMOAnimInstance::UpdateFeet(float Yaw, bool bStands, float DeltaSeconds)
 	}
 	TurnSpeed = FMath::FInterpTo(TurnSpeed, Turned / DeltaSeconds, DeltaSeconds, 14.f);
 	StillSeconds = FMath::Abs(TurnSpeed) < 12.f ? StillSeconds + DeltaSeconds : 0.f;
-	const float StepSeconds = FMath::Clamp(0.31f - 0.0004f * FMath::Abs(TurnSpeed), 0.14f, 0.31f);
-	for (int32 i = 0; i < 2; ++i) { if (i != Stepping) { Feet[i].Yaw = FMath::Clamp(Feet[i].Yaw - Turned, -58.f, 58.f); Feet[i].Lift = 0.f; } }
+	const float StepSeconds = FMath::Clamp(0.28f - 0.0006f * FMath::Abs(TurnSpeed), 0.13f, 0.28f);
+	// So far a leg turns in its hip without looking odd: little inwards, more outwards. Beyond that the sole gives way and turns along.
+	auto Within = [](int32 Side, float Degrees) { return Side == 0 ? FMath::Clamp(Degrees, -FootOut, FootIn) : FMath::Clamp(Degrees, -FootIn, FootOut); };
+	for (int32 i = 0; i < 2; ++i) { if (i != Stepping) { Feet[i].Yaw = Within(i, Feet[i].Yaw - Turned); Feet[i].Lift = 0.f; } }
 	if (Stepping == INDEX_NONE)
 	{
 		const float Left = FMath::Abs(Feet[0].Yaw), Right = FMath::Abs(Feet[1].Yaw);
 		// The foot on the side of the turn goes first, so that the legs open instead of crossing. Afterwards the one that is further behind.
 		const int32 Next = FMath::Abs(Left - Right) < 4.f ? (TurnSpeed > 0.f ? 1 : 0) : Left > Right ? 0 : 1;
-		if (FMath::Abs(Feet[Next].Yaw) > (StillSeconds > 0.12f ? 4.f : 11.f))
+		if (FMath::Abs(Feet[Next].Yaw) > (StillSeconds > 0.12f ? 4.f : 8.f))
 		{
 			Stepping = Next;
 			StepAlpha = 0.f;
@@ -435,10 +445,10 @@ void UMMOAnimInstance::UpdateFeet(float Yaw, bool bStands, float DeltaSeconds)
 		FFoot& Foot = Feet[Stepping];
 		StepAlpha = FMath::Min(1.f, StepAlpha + DeltaSeconds / StepSeconds);
 		// It lands as far ahead as it will be behind at its next step.
-		const float Goal = FMath::Clamp(0.6f * TurnSpeed * StepSeconds, -42.f, 42.f);
+		const float Goal = Within(Stepping, 0.6f * TurnSpeed * StepSeconds);
 		StepGoal = StepAlpha <= DeltaSeconds / StepSeconds ? Goal : FMath::FInterpTo(StepGoal, Goal, DeltaSeconds, 12.f);
 		Foot.Yaw = FMath::Lerp(Foot.From, StepGoal, FMath::SmoothStep(0.f, 1.f, StepAlpha));
-		Foot.Lift = FMath::Sin(UE_PI * StepAlpha) * FMath::Clamp(3.f + 0.1f * FMath::Abs(StepGoal - Foot.From), 3.f, 11.f);
+		Foot.Lift = FMath::Sin(UE_PI * StepAlpha) * FMath::Clamp(2.f + 0.12f * FMath::Abs(StepGoal - Foot.From), 2.f, 6.5f);
 		if (StepAlpha >= 1.f) { Foot.Lift = 0.f; Stepping = INDEX_NONE; }
 	}
 }

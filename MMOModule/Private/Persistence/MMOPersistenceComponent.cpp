@@ -469,6 +469,8 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 		GiveStartPotions();
 	}
 
+	if (!IsSwitchedOff() && Character && Character->GetClasses()) { Character->GetClasses()->SettleClass(); }
+
 	const FMMOCharacterEntry* Entry = Roster.Find(CharacterId);
 	FString Name = Entry && !Entry->Name.IsEmpty() ? Entry->Name : State.CharacterName;
 	const APlayerState* Known = Character ? Character->GetPlayerState() : nullptr;
@@ -477,7 +479,7 @@ void UMMOPersistenceComponent::HandleLoaded(bool bSuccess, const FMMOCharacterSt
 	ShowName(Name);
 	bLoaded = true; // even on "no save": the character is now the authoritative baseline to persist
 
-	if (bKeyResolved && ShouldPersist()) { UpdateRoster(true); }
+	if (bKeyResolved && ShouldPersist()) { UpdateRoster(true); OfferClasses(); }
 
 	// Start autosaving now that we have a safe baseline (never before load, or we'd clobber the save).
 	if (AutosaveIntervalSeconds > 0.f && GetWorld())
@@ -574,6 +576,28 @@ void UMMOPersistenceComponent::UpdateRoster(bool bWrite)
 		Account.CharacterId = AccountGuid;
 		Provider->SaveRoster(Account, Roster);
 	}
+}
+
+void UMMOPersistenceComponent::OfferClasses()
+{
+	const UMMOClassComponent* Classes = Character ? Character->GetClasses() : nullptr;
+	if (!UMMOModuleSettings::Get()->bCharacterPerClass || Roster.bOffered || bGivenCharacter || !bRosterKnown || !Classes) { return; }
+	const TArray<FMMORace>& Races = Classes->ClassSet ? Classes->ClassSet->Races : TArray<FMMORace>();
+	Roster.bOffered = true; // whoever deletes one does not want it back
+	for (int32 i = 0; i < Classes->NumClasses() && Roster.Characters.Num() < FMMORoster::MaxCharacters; ++i)
+	{
+		const UMMOClassData* Data = Classes->GetClassData(i);
+		if (!Data || Roster.Characters.ContainsByPredicate([Data](const FMMOCharacterEntry& One) { return One.ClassId == Data->Id; })) { continue; }
+		FMMOCharacterEntry Entry;
+		Entry.Id = FGuid::NewGuid();
+		do { Entry.Name = FMMORoster::SuggestName(); } while (Roster.IsNameTaken(Entry.Name));
+		Entry.ClassId = Data->Id;
+		Entry.ClassIndex = i;
+		Entry.RaceId = Races.Num() ? Races[i % Races.Num()].Id : FName();
+		Entry.MapName = MapOf(this);
+		Roster.Characters.Add(Entry);
+	}
+	UpdateRoster(true);
 }
 
 FText UMMOPersistenceComponent::WhyStay() const

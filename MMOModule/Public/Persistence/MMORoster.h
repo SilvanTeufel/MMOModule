@@ -17,11 +17,11 @@ struct MMOMODULE_API FMMOCharacterEntry
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") int32 Level = 1;
 	/** Index of the class, -1 = none. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") int32 ClassIndex = INDEX_NONE;
-	/** Chosen at creation, see UMMOClassComponent::ChooseClass. None in characters from before there was a choice. */
+	/** Chosen at creation, see UMMOClassComponent::ChooseClass. None in characters from before there was a choice, until they are played again. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName ClassId;
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName RaceId;
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FName MapName;
-	/** UTC. */
+	/** UTC. Zero = never. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FDateTime PlayedAt;
 };
 
@@ -31,11 +31,13 @@ struct MMOMODULE_API FMMORoster
 {
 	GENERATED_BODY()
 
-	static constexpr int32 MaxCharacters = 8;
+	static constexpr int32 MaxCharacters = 10;
 
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") TArray<FMMOCharacterEntry> Characters;
 	/** The one that comes into the world at the next login. */
 	UPROPERTY(BlueprintReadOnly, Category = "MMO") FGuid Chosen;
+	/** A character of every class has been put on the list, see UMMOModuleSettings::bCharacterPerClass. */
+	UPROPERTY() bool bOffered = false;
 
 	FMMOCharacterEntry* Find(const FGuid& Id) { return Characters.FindByPredicate([&Id](const FMMOCharacterEntry& One) { return One.Id == Id; }); }
 	const FMMOCharacterEntry* Find(const FGuid& Id) const { return const_cast<FMMORoster*>(this)->Find(Id); }

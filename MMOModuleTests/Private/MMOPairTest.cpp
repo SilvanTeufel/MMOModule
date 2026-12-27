@@ -115,7 +115,7 @@ namespace MMOPairTest
 		{
 			UMMOInventoryComponent* Bag = P[0]->GetInventory();
 			constexpr int32 Slot = 5;
-			if (GMark == 0) { GMark = 1; Bag->EquipItem(Bag->GetItemDef("staff_oak")); return false; }
+			if (GMark == 0) { GMark = 1; P[0]->GetClasses()->ChooseClass("Mage"); Bag->EquipItem(Bag->GetItemDef("staff_oak")); return false; }
 			if (GMark == 1 && GTime > 3.f)
 			{
 				GMark = 2;
@@ -128,8 +128,10 @@ namespace MMOPairTest
 				GNote = FString::Printf(TEXT("herbeigerufen %d"), P[0]->GetOrbs()->GetCount());
 			}
 			// Long enough for MMO.Test.Watch to see them on both clients.
-			if (GMark == 2 && GTime > 10.f) { GMark = 3; GNote += FString::Printf(TEXT(", nach 7 s %d"), P[0]->GetOrbs()->GetCount()); P[0]->MMO_DebugActivateSlot(Slot); }
-			return GMark == 3 && GTime > 14.f && P[0]->GetOrbs()->GetCount() == 0 && GNote.EndsWith(TEXT("nach 7 s 5"));
+			if (GMark == 2 && GTime > 10.f) { GMark = 3; GNote += FString::Printf(TEXT(", nach 7 s %d"), P[0]->GetOrbs()->GetCount()); }
+			// One every second.
+			if (GMark >= 3 && GMark < 6 && GTime > 7.f + GMark) { ++GMark; P[0]->MMO_DebugActivateSlot(Slot); GNote += FString::Printf(TEXT(" %d"), P[0]->GetOrbs()->GetCount()); }
+			return GMark == 6 && GTime > 15.f && GNote.EndsWith(TEXT("nach 7 s 3 2 1 0"));
 		});
 		Add(TEXT("Arena 1 gegen 1 mit Wertung"), 60.f, []()
 		{

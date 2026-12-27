@@ -287,6 +287,7 @@ TArray<FText> MMOSpells::Describe(const AMMOPlayerCharacter& Caster, const FMMOS
 		if (Spell.Pulses > 1) { Line = FText::Format(LOCTEXT("Times", "{0}, {1} times"), Line, Spell.Pulses); }
 		Lines.Add(Line);
 	}
+	if (Spell.Orbs > 0) { Lines.Add(LOCTEXT("OrbsLine", "Every further use fires one")); }
 	if (Spell.Radius > 0.f) { Lines.Add(FText::Format(LOCTEXT("RadiusLine", "Radius {0} m"), Meters(Spell.Radius))); }
 	if (Spell.Shape == EMMOSpellShape::Cone || Spell.Shape == EMMOSpellShape::Chain) { Lines.Add(FText::Format(LOCTEXT("TargetsLine", "Up to {0} targets"), Spell.MaxTargets)); }
 	if (Spell.Range > 0.f && Spell.Shape != EMMOSpellShape::AroundCaster && Spell.Shape != EMMOSpellShape::Self && Spell.Shape != EMMOSpellShape::FriendsAround)

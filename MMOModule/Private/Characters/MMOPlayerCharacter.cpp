@@ -65,6 +65,7 @@
 #include "Visual/MMOCrowdLook.h"
 #include "Visual/MMOEffects.h"
 #include "UI/MMOHUD.h"
+#include "World/MMORespawnPoint.h"
 #include "Mass/MassWeaponFragment.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Engine/ActorChannel.h"
@@ -1062,18 +1063,19 @@ void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
 	if (!Spell) { return; }
 	if (Spell->Orbs > 0)
 	{
-		const bool bFire = Orbs->Num(Class, Slot) > 0;
-		if (Orbs->IsFiring() || !IsReady(Index, bFire ? 0.f : Spell->ManaCost, true)) { return; }
-		if (!bFire)
+		const int32 Left = Orbs->Num(Class, Slot);
+		if (!IsReady(Index, Left > 0 ? 0.f : Spell->ManaCost, Left == 0)) { return; }
+		if (Left == 0)
 		{
-			PayFor(Index, Spell->ManaCost, 0.f, true);
-			Orbs->Conjure(Class, Slot, *Spell);
+			PayFor(Index, Spell->ManaCost, Orbs->Interval, true);
+			if (Spell->CastTime <= 0.f) { Orbs->Conjure(Class, Slot, *Spell); }
+			else { BeginCast(Class, Slot, Spell->CastTime); }
 			return;
 		}
 		AActor* Target = CurrentTarget && UMMOGameplayAbility::IsHostile(this, CurrentTarget) ? CurrentTarget.Get() : nullptr;
 		if (Target && !UMMOGameplayAbility::IsInRange(this, Target, Spell->Range)) { Client_Notice(NSLOCTEXT("MMO", "TooFar", "Target is too far away")); } // they fly towards it
-		PayFor(Index, 0.f, Spell->Cooldown, true);
-		Orbs->Fire(Target);
+		PayFor(Index, 0.f, Left > 1 ? Orbs->Interval : Spell->Cooldown, false);
+		Orbs->Fire(Class, Slot, Target);
 		HoldBackAutoAttack();
 		return;
 	}
@@ -1091,12 +1093,17 @@ void AMMOPlayerCharacter::ActivateSpell(int32 Class, int32 Slot)
 		MMOSpells::Release(*this, Class, Slot, FMMOSpell(*Spell), CurrentTarget);
 		return;
 	}
+	BeginCast(Class, Slot, Spell->CastTime);
+}
+
+void AMMOPlayerCharacter::BeginCast(int32 Class, int32 Slot, float Seconds)
+{
 	ActiveCastSlot = Slot;
 	ActiveCastClass = Class;
 	CastTarget = CurrentTarget;
 	CastStartTime = GetSyncedTimeSeconds();
-	CastEndTime = CastStartTime + Spell->CastTime;
-	Multicast_Spell(uint8(Class), uint8(Slot), EMMOAbilityEvent::Cast, {}, GetActorLocation(), Spell->CastTime, FMMOSpellLook());
+	CastEndTime = CastStartTime + Seconds;
+	Multicast_Spell(uint8(Class), uint8(Slot), EMMOAbilityEvent::Cast, {}, GetActorLocation(), Seconds, FMMOSpellLook());
 }
 
 void AMMOPlayerCharacter::CompleteCast()
@@ -1115,7 +1122,8 @@ void AMMOPlayerCharacter::CompleteCast()
 	{
 		const FMMOSpell* Spell = Classes->GetSpell(ActiveCastClass, Slot);
 		FText Why;
-		if (Spell && MMOSpells::CanUse(*this, *Spell, CastTarget.Get(), Why))
+		if (Spell && Spell->Orbs > 0) { Orbs->Conjure(ActiveCastClass, Slot, *Spell); }
+		else if (Spell && MMOSpells::CanUse(*this, *Spell, CastTarget.Get(), Why))
 		{
 			MMOSpells::Release(*this, ActiveCastClass, Slot, FMMOSpell(*Spell), CastTarget.Get());
 		}
@@ -1187,7 +1195,7 @@ bool AMMOPlayerCharacter::GetSlotInfo(int32 Slot, FMMOSlotInfo& Out) const
 			int32 Class, Index;
 			Classes->FindSlot(Slot, Class, Index);
 			Out.Charges = Orbs->Num(Class, Index);
-			if (Out.Charges > 0) { Out.ManaCost = 0.f; } // paid already
+			if (Out.Charges > 0) { Out.ManaCost = Out.CastTime = 0.f; } // paid already
 		}
 		return true;
 	}
@@ -1377,6 +1385,7 @@ void AMMOPlayerCharacter::ReviveAt(const FTransform& SpawnXf)
 FTransform AMMOPlayerCharacter::FindRespawnTransform() const
 {
 	if (Instance) { return Instance->GetEntry(*this); }
+	if (const AMMORespawnPoint* Bed = AMMORespawnPoint::Choose(*this)) { return Bed->GetStand(); }
 	// Prefer the game mode's chooser (honours PlayerStartTag / disabled starts), then any placed
 	// APlayerStart, and finally hold position rather than teleporting to origin.
 	if (AGameModeBase* GM = GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr)

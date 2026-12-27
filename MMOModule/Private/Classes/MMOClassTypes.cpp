@@ -95,6 +95,7 @@ FMMOSpell UMMOClassData::Resolve(int32 Index, TConstArrayView<uint8> Ranks) cons
 		case EMMOTalentEffect::LifeSteal: S.LifeSteal += V; break;
 		case EMMOTalentEffect::Execute: S.ExecuteBonus += V; break;
 		case EMMOTalentEffect::Behind: S.BehindBonus += V; break;
+		case EMMOTalentEffect::Orbs: S.Orbs += Base.Orbs > 0 ? FMath::RoundToInt(V) : 0; break;
 		case EMMOTalentEffect::AddStatus: Raise(S.Statuses, Talent->Status, V); break;
 		case EMMOTalentEffect::AddSelfStatus: Raise(S.SelfStatuses, Talent->Status, V); break;
 		}
@@ -136,6 +137,7 @@ FText UMMOClassData::DescribeTalent(int32 Index, int32 Rank) const
 	case EMMOTalentEffect::LifeSteal: What = FText::Format(LOCTEXT("LifeSteal", "{0}% of the damage heals you"), Percent); break;
 	case EMMOTalentEffect::Execute: What = FText::Format(LOCTEXT("Execute", "+{0}% damage against targets below 35% health"), Percent); break;
 	case EMMOTalentEffect::Behind: What = FText::Format(LOCTEXT("Behind", "+{0}% damage from behind"), Percent); break;
+	case EMMOTalentEffect::Orbs: What = FText::Format(LOCTEXT("OrbsMore", "+{0} {0}|plural(one=projectile,other=projectiles)"), FMath::RoundToInt(V)); break;
 	case EMMOTalentEffect::AddStatus:
 	case EMMOTalentEffect::AddSelfStatus:
 	{

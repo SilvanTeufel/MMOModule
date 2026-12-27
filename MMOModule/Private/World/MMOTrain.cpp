@@ -12,6 +12,7 @@
 #include "MMOLog.h"
 #include "Sound/SoundBase.h"
 #include "World/MMORailway.h"
+#include "Visual/MMOSoundSet.h"
 
 AMMOTrain::AMMOTrain()
 {
@@ -84,7 +85,7 @@ void AMMOTrain::BeginPlay()
 	{
 		Rolling = NewObject<UAudioComponent>(this);
 		Rolling->SetupAttachment(Root);
-		Rolling->SetSound(RollingSound);
+		Rolling->SetSound(UMMOSoundSet::Pick(RollingSound));
 		Rolling->bAutoActivate = false;
 		Rolling->RegisterComponent();
 	}
@@ -201,7 +202,7 @@ void AMMOTrain::Tick(float DeltaSeconds)
 		}
 		if (bHalted && !bHalting && WhistleSound && Rolling)
 		{
-			UGameplayStatics::PlaySoundAtLocation(this, WhistleSound, CarTransforms[0].TransformPosition(Chimney), 1.f, 1.f, 0.f, Rolling->AttenuationSettings);
+			UGameplayStatics::PlaySoundAtLocation(this, UMMOSoundSet::Pick(WhistleSound), CarTransforms[0].TransformPosition(Chimney), 1.f, 1.f, 0.f, Rolling->AttenuationSettings);
 		}
 	}
 	SeatRiders();

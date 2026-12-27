@@ -33,6 +33,7 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "MMOLog.h"
+#include "Visual/MMOSoundSet.h"
 
 namespace MMOTestInputCVars
 {
@@ -572,7 +573,7 @@ void AMMOPlayerController::RunCommand(EMMOCommand Command)
 			else if (Portal && Portal->Kind == EMMOPortalKind::Trainer) { if (Hud) { Hud->ToggleProfessions(); } }
 			else
 			{
-				if (Portal && Portal->EnterSound) { UGameplayStatics::PlaySound2D(this, Portal->EnterSound, 0.7f); }
+				if (Portal && Portal->EnterSound) { UGameplayStatics::PlaySound2D(this, UMMOSoundSet::Pick(Portal->EnterSound), 0.7f); }
 				Me->Server_Interact(Thing);
 			}
 		}

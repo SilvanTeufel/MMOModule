@@ -51,6 +51,13 @@ void UMMOClassComponent::ChooseClass(FName Id)
 	if (GetOwner()->HasAuthority()) { ChosenClass = FindClass(Id) != INDEX_NONE ? Id : FName(); }
 }
 
+void UMMOClassComponent::SettleClass()
+{
+	if (FindClass(ChosenClass) != INDEX_NONE || !GetOwner()->HasAuthority()) { return; }
+	const UMMOClassData* Data = GetClassData(FMath::Max(0, GetCurrentIndex()));
+	if (Data) { ChooseClass(Data->Id); }
+}
+
 bool UMMOClassComponent::AllowsWeapon(EMMOWeaponStyle Style) const
 {
 	const UMMOClassData* Data = GetClassData(FindClass(ChosenClass));

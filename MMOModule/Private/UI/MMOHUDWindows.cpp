@@ -433,7 +433,7 @@ void AMMOHUD::DrawTalents(AMMOPlayerCharacter* Player)
 	const bool bFixed = NumClasses && Classes->FindClass(Classes->GetChosenClass()) != INDEX_NONE;
 	const int32 Page = bFixed && TalentPage != NumClasses ? Current : TalentPage >= 0 && TalentPage <= NumClasses ? TalentPage : Current >= 0 ? Current : NumClasses;
 	const bool bGeneral = Page >= NumClasses;
-	const float W = 940.f, H = 690.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(10.f, (ViewH - H) * 0.35f);
+	const float W = 1180.f, H = 774.f, X = (ViewW - W) * 0.5f, Y = FMath::Max(8.f, (ViewH - H) * 0.35f);
 	Window(Say(NSLOCTEXT("MMOHUD", "Talents", "Talents")), EMMOIcon::Star, X, Y, W, H, TEXT("close_talents"));
 	const int32 Free = bGeneral ? T->GetAvailablePoints() : Classes->GetFreePoints(Page);
 	Text(Say(NSLOCTEXT("MMOHUD", "NPointsAvailable", "{0} points available"), Free), X + W - 56.f, Y + 19.f, 11.f, Free > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
@@ -472,7 +472,7 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 		Text(Fit(Spell.DisplayName.ToString(), 9.5f, SpellW - 52.f, true), X + i * SpellW + 46.f, Y + 12.f, 9.5f, FLinearColor(0.9f, 0.88f, 0.82f), 0.f, true);
 	}
 
-	const float Top = Y + 50.f, ColumnW = W / Data->Branches.Num(), ColumnH = H - 88.f, NodeSize = 52.f;
+	const float Top = Y + 50.f, ColumnW = W / Data->Branches.Num(), ColumnH = H - 88.f, NodeSize = 50.f;
 	int32 Index = 0;
 	for (int32 b = 0; b < Data->Branches.Num(); ++b)
 	{
@@ -488,33 +488,39 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 		else { Button(Say(NSLOCTEXT("MMOHUD", "ChooseSubclass", "Choose subclass")), CX + 40.f, Top + ColumnH - 35.f, ColumnW - 80.f, 27.f, FString::Printf(TEXT("tree_branch_%d_%d"), Class, b), Green); }
 		Text(FString::FromInt(Spent), CX + ColumnW - 18.f, Top + 9.f, 13.f, Spent > 0 ? FLinearColor::White : Soft, 1.f, true);
 
-		const float RowH = (ColumnH - 96.f) / FMath::Max(1, Branch.Talents.Num());
+		// Talents that need the same number of points are one row: any of them may be taken first.
+		TArray<int32> Tiers;
+		for (const FMMOClassTalent& Talent : Branch.Talents) { Tiers.AddUnique(Talent.NeedsPoints); }
+		Tiers.Sort();
+		const float RowH = (ColumnH - 104.f) / FMath::Max(1, Tiers.Num());
+		TMap<int32, FIntPoint> Seats; // how many are in the row, and how many of them have been drawn
+		for (const FMMOClassTalent& Talent : Branch.Talents) { ++Seats.FindOrAdd(Talent.NeedsPoints).X; }
+		for (int32 r = 0; r < Tiers.Num(); ++r)
+		{
+			const bool bOpen = Spent >= Tiers[r];
+			const float RY = Top + 58.f + r * RowH;
+			Tile(PanelMaterial, CX + 9.f, RY + 1.f, ColumnW - 18.f, RowH - 4.f, bOpen ? FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.75f), Branch.Color, 0.35f) : FLinearColor(0.5f, 0.5f, 0.55f, 0.45f), 1);
+			if (!bOpen) { Text(Say(NSLOCTEXT("MMOHUD", "FromNPoints", "from {0} points"), Tiers[r]), CX + ColumnW - 16.f, RY + 4.f, 7.5f, FLinearColor(1.f, 0.6f, 0.4f), 1.f); }
+		}
 		for (int32 t = 0; t < Branch.Talents.Num(); ++t, ++Index)
 		{
 			const FMMOClassTalent& Talent = Branch.Talents[t];
 			const int32 Rank = Classes.GetRank(Class, Index);
 			const bool bOpen = Spent >= Talent.NeedsPoints, bCan = Classes.CanInvest(Class, Index);
-			const float NX = CX + 20.f, NY = Top + 56.f + t * RowH + (RowH - NodeSize) * 0.5f;
+			FIntPoint& Seat = Seats[Talent.NeedsPoints];
+			const float CellW = (ColumnW - 24.f) / Seat.X, CellX = CX + 12.f + CellW * Seat.Y++, RY = Top + 58.f + Tiers.IndexOfByKey(Talent.NeedsPoints) * RowH;
+			const float NX = CellX + (CellW - NodeSize) * 0.5f, NY = RY + (RowH - NodeSize - 22.f) * 0.5f;
 			const FString Name = FString::Printf(TEXT("tree_node_%d_%d"), Class, Index);
-			if (t > 0) { DrawRect(bOpen ? Branch.Color * 0.8f : FLinearColor(0.1f, 0.1f, 0.12f), (NX + NodeSize * 0.5f - 2.f) * UnitScale, (NY - RowH + NodeSize) * UnitScale, 4.f * UnitScale, (RowH - NodeSize) * UnitScale); }
+			if (bCan && Rank == 0) { Tile(SlotMaterial, NX - 3.f, NY - 3.f, NodeSize + 6.f, NodeSize + 6.f, Branch.Color * (0.8f + 0.35f * FMath::Sin(float(GetWorld()->GetRealTimeSeconds()) * 3.f)), 1); } // can be taken now
 			Tile(SlotMaterial, NX, NY, NodeSize, NodeSize, Rank > 0 || bCan ? Branch.Color : FLinearColor(0.25f, 0.25f, 0.28f), (IsHovered(Name) ? 1 : 0) + (Rank > 0 ? 2 : 0) + (bOpen ? 0 : 4));
-			Icon(EMMOIcon(Talent.Symbol), NX + 7.f, NY + 7.f, NodeSize - 14.f, Branch.Color, !bOpen);
+			Icon(EMMOIcon(Talent.Symbol), NX + 6.f, NY + 6.f, NodeSize - 12.f, Branch.Color, !bOpen);
 			Text(FString::Printf(TEXT("%d/%d"), Rank, Talent.MaxRank), NX + NodeSize - 3.f, NY + NodeSize - 14.f, 9.f, Rank == Talent.MaxRank ? FLinearColor(1.f, 0.8f, 0.3f) : Rank > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
-			const float TX = NX + NodeSize + 10.f, TW = ColumnW - NodeSize - 46.f;
-			Text(Fit(Talent.DisplayName.ToString(), 10.5f, TW, true), TX, NY + 3.f, 10.5f, bOpen ? FLinearColor(1.f, 0.93f, 0.8f) : Soft, 0.f, true);
-			// Two lines: which spell, and what changes.
-			FString Whom, What;
-			if (Data->DescribeTalent(Index, FMath::Max(1, Rank)).ToString().Split(TEXT(": "), &Whom, &What))
-			{
-				Text(Fit(Whom, 8.5f, TW), TX, NY + 20.f, 8.5f, Soft);
-				Text(Fit(What, 9.f, TW), TX, NY + 34.f, 9.f, Rank > 0 ? FLinearColor(0.55f, 0.95f, 0.55f) : FLinearColor(0.75f, 0.77f, 0.82f));
-			}
-			Box(Name, NX, NY, ColumnW - 36.f, NodeSize);
+			Text(Fit(Talent.DisplayName.ToString(), 9.f, CellW - 6.f, true), CellX + CellW * 0.5f, NY + NodeSize + 4.f, 9.f, Rank > 0 ? FLinearColor(0.6f, 1.f, 0.6f) : bOpen ? FLinearColor(1.f, 0.93f, 0.8f) : Soft, 0.5f, true);
+			Box(Name, CellX + 2.f, RY + 2.f, CellW - 4.f, RowH - 6.f);
 		}
 	}
 	Button(Say(NSLOCTEXT("MMOHUD", "ResetPoints", "Reset points")), X + 4.f, Y + H - 32.f, 190.f, 28.f, FString::Printf(TEXT("tree_reset_%d"), Class), Red);
-	const bool bChosen = Classes.FindClass(Classes.GetChosenClass()) != INDEX_NONE;
-	Text(bChosen ? Say(NSLOCTEXT("MMOHUD", "EachSubclassRemembersItsPointsYouCanSwitchOu", "Each subclass remembers its points. You can switch outside of combat.")) : Say(NSLOCTEXT("MMOHUD", "EachSubclassRemembersItsPointsTheClassDepend", "Each subclass remembers its points. The class depends on the weapon.")), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
+	Text(Say(NSLOCTEXT("MMOHUD", "TreeHint", "Spend points in any order: a row opens as soon as enough points are in its subclass. Each subclass remembers its points.")), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
 }
 
 namespace
@@ -658,7 +664,7 @@ void AMMOHUD::DrawGroups(AMMOPlayerCharacter* Player)
 		Button(Say(NSLOCTEXT("MMOHUD", "PutUpNote", "Put up note")), RX + (Party->IsInParty() ? 0.f : 182.f), BY, 170.f, 34.f, TEXT("group_offer"));
 	}
 	const FString Roles[] = { Say(NSLOCTEXT("MMOHUD", "Fighter", "Fighter")), Say(NSLOCTEXT("MMOHUD", "Protector", "Protector")), Say(NSLOCTEXT("MMOHUD", "Healer", "Healer")) };
-	Text(Say(NSLOCTEXT("MMOHUD", "YourRoleWithThisWeaponN", "Your role with this weapon: {0}"), Roles[int32(UMMOGroupFinderComponent::GetRole(Classes->GetCurrentClass()))]), RX, Y + H - 42.f, 9.f, FLinearColor(0.65f, 0.85f, 1.f));
+	Text(Say(NSLOCTEXT("MMOHUD", "YourRoleN", "Your role: {0}"), Roles[int32(UMMOGroupFinderComponent::GetRole(Classes->GetCurrentClass()))]), RX, Y + H - 42.f, 9.f, FLinearColor(0.65f, 0.85f, 1.f));
 	Text(Say(NSLOCTEXT("MMOHUD", "TheNoteStaysUntilFiveHaveGatheredYouCanKeepP", "The note stays until five have gathered; you can keep playing.")), RX, Y + H - 26.f, 9.f, Soft);
 }
 
@@ -668,16 +674,19 @@ void AMMOHUD::DrawInstance(AMMOPlayerCharacter* Player)
 	if (const UMMOGroupFinderComponent* Finder = Player->GetGroupFinder(); Finder && !Finder->GetOffer().IsNone() && !bGroupsOpen && !Player->GetInstance())
 	{
 		Icon(EMMOIcon::Party, 24.f, 142.f, 22.f, FLinearColor(1.f, 0.8f, 0.4f));
-		Text(Say(NSLOCTEXT("MMOHUD", "LookingForPlayers", "Looking for players")), 50.f, 146.f, 9.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
+		const FString Line = Say(NSLOCTEXT("MMOHUD", "LookingForPlayers", "Looking for players"));
+		Text(Line, 50.f, 146.f, 9.f, FLinearColor(1.f, 0.88f, 0.6f), 0.f, true);
+		IconButton(EMMOIcon::Close, 58.f + TextWidth(Line, 9.f, true), 141.f, 24.f, TEXT("group_withdraw"), FLinearColor(0.35f, 0.05f, 0.04f));
 	}
 	const UMMOArenaComponent* Record = Player->GetArena();
 	if (Record && Record->GetQueuedSize() > 0 && !bArenaOpen)
 	{
 		const FString Line = Say(NSLOCTEXT("MMOHUD", "ArenaNVNLookingForOpponentsN", "Arena {0}v{1}: looking for opponents  {2}"), Record->GetQueuedSize(), Record->GetQueuedSize(), *Clock(Record->GetQueuedSeconds()));
-		const float W = TextWidth(Line, 10.f, true) + 50.f;
+		const float W = TextWidth(Line, 10.f, true) + 88.f;
 		Tile(PanelMaterial, Middle - W * 0.5f, 14.f, W, 32.f, FLinearColor(1.f, 1.f, 1.f, 0.85f), 1);
 		Icon(EMMOIcon::Duel, Middle - W * 0.5f + 8.f, 18.f, 24.f, FLinearColor(1.f, 0.7f, 0.35f));
 		Text(Line, Middle - W * 0.5f + 38.f, 21.f, 10.f, FLinearColor(1.f, 0.9f, 0.7f), 0.f, true);
+		IconButton(EMMOIcon::Close, Middle + W * 0.5f - 32.f, 17.f, 26.f, TEXT("arena_leave"), FLinearColor(0.35f, 0.05f, 0.04f));
 	}
 
 	if (const AMMODungeonInstance* Dungeon = Cast<AMMODungeonInstance>(Player->GetInstance()))

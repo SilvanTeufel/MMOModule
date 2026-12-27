@@ -48,6 +48,14 @@ namespace MMOBodyTest
 		return float(FMath::RadiansToDegrees(FMath::Atan2(Across.Y, Across.X)));
 	}
 
+	/** How far a knee is beside the line from hip to foot, in cm. Outwards is above 0: bow legs. Inwards below: knock knees. */
+	static float KneeOut(int32 Side)
+	{
+		const FVector Hip = Bone(Side ? "thigh_r" : "thigh_l"), Foot = Bone(Side ? "foot_r" : "foot_l"), Knee = Bone(Side ? "calf_r" : "calf_l");
+		const FVector Across = (Bone("thigh_r") - Bone("thigh_l")).GetSafeNormal2D() * (Side ? 1.0 : -1.0);
+		return float((Knee - FMath::ClosestPointOnSegment(Knee, Hip, Foot)) | Across);
+	}
+
 	static void AddTurn(float Speed)
 	{
 		Add(FString::Printf(TEXT("auf der Stelle drehen, %.0f Grad je Sekunde"), Speed), 6.f, [Speed]()
@@ -56,7 +64,8 @@ namespace MMOBodyTest
 			static bool bWasDown[2] = { false, false };
 			static double Body = 0.0, Jump = 0.0, Speed2 = 0.0;
 			static FVector Was;
-			if (GMark == 0) { GMark = 1; Body = Jump = Speed2 = 0.0; Was = Me()->GetActorLocation(); GYaw = float(Me()->GetActorRotation().Yaw); GSlide = GWay = 0.0; GFrom = Anim()->GetStepsOnSpot(); Since = 0.f; GSum = 0.f; GShotAt = 0.6f; }
+			static float Still[2], Knock, Bow;
+			if (GMark == 0) { GMark = 1; Knock = Bow = 0.f; for (int32 i = 0; i < 2; ++i) { Still[i] = KneeOut(i); } Body = Jump = Speed2 = 0.0; Was = Me()->GetActorLocation(); GYaw = float(Me()->GetActorRotation().Yaw); GSlide = GWay = 0.0; GFrom = Anim()->GetStepsOnSpot(); Since = 0.f; GSum = 0.f; GShotAt = 0.6f; }
 			else
 			{
 				for (int32 i = 0; i < 2; ++i)
@@ -76,14 +85,15 @@ namespace MMOBodyTest
 				if (Moved > 20.0 || MeshOff > 20.0) { UE_LOG(LogMMO, Display, TEXT("MMO_BODY %.2f s: %s -> %s, Mesh %.0f cm daneben, v %.0f"), GTime, *Was.ToCompactString(), *Here.ToCompactString(), MeshOff, Me()->GetVelocity().Size2D()); }
 				Was = Here;
 			}
+			for (int32 i = 0; i < 2; ++i) { const float More = KneeOut(i) - Still[i]; Knock = FMath::Min(Knock, More); Bow = FMath::Max(Bow, More); }
 			GFeet[0] = Bone("foot_l"); GFeet[1] = Bone("foot_r");
 			Since += GDelta;
 			PC()->SetControlRotation(FRotator(-14.f, PC()->GetControlRotation().Yaw + Speed * GDelta, 0.f));
 			if (Since > GShotAt && GShotAt < 1.3f) { Shot(FString::Printf(TEXT("turn%.0f"), Speed)); GShotAt += 0.13f; }
 			if (Since < 2.f) { return false; }
 			const int32 Count = Anim()->GetStepsOnSpot() - GFrom;
-			GNote = FString::Printf(TEXT("%d Schritte, am Boden %.0f cm gerutscht, ohne Schritte waeren es %.0f; Koerper %.0f cm, groesster Sprung %.0f, Tempo %.0f"), Count, GSlide, GWay, Body, Jump, Speed2);
-			return (Count >= 4 && GSlide < 0.25 * GWay) || (GTime = 1000.f, false);
+			GNote = FString::Printf(TEXT("%d Schritte, am Boden %.0f cm gerutscht, ohne Schritte waeren es %.0f; Koerper %.0f cm, groesster Sprung %.0f, Tempo %.0f; Knie hoechstens %.1f cm nach innen, %.1f nach aussen (im Stand %.1f und %.1f)"), Count, GSlide, GWay, Body, Jump, Speed2, -Knock, Bow, Still[0], Still[1]);
+			return (Count >= 4 && GSlide < 0.25 * GWay && Knock > -5.f && Bow < 7.f) || (GTime = 1000.f, false);
 		});
 		Add(TEXT("danach stehen die Fuesse wieder richtig"), 1.6f, []()
 		{
