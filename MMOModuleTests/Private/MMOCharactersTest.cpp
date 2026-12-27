@@ -7,7 +7,9 @@
 
 #if !UE_BUILD_SHIPPING
 
+#include "Characters/MMOAppearance.h"
 #include "Characters/MMOPlayerCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Classes/MMOClassComponent.h"
 #include "Components/WeaponComponent.h"
 #include "Containers/Ticker.h"
@@ -31,6 +33,7 @@ namespace MMOCharactersTest
 	static FGuid GFirst, GSecond;
 	static bool GShots = false;
 	static FString GSlot;
+	static FMMOAppearance GLook;
 
 	static AMMOPlayerController* PC()
 	{
@@ -92,8 +95,10 @@ namespace MMOCharactersTest
 			if (Time < 3.0) { return true; }
 			MMOTestRun::Check(Name == TEXT("Alrik") && Roster.Find(GFirst)->Name == Name, TEXT("umbenannt"), Name);
 			Hud->NotifyHitBoxClick(TEXT("chars_new"));
-			// By the keyboard, as a player does it.
-			for (const FKey& Key : { EKeys::B, EKeys::X, EKeys::BackSpace, EKeys::R, EKeys::E, EKeys::N, EKeys::A }) { Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.f)); }
+			// People, looks, class and name, one after the other.
+			for (const TCHAR* Box : { TEXT("chars_race_1"), TEXT("chars_body_1"), TEXT("chars_step_01"), TEXT("chars_look_hair_2"), TEXT("chars_look_beard_4"), TEXT("chars_look_tattoo_3"), TEXT("chars_look_eyes_5"), TEXT("chars_look_height_7") }) { Hud->NotifyHitBoxClick(Box); }
+			GLook = Hud->GetPickedLook();
+			MMOTestRun::Check(GLook.Body == 2 && GLook.Hair == 2 && GLook.Beard == 4 && GLook.Tattoo == 3 && GLook.Eyes == 5 && GLook.Height == 7, TEXT("Aussehen ausgesucht"), FString());
 			Next();
 			return true;
 		case 2:
@@ -103,8 +108,10 @@ namespace MMOCharactersTest
 			return true;
 		case 3:
 			if (Time < 1.0) { return true; }
+			Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Enter, IE_Pressed, 1.f)); // on to the last step
+			// By the keyboard, as a player does it.
+			for (const FKey& Key : { EKeys::B, EKeys::X, EKeys::BackSpace, EKeys::R, EKeys::E, EKeys::N, EKeys::A }) { Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.f)); }
 			Hud->NotifyHitBoxClick(TEXT("chars_class_1"));
-			Hud->NotifyHitBoxClick(TEXT("chars_race_1"));
 			Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Enter, IE_Pressed, 1.f));
 			Next();
 			return true;
@@ -114,6 +121,10 @@ namespace MMOCharactersTest
 			MMOTestRun::Check(Name == TEXT("Brena") && (!bServer || (Wallet->GetGold() != 7777 && Me->GetProgression()->Level == 1)), TEXT("neuer Charakter faengt von vorn an"), FString::Printf(TEXT("%s, Gold %d"), *Name, Wallet->GetGold()));
 			MMOTestRun::Check(Me->GetRace() && Me->GetRace()->Id == Me->GetClasses()->ClassSet->Races[1].Id && Me->GetClasses()->GetCurrentIndex() == 1, TEXT("Klasse und Rasse wie gewaehlt"),
 				FString::Printf(TEXT("Rasse %s, Klasse %d"), Me->GetRace() ? *Me->GetRace()->Id.ToString() : TEXT("keine"), Me->GetClasses()->GetCurrentIndex()));
+			{
+				const UMMOAppearanceSet* Looks = UMMOAppearanceSet::Get();
+				MMOTestRun::Check(Looks && Me->GetAppearance() == GLook && Me->GetMesh()->GetSkeletalMeshAsset() == Looks->Bodies[1].Mesh, TEXT("sieht aus wie im Creator"), GetNameSafe(Me->GetMesh()->GetSkeletalMeshAsset()));
+			}
 			if (bServer) { Me->GetProgression()->GrantXP(150); GSlot = Saves->GetSlotName(); }
 			Next();
 			return true;
@@ -125,6 +136,7 @@ namespace MMOCharactersTest
 			return true;
 		case 6:
 			if (Saves->GetCharacterId() != GFirst || Roster.Characters.Num() != GCount + 1 || (bServer && !Saves->HasLoaded()) || Name != TEXT("Alrik")) { return true; }
+			MMOTestRun::Check(Me->GetAppearance() != GLook && Me->GetAppearance().IsSet() && Roster.Find(GSecond)->Appearance == GLook, TEXT("jeder hat sein eigenes Gesicht"), FString());
 			MMOTestRun::Check(!Me->GetRace(), TEXT("der erste behaelt seine Gestalt"), FString());
 			MMOTestRun::Check((!bServer || Wallet->GetGold() == 7777) && (!bServer || Roster.Find(GSecond)->Level == 2), TEXT("zurueck zum ersten, alles noch da"), FString::Printf(TEXT("Gold %d, zweiter Stufe %d"), Wallet->GetGold(), Roster.Find(GSecond)->Level));
 			Next();

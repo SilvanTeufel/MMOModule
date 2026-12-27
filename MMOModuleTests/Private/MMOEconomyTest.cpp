@@ -114,7 +114,7 @@ namespace MMOEconomyTest
 				const TArray<FName> Ids = Bag()->GetBagItemIds();
 				if (Ids.IsValidIndex(i) && Bag()->GetItemDef(Ids[i]).SetId == Set) { Bag()->EquipFromBag(i); i = FMath::Min(i, Bag()->GetBagCount()); }
 			}
-			return Bag()->CountWorn(Set) == 8;
+			return Bag()->CountWorn(Set) == 10;
 		}
 
 		bool Tick(float Dt)
@@ -150,13 +150,13 @@ namespace MMOEconomyTest
 						{
 							Me()->GetProgression()->Level = 12;
 							Me()->GetClasses()->ChooseClass(Class);
-							for (const TCHAR* Piece : { TEXT("helmet"), TEXT("chest"), TEXT("gloves"), TEXT("belt"), TEXT("weapon"), TEXT("necklace"), TEXT("ring1"), TEXT("ring2") })
+							for (const TCHAR* Piece : { TEXT("helmet"), TEXT("chest"), TEXT("gloves"), TEXT("belt"), TEXT("legs"), TEXT("feet"), TEXT("weapon"), TEXT("necklace"), TEXT("ring1"), TEXT("ring2") })
 							{
 								const FName Id(*FString::Printf(TEXT("%s_%s"), *Set.ToString(), Piece));
 								if (!CountBag(Id)) { Bag()->EquipItemById(Id); }
 							}
 							Wear(Set);
-							Check(Bag()->CountWorn(Set) == 8, FString::Printf(TEXT("Set %s"), *Set.ToString()), FString::Printf(TEXT("%d von 8 angelegt, Bonus %.0f %%"), Bag()->CountWorn(Set), Bag()->GetSetPower() * 100.f));
+							Check(Bag()->CountWorn(Set) == 10, FString::Printf(TEXT("Set %s"), *Set.ToString()), FString::Printf(TEXT("%d von 10 angelegt, Bonus %.0f %%"), Bag()->CountWorn(Set), Bag()->GetSetPower() * 100.f));
 							if (bShots) { Hud()->bShowHUD = false; }
 						}
 						LookAtMe(330.f, 0.5f);
@@ -256,8 +256,8 @@ namespace MMOEconomyTest
 					Wrong += !Bag()->FindSet(Item.SetId) || !Item.bCrafted;
 					Blank += !Item.Icon || Item.Parts.IsEmpty() || !Item.Parts[0].Mesh;
 				});
-				Check(Own == 24 && Others == 0, TEXT("Set-Teile im Beutel"), FString::Printf(TEXT("%d der eigenen Klasse, %d fremde"), Own, Others));
-				Check(Rows == 144 && Wrong == 0 && Blank == 0, TEXT("Set-Teile in der Tabelle"), FString::Printf(TEXT("%d, %d ohne Set, %d ohne Bild oder Netz"), Rows, Wrong, Blank));
+				Check(Own == 30 && Others == 0, TEXT("Set-Teile im Beutel"), FString::Printf(TEXT("%d der eigenen Klasse, %d fremde"), Own, Others));
+				Check(Rows == 180 && Wrong == 0 && Blank == 0, TEXT("Set-Teile in der Tabelle"), FString::Printf(TEXT("%d, %d ohne Set, %d ohne Bild oder Netz"), Rows, Wrong, Blank));
 				int32 Bad = 0, Crafts = 0;
 				for (uint8 P = 1; P < uint8(EMMOProfession::Count); ++P)
 				{
@@ -282,7 +282,7 @@ namespace MMOEconomyTest
 						const FName Set(*FString::Printf(TEXT("%s_t%d"), *Class.ToString().ToLower(), Tier));
 						const float Was = Me()->Attributes->GetMaxHealth();
 						Wear(Set);
-						Check(Bag()->CountWorn(Set) == 8 && Me()->Attributes->GetMaxHealth() > Was && Bag()->GetSetPower() > 0.f, FString::Printf(TEXT("Set %s anlegen"), *Set.ToString()), FString::Printf(TEXT("%d von 8, Leben %.0f -> %.0f, Schaden +%.0f %%"), Bag()->CountWorn(Set), Was, Me()->Attributes->GetMaxHealth(), Bag()->GetSetPower() * 100.f));
+						Check(Bag()->CountWorn(Set) == 10 && Me()->Attributes->GetMaxHealth() > Was && Bag()->GetSetPower() > 0.f, FString::Printf(TEXT("Set %s anlegen"), *Set.ToString()), FString::Printf(TEXT("%d von 10, Leben %.0f -> %.0f, Schaden +%.0f %%"), Bag()->CountWorn(Set), Was, Me()->Attributes->GetMaxHealth(), Bag()->GetSetPower() * 100.f));
 					}
 					return T > 0.3f;
 				});

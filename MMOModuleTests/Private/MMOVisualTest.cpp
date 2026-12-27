@@ -111,7 +111,7 @@ namespace MMOVisualTest
 
 	static void AddWear(const TArray<FName>& Ids, int32 Pieces, const TCHAR* Name)
 	{
-		Add(FString::Printf(TEXT("anlegen: %s"), Name), 8.f, [Ids, Pieces]()
+		Add(FString::Printf(TEXT("anlegen: %s"), Name), 14.f, [Ids, Pieces]()
 		{
 			bool bAll = true;
 			for (const FName Id : Ids)
@@ -439,9 +439,9 @@ namespace MMOVisualTest
 		if ((bAll || Args.Contains(TEXT("gear"))) && Me() && Me()->HasAuthority())
 		{
 			Add(TEXT(""), 2.f, []() { Me()->GetProgression()->RestoreState(12, 0); return GTime > 0.5f; });
-			AddWear({ TEXT("sword_iron"), TEXT("helmet_leather"), TEXT("chest_leather"), TEXT("gloves_cloth"), TEXT("belt_travel") }, 8, TEXT("Leder"));
+			AddWear({ TEXT("sword_iron"), TEXT("helmet_leather"), TEXT("chest_leather"), TEXT("gloves_cloth"), TEXT("belt_travel"), TEXT("legs_leather"), TEXT("feet_leather") }, 12, TEXT("Leder"));
 			AddWindowShot(TEXT("leder"));
-			AddWear({ TEXT("sword_iron"), TEXT("helmet_iron"), TEXT("chest_iron"), TEXT("gloves_iron"), TEXT("belt_pouches") }, 8, TEXT("Eisen"));
+			AddWear({ TEXT("sword_iron"), TEXT("helmet_iron"), TEXT("chest_iron"), TEXT("gloves_iron"), TEXT("belt_pouches"), TEXT("legs_iron"), TEXT("feet_iron") }, 12, TEXT("Eisen"));
 			AddWindowShot(TEXT("eisen"));
 			Add(TEXT("Figur im Inventar traegt dasselbe"), 3.f, []()
 			{
@@ -452,11 +452,11 @@ namespace MMOVisualTest
 				Hud()->ToggleInventory();
 				return true;
 			});
-			AddWear({ TEXT("bow_hunter"), TEXT("helmet_chain"), TEXT("chest_chain"), TEXT("gloves_chain") }, 6, TEXT("Kette"));
+			AddWear({ TEXT("bow_hunter"), TEXT("helmet_chain"), TEXT("chest_chain"), TEXT("gloves_chain"), TEXT("legs_chain"), TEXT("feet_chain") }, 10, TEXT("Kette"));
 			AddWindowShot(TEXT("kette"));
-			AddWear({ TEXT("staff_rune"), TEXT("helmet_rune"), TEXT("chest_rune"), TEXT("gloves_rune"), TEXT("belt_rune") }, 8, TEXT("Runen"));
+			AddWear({ TEXT("staff_rune"), TEXT("helmet_rune"), TEXT("chest_rune"), TEXT("gloves_rune"), TEXT("belt_rune"), TEXT("legs_rune"), TEXT("feet_rune") }, 12, TEXT("Runen"));
 			AddWindowShot(TEXT("runen"));
-			AddWear({ TEXT("sword_dragon"), TEXT("helmet_dragon"), TEXT("chest_dragon"), TEXT("gloves_dragon"), TEXT("belt_giant") }, 8, TEXT("Drache"));
+			AddWear({ TEXT("sword_dragon"), TEXT("helmet_dragon"), TEXT("chest_dragon"), TEXT("gloves_dragon"), TEXT("belt_giant"), TEXT("legs_dragon"), TEXT("feet_dragon") }, 12, TEXT("Drache"));
 			AddWindowShot(TEXT("drache"));
 		}
 	}

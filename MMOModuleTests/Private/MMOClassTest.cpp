@@ -25,6 +25,7 @@
 #include "Input/MMOControls.h"
 #include "Inventory/MMOInventoryComponent.h"
 #include "Mass/MassActorBindingComponent.h"
+#include "Persistence/MMOPersistenceComponent.h"
 #include "MMOLog.h"
 #include "MMOTestRun.h"
 #include "Progression/MMOProgressionComponent.h"
@@ -49,6 +50,7 @@ namespace MMOClassTest
 
 	static APlayerController* PC() { return GWorldPtr.IsValid() ? GWorldPtr->GetFirstPlayerController() : nullptr; }
 	static AMMOPlayerCharacter* Me() { return PC() ? Cast<AMMOPlayerCharacter>(PC()->GetPawn()) : nullptr; }
+	static FString GCourse; // of the own health while a healing spell works
 	static float Health(const AUnitBase* U) { return U && U->Attributes ? U->Attributes->GetHealth() : 0.f; }
 	static void Add(const FString& Name, float Limit, TFunction<bool()> Run) { GSteps.Add({ Name, MoveTemp(Run), Limit }); }
 	static void Shot(const FString& Name)
@@ -140,6 +142,7 @@ namespace MMOClassTest
 				if (Spell->Orbs > 0 && Orbs(Slot) == 0) { Me()->ActivateAbilitySlot(Slot); return false; }
 				GSeen = GSeenSelf = 0;
 				GHurt = GHealed = GMoved = false;
+				GCourse.Reset();
 				GBefore = GLast = Health(Me());
 				GFrom = Me()->GetActorLocation();
 				Me()->ActivateAbilitySlot(Slot);
@@ -152,6 +155,7 @@ namespace MMOClassTest
 			GHurt |= Health(Foe) < 5000.f - 0.9f * MMOSpells::GetAmount(*Me(), *Spell);
 			// The step upwards: others nearby may hit in the same second.
 			const float Mine = Health(Me());
+			if (Spell->Heal > 0.f && FMath::Abs(Mine - GLast) > 0.5f) { GCourse += FString::Printf(TEXT(" %.2fs %.0f>%.0f"), Since, GLast, Mine); }
 			GHealed |= Spell->Heal > 0.f && Mine > GLast + 0.5f * MMOSpells::GetAmount(*Me(), *Spell);
 			GLast = Mine;
 			GMoved |= FVector::Dist2D(GFrom, Me()->GetActorLocation()) > 40.0;
@@ -167,6 +171,7 @@ namespace MMOClassTest
 			const bool bDamage = Spell->Damage <= 0.f || bFriendly || GHurt, bHeal = Spell->Heal <= 0.f || !bFriendly || GHealed;
 			GNote = FString::Printf(TEXT("%s: Schaden %d, Heilung %d, bewegt %d, Gegner:%s, selbst:%s%s"), *Spell->DisplayName.ToString(), GHurt, GHealed, GMoved, *Names(GSeen), *Names(GSeenSelf),
 				Missing ? *(TEXT(", FEHLT:") + Names(Missing)) : TEXT(""));
+			if (!bHeal) { GNote += FString::Printf(TEXT(", Leben:%s von %.0f, Heilung %.0f"), *GCourse, Me()->Attributes->GetMaxHealth(), MMOSpells::GetAmount(*Me(), *Spell)); }
 			const bool bVisual = Spell->Visual != nullptr;
 			if (Spell->Orbs > 0) { Me()->GetOrbs()->Clear(); }
 			return (!Missing && bDamage && bHeal && bVisual) || (GTime = 1000.f, false);
@@ -459,7 +464,8 @@ namespace MMOClassTest
 
 	static void AddRaces()
 	{
-		static const TPair<const TCHAR*, float> Races[] = { { TEXT("Gnome"), 0.4f }, { TEXT("Dwarf"), 0.55f }, { TEXT("Human"), 1.f }, { TEXT("Giant"), 1.2f } };
+		static double Plain = 1.0; // of the body without a race: everybody has a height of their own
+		static const TPair<const TCHAR*, float> Races[] = { { TEXT("Gnome"), 0.4f }, { TEXT("Dwarf"), 0.55f }, { TEXT("Human"), 1.f }, { TEXT("Halfling"), 0.6f }, { TEXT("Dragonborn"), 1.06f }, { TEXT("Elf"), 1.04f }, { TEXT("Giant"), 1.2f } };
 		for (const auto& Race : Races)
 		{
 			const FName Id(Race.Key);
@@ -470,6 +476,7 @@ namespace MMOClassTest
 					Me()->SetRace(NAME_None);
 					GBefore = Me()->Attributes->GetMaxHealth();
 					GBefore2 = float(Me()->GetMesh()->GetBoneLocation("head").Z - Me()->GetActorLocation().Z + Me()->GetSimpleCollisionHalfHeight());
+					Plain = Me()->GetMesh()->GetRelativeScale3D().Z;
 					Me()->SetRace(Id);
 					GMark = 1; GClock = GTime;
 					return false;
@@ -479,15 +486,17 @@ namespace MMOClassTest
 				if (!Is) { GNote = TEXT("keine solche Rasse"); return false; }
 				const float Tall = float(Me()->GetMesh()->GetBoneLocation("head").Z - Me()->GetActorLocation().Z + Me()->GetSimpleCollisionHalfHeight());
 				const float More = Me()->Attributes->GetMaxHealth() - GBefore;
-				GNote = FString::Printf(TEXT("%s, Kopf %.0f statt %.0f cm, Leben %+.0f, %d Eigenschaften, %d Faehigkeiten"), *Is->DisplayName.ToString(), Tall, GBefore2, More, Is->Passives.Num(), Is->Spells.Num());
+				GNote = FString::Printf(TEXT("%s, Groesse x%.3f, Kopf %.0f statt %.0f cm, Leben %+.0f, %d Eigenschaften, %d Faehigkeiten"), *Is->DisplayName.ToString(), Me()->GetMesh()->GetRelativeScale3D().Z / Plain, Tall, GBefore2, More, Is->Passives.Num(), Is->Spells.Num());
 				Shot(Id.ToString());
-				return Is->Id == Id && FMath::Abs(Tall / GBefore2 - Scale) < 0.06f && FMath::IsNearlyEqual(More, Is->Health, 0.6f) && Is->Passives.Num() > 0 && Is->Passives.Num() <= 2 && Is->Spells.Num() == 2
+				return Is->Id == Id && FMath::Abs(Me()->GetMesh()->GetRelativeScale3D().Z / Plain - Scale) < 0.005
+					&& FMath::Abs(Tall / GBefore2 - Scale) < 0.2f // the bones follow; roughly, for it may be crouching in a fighting stance
+					&& FMath::IsNearlyEqual(More, Is->Health, 0.6f) && Is->Passives.Num() > 0 && Is->Passives.Num() <= 2 && Is->Spells.Num() == 2
 					&& Me()->GetAbilityCount(0) == Me()->GetClasses()->GetCurrentClass()->Spells.Num() + 2;
 			});
 			AddSpell(-1, Race.Key);
 			AddSpell(-2, Race.Key);
 		}
-		Add(TEXT("ohne Rasse wie vorher"), 3.f, []() { Me()->SetRace(NAME_None); return Me()->GetBodyScale() == 1.f && !Me()->GetSpellInfo(Me()->GetClasses()->GetCurrentClass()->Spells.Num()); });
+		Add(TEXT("ohne Rasse wie vorher"), 3.f, []() { Me()->SetRace(NAME_None); GNote = FString::Printf(TEXT("%.3f statt %.3f"), Me()->GetMesh()->GetRelativeScale3D().Z, Plain); return FMath::IsNearlyEqual(Me()->GetMesh()->GetRelativeScale3D().Z, Plain, 0.001) && !Me()->GetSpellInfo(Me()->GetClasses()->GetCurrentClass()->Spells.Num()); });
 	}
 
 	static void Build(const TArray<FString>& Args)
@@ -497,6 +506,8 @@ namespace MMOClassTest
 		Add(TEXT("Gegner stehen bereit"), 40.f, []()
 		{
 			if (GTime < 6.f || !Me()->Attributes || !Me()->GetClasses()) { return false; }
+			// Loading gives the body its height and look, and takes seconds on a busy computer.
+			if (Me()->HasAuthority() && Me()->GetPersistence() && !Me()->GetPersistence()->HasLoaded()) { return false; }
 			if (GMark == 0)
 			{
 				GMark = 1;
