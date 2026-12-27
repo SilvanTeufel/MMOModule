@@ -411,6 +411,7 @@ void AMMOHUD::DrawNameplates(AMMOPlayerCharacter* Player)
 		const float X = Head.X / UnitScale, Y = Head.Y / UnitScale, Fade = FMath::Clamp(float(1.25 - Distance / NameplateRange), 0.2f, 1.f);
 		FLinearColor Name = bFoe ? FLinearColor(1.f, 0.62f, 0.52f, Fade) : FLinearColor(0.6f, 0.85f, 1.f, Fade);
 		FString Label = UnitLabel(Unit);
+		if (const FMMOMobInfo* Mob = Bestiary ? Bestiary->Find(Unit) : nullptr; Mob && !Mob->Name.IsEmpty()) { Label = Mob->Name.ToString(); } // translated
 		if (const AMMOPlayerCharacter* Other = Cast<AMMOPlayerCharacter>(Unit); Other && Other->GetAchievements() && !Other->GetAchievements()->GetActiveTitle().IsEmpty())
 		{
 			Label += TEXT(" ") + Other->GetAchievements()->GetActiveTitle().ToString();
