@@ -289,10 +289,17 @@ namespace MMOTrailer
 		{
 			static float Last = 0.f;
 			if (T < 0.05f) { Last = 0.f; }
-			if (T - Last < 0.11f || T < 0.5f) { return; }
+			if (T - Last < 0.14f || T < 0.5f) { return; }
 			Last = T;
 			UMMOClassComponent* C = Me()->GetClasses();
-			for (int32 i = 0; i < 15; ++i) { if (C->Invest(C->GetCurrentIndex(), Branch * 15 + (GNext++ * 4) % 15)) { break; } }
+			// Down one arm of the tree to its end, then the next one.
+			const int32 Index = C->GetCurrentIndex();
+			int32 Best = INDEX_NONE, Row = -1;
+			for (int32 t = Branch * 15; t < Branch * 15 + 15; ++t)
+			{
+				if (C->CanInvest(Index, t) && C->GetCurrentClass()->GetTalent(t)->Place.Y > Row) { Best = t; Row = C->GetCurrentClass()->GetTalent(t)->Place.Y; }
+			}
+			if (Best != INDEX_NONE) { C->Invest(Index, Best); }
 		}, []() { Hud()->ToggleTalents(); });
 	}
 
