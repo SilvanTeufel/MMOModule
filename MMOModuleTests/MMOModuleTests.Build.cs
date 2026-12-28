@@ -19,6 +19,7 @@ public class MMOModuleTests : ModuleRules
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("UnrealEd"); // opening a map for a test
+			PrivateDependencyModuleNames.AddRange(new string[] { "AudioMixer", "AudioMixerCore", "NonRealtimeAudioRenderer", "SignalProcessing", "AudioPlatformConfiguration" }); // the sound of the product video
 		}
 	}
 }

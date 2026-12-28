@@ -1,7 +1,9 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 // MMO.Test.Trailer: plays the scenes of the video for the product page and hands every picture to ffmpeg, one film per scene.
-// The clock runs with a fixed step, so that the film is smooth however long a picture takes.
+// The clock runs with a fixed step, so that the film is smooth however long a picture takes. Started with -DeterministicAudio
+// the engine works out its sound in the same steps, and every scene gets a list of what is heard next to its film.
+// Everything is timed to music with 120 beats a minute: scenes and changes of the camera to its bars, abilities and clicks to its beats.
 // Arguments: ffmpeg=<exe> out=<folder> [fps=60] [only=<part of a name>]. Not part of the MMO Template package.
 
 #include "CoreMinimal.h"
@@ -39,6 +41,15 @@
 #include "World/MMOMount.h"
 #include "MMOLog.h"
 #include "MMOTestRun.h"
+#if WITH_EDITOR
+#include "ActiveSound.h"
+#include "Sound/SoundWave.h"
+#include "AudioDevice.h"
+#include "AudioMixerDevice.h"
+#include "AudioMixerPlatformNonRealtime.h"
+#include "AudioThread.h"
+#include "Misc/FileHelper.h"
+#endif
 
 namespace MMOTrailer
 {
@@ -56,6 +67,10 @@ namespace MMOTrailer
 	static void* GPipe = nullptr;
 	static FProcHandle GFilm;
 	static FDelegateHandle GPictures;
+	static constexpr float GBeat = 0.5f, GBar = 2.f;
+
+	/** True in the first picture of every beat. */
+	static bool OnBeat(float T, float Dt, float Every = GBeat) { return FMath::FloorToInt((T + 0.001f) / Every) != FMath::FloorToInt((T - Dt + 0.001f) / Every); }
 
 	static AMMOPlayerController* PC() { return GWorldPtr.IsValid() ? Cast<AMMOPlayerController>(GWorldPtr->GetFirstPlayerController()) : nullptr; }
 	static AMMOPlayerCharacter* Me() { return PC() ? Cast<AMMOPlayerCharacter>(PC()->GetPawn()) : nullptr; }
@@ -99,6 +114,60 @@ namespace MMOTrailer
 	}
 	static void Walk(float Forward) { if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("MMO.Test.CtrlForward"))) { Var->Set(Forward, ECVF_SetByConsole); } }
 	static bool InMass(const AUnitBase* Unit) { return Unit && Unit->MassActorBindingComponent && Unit->MassActorBindingComponent->GetEntityHandle().IsSet(); }
+
+	// ---- Sound
+
+#if WITH_EDITOR
+	static FCriticalSection GHeardLock;
+	static FString GHeard;
+	static bool GRecording = false;
+	static int32 GStep = 0;
+
+	/**
+	 * One picture further. Also called between the scenes, so that nothing is left over for the next one. What the engine lets
+	 * be heard is written down with loudness, pitch and direction, and mixed from the recordings afterwards: its own offline
+	 * mixer leaves out sounds with a place in the world.
+	 */
+	static void StepSound()
+	{
+		Audio::FMixerDevice* Mix = static_cast<Audio::FMixerDevice*>(GWorldPtr.IsValid() ? GWorldPtr->GetAudioDeviceRaw() : nullptr);
+		if (!Mix || !Mix->GetAudioMixerPlatform() || !Mix->GetAudioMixerPlatform()->IsNonRealtime()) { return; }
+		if (GRecording)
+		{
+			FAudioThread::RunCommandOnAudioThread([Mix, Step = GStep++]()
+			{
+				FString Lines;
+				for (FActiveSound* Sound : Mix->GetActiveSounds())
+				{
+					for (const TPair<UPTRINT, FWaveInstance*>& Pair : Sound->GetWaveInstances())
+					{
+						const FWaveInstance& Wave = *Pair.Value;
+						const FVector Way = Mix->GetListeners().Num() ? Mix->GetListeners()[0].Transform.InverseTransformPosition(Wave.Location).GetSafeNormal() : FVector::ForwardVector;
+						Lines += FString::Printf(TEXT("%d,%llu,%s,%.4f,%.4f,%.4f,%.3f,%d\n"), Step, Sound->GetPlayOrder(), *GetNameSafe(Wave.WaveData), Sound->PlaybackTime, Wave.GetActualVolume(), Wave.Pitch,
+							Wave.GetUseSpatialization() ? Way.Y : 0.0, int32(Wave.LoopingMode != LOOP_Never));
+					}
+				}
+				FScopeLock Lock(&GHeardLock);
+				GHeard += Lines;
+			});
+		}
+		FAudioCommandFence Fence;
+		Fence.BeginFence();
+		Fence.Wait();
+		static_cast<Audio::FMixerPlatformNonRealtime*>(Mix->GetAudioMixerPlatform())->RenderAudio(1.0 / GFps);
+	}
+	static void StartSound() { GHeard = TEXT("frame,id,wave,time,volume,pitch,right,loop\n"); GStep = 0; GRecording = true; }
+	static void StopSound(const FString& Name)
+	{
+		GRecording = false;
+		FScopeLock Lock(&GHeardLock);
+		FFileHelper::SaveStringToFile(GHeard, *FString::Printf(TEXT("%s/%s.csv"), *GOut, *Name));
+	}
+#else
+	static void StepSound() {}
+	static void StartSound() {}
+	static void StopSound(const FString&) {}
+#endif
 
 	// ---- Film
 
@@ -225,7 +294,7 @@ namespace MMOTrailer
 			Me()->Server_SetTarget(GFoes[0].Get());
 			GNext = 0;
 			return true;
-		}, [=](float T, float)
+		}, [=](float T, float Dt)
 		{
 			Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth());
 			Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
@@ -240,10 +309,12 @@ namespace MMOTrailer
 			}
 			static FVector Smooth;
 			Smooth = T < 0.05f ? Mid : FMath::Lerp(Smooth, Mid, 0.05);
-			const double Turn = FMath::DegreesToRadians(Angle + T / Seconds * 55.0);
-			const double Away = Distance == 300.0 ? 900.0 : 620.0 * FMath::Clamp(Me()->GetSimpleCollisionHalfHeight() / 88.0, 0.65, 1.2); // the big one needs room
-			Look(Smooth + FVector(FMath::Cos(Turn) * Away, FMath::Sin(Turn) * Away, Away * 0.31), Smooth + FVector(0, 0, 10.0));
-			if (T > 0.4f && Slots.Num() && Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting())
+			// The first two bars from afar, then another view with every bar: from the other side, near and low, from afar again.
+			const int32 Bar = FMath::FloorToInt((T + 0.001f) / GBar), View = Bar < 2 ? 0 : (Bar - 1) % 3;
+			const double Away = (View == 2 ? 0.68 : 1.0) * (Distance == 300.0 ? 900.0 : 620.0 * FMath::Clamp(Me()->GetSimpleCollisionHalfHeight() / 88.0, 0.65, 1.2)); // the big one needs room
+			const double Turn = FMath::DegreesToRadians(Angle + T / Seconds * 40.0 + (View == 1 ? -65.0 : View == 2 ? 30.0 : 0.0));
+			Look(Smooth + FVector(FMath::Cos(Turn) * Away, FMath::Sin(Turn) * Away, Away * (View == 2 ? 0.16 : 0.31)), Smooth + FVector(0, 0, 10.0));
+			if (OnBeat(T, Dt) && Slots.Num() && Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting())
 			{
 				for (int32 i = 0; i < Slots.Num(); ++i)
 				{
@@ -259,7 +330,7 @@ namespace MMOTrailer
 
 	static void AddCreator()
 	{
-		Add(TEXT("creator"), 17.f, [](float T)
+		Add(TEXT("creator"), 16.f, [](float T)
 		{
 			ShowHud(true); OwnView();
 			if (T < 2.f) { return false; }
@@ -268,10 +339,10 @@ namespace MMOTrailer
 		}, [](float T, float)
 		{
 			// What is clicked when.
-			static const TPair<float, const TCHAR*> Clicks[] = { { 0.9f, TEXT("chars_race_1") }, { 1.7f, TEXT("chars_race_2") }, { 2.5f, TEXT("chars_race_3") }, { 3.3f, TEXT("chars_race_4") }, { 4.1f, TEXT("chars_race_5") }, { 4.9f, TEXT("chars_race_6") },
-				{ 5.7f, TEXT("chars_race_2") }, { 5.8f, TEXT("chars_body_1") }, { 6.6f, TEXT("chars_step_01") }, { 7.2f, TEXT("chars_look_hair_1") }, { 7.7f, TEXT("chars_look_hair_4") }, { 8.2f, TEXT("chars_look_beard_4") }, { 8.7f, TEXT("chars_look_beard_2") },
-				{ 9.2f, TEXT("chars_look_horns_3") }, { 9.7f, TEXT("chars_look_tattoo_3") }, { 10.2f, TEXT("chars_look_tattoo_6") }, { 10.8f, TEXT("chars_look_face_2") }, { 11.6f, TEXT("chars_step_02") }, { 12.3f, TEXT("chars_class_1") }, { 13.1f, TEXT("chars_class_2") },
-				{ 13.9f, TEXT("chars_class_3") }, { 14.7f, TEXT("chars_class_4") }, { 15.5f, TEXT("chars_class_5") } };
+			static const TPair<float, const TCHAR*> Clicks[] = { { 1.0f, TEXT("chars_race_1") }, { 2.0f, TEXT("chars_race_2") }, { 3.0f, TEXT("chars_race_3") }, { 4.0f, TEXT("chars_race_4") }, { 5.0f, TEXT("chars_race_5") }, { 6.0f, TEXT("chars_race_6") },
+				{ 7.0f, TEXT("chars_race_2") }, { 7.02f, TEXT("chars_body_1") }, { 8.0f, TEXT("chars_step_01") }, { 8.5f, TEXT("chars_look_hair_1") }, { 9.0f, TEXT("chars_look_hair_4") }, { 9.5f, TEXT("chars_look_beard_4") },
+				{ 10.0f, TEXT("chars_look_beard_2") }, { 10.5f, TEXT("chars_look_horns_3") }, { 11.0f, TEXT("chars_look_tattoo_3") }, { 11.5f, TEXT("chars_look_tattoo_6") }, { 12.0f, TEXT("chars_step_02") }, { 12.5f, TEXT("chars_class_1") },
+				{ 13.0f, TEXT("chars_class_2") }, { 13.5f, TEXT("chars_class_3") }, { 14.0f, TEXT("chars_class_4") }, { 15.0f, TEXT("chars_class_5") } };
 			if (T < 0.1f) { GNext = 0; }
 			while (GNext < UE_ARRAY_COUNT(Clicks) && T >= Clicks[GNext].Key) { Hud()->NotifyHitBoxClick(Clicks[GNext].Value); ++GNext; }
 		}, []() { Hud()->NotifyHitBoxClick(TEXT("chars_cancel")); Hud()->ToggleCharacters(); });
@@ -279,18 +350,15 @@ namespace MMOTrailer
 
 	static void AddTalents(FName Class, const TCHAR* Set, int32 Branch)
 	{
-		Add(*(TEXT("talents_") + Class.ToString()), 5.f, [=](float T)
+		Add(*(TEXT("talents_") + Class.ToString()), 4.f, [=](float T)
 		{
 			ShowHud(true); OwnView();
 			if (GNext == 0) { GNext = 1; Clear(); Dress(Class, Set); Me()->GetClasses()->ResetClass(Me()->GetClasses()->GetCurrentIndex()); Hud()->ToggleTalents(); }
 			Tidy();
 			return T > 2.5f;
-		}, [=](float T, float)
+		}, [=](float T, float Dt)
 		{
-			static float Last = 0.f;
-			if (T < 0.05f) { Last = 0.f; }
-			if (T - Last < 0.14f || T < 0.5f) { return; }
-			Last = T;
+			if (T < 0.24f || !OnBeat(T, Dt, GBeat * 0.25f)) { return; }
 			UMMOClassComponent* C = Me()->GetClasses();
 			// Down one arm of the tree to its end, then the next one.
 			const int32 Index = C->GetCurrentIndex();
@@ -335,7 +403,7 @@ namespace MMOTrailer
 
 	static void AddWindows()
 	{
-		Add(TEXT("professions"), 6.f, [](float T)
+		Add(TEXT("professions"), 4.f, [](float T)
 		{
 			ShowHud(true); OwnView();
 			if (GNext == 0)
@@ -351,7 +419,7 @@ namespace MMOTrailer
 			return true;
 		}, [](float T, float)
 		{
-			if (T > 1.2f && !Me()->GetProfessions()->IsWorking()) { Me()->GetProfessions()->StartCraft("healing_potion", 2); }
+			if (T > 0.5f && !Me()->GetProfessions()->IsWorking()) { Me()->GetProfessions()->StartCraft("healing_potion", 2); }
 		}, []() { Hud()->ToggleProfessions(); });
 		Add(TEXT("equipment"), 4.f, [](float T)
 		{
@@ -434,7 +502,7 @@ namespace MMOTrailer
 				PC()->SetControlRotation(FRotator(-10, (At - In->GetActorLocation()).Rotation().Yaw, 0));
 			}
 			return GNext == 2 && T > 7.5f;
-		}, [=](float T, float)
+		}, [=](float T, float Dt)
 		{
 			Me()->Attributes->SetAttributeHealth(Me()->Attributes->GetMaxHealth());
 			Me()->Attributes->SetMana(Me()->Attributes->GetMaxMana());
@@ -451,7 +519,7 @@ namespace MMOTrailer
 			if (Me()->GetCurrentTarget() != Foe) { Me()->Server_SetTarget(Foe); }
 			const FRotator Now = PC()->GetControlRotation();
 			PC()->SetControlRotation(FMath::RInterpTo(Now, FRotator(-12.0, (Foe->GetActorLocation() - Me()->GetActorLocation()).Rotation().Yaw, 0.0), 1.f / GFps, 1.6f));
-			if (T > 0.4f && Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting()) { Me()->ActivateAbilitySlot(Slots[GNext++ % Slots.Num()]); }
+			if (OnBeat(T, Dt) && Me()->GetGCDRemaining() <= 0.f && !Me()->IsCasting()) { Me()->ActivateAbilitySlot(Slots[GNext++ % Slots.Num()]); }
 		});
 	}
 
@@ -460,24 +528,24 @@ namespace MMOTrailer
 		GScenes.Reset();
 		AddFlight(TEXT("city"), 6.f, FVector(-2900, -5600, 1700), FVector(-1500, -3900, 900), FVector(0, 600, 350));
 		AddFlight(TEXT("guild"), 4.f, FVector(-1025, -1025, 260), FVector(-1500, -1500, 230), FVector(-2700, -2700, -420));
-		AddFlight(TEXT("country"), 5.f, FVector(-15600, 8000, 1500), FVector(-13000, 8600, 900), FVector(-7000, 7600, 200));
+		AddFlight(TEXT("country"), 6.f, FVector(-15600, 8000, 1500), FVector(-13000, 8600, 900), FVector(-7000, 7600, 200));
 		AddCreator();
-		AddFight("Mage", TEXT("mage_t3"), "Elf", 1, { 0, 1, 2, 3, 4, 5 }, TEXT("Wolf"), 4, 560.0, 11.f, 215.0);
+		AddFight("Mage", TEXT("mage_t3"), "Elf", 1, { 0, 1, 2, 3, 4, 5 }, TEXT("Wolf"), 4, 560.0, 12.f, 215.0);
 		AddTalents("Mage", TEXT("mage_t3"), 0);
-		AddFight("Sword", TEXT("sword_t3"), "Dragonborn", 0, { 0, 1, 2, 3, 4 }, TEXT("Waldschrecken"), 1, 300.0, 9.f, 200.0);
-		AddFight("Bow", TEXT("bow_t3"), "Human", 1, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 4, 700.0, 9.f, 225.0);
+		AddFight("Sword", TEXT("sword_t3"), "Dragonborn", 0, { 0, 1, 2, 3, 4 }, TEXT("Waldschrecken"), 1, 300.0, 8.f, 200.0);
+		AddFight("Bow", TEXT("bow_t3"), "Human", 1, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 4, 700.0, 8.f, 225.0);
 		AddTalents("Bow", TEXT("bow_t3"), 1);
-		AddFight("Shield", TEXT("shield_t3"), "Dwarf", 0, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 4, 260.0, 9.f, 205.0);
-		AddFight("Dagger", TEXT("dagger_t3"), "Halfling", 1, { 0, 1, 2, 3, 4 }, TEXT("Waldschrecken"), 1, 300.0, 9.f, 195.0);
-		AddFight("Healer", TEXT("healer_t3"), "Human", 0, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 3, 480.0, 9.f, 215.0);
+		AddFight("Shield", TEXT("shield_t3"), "Dwarf", 0, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 4, 260.0, 8.f, 205.0);
+		AddFight("Dagger", TEXT("dagger_t3"), "Halfling", 1, { 0, 1, 2, 3, 4 }, TEXT("Waldschrecken"), 1, 300.0, 8.f, 195.0);
+		AddFight("Healer", TEXT("healer_t3"), "Human", 0, { 0, 1, 2, 3, 4 }, TEXT("Wolf"), 3, 480.0, 8.f, 215.0);
 		AddTalents("Healer", TEXT("healer_t3"), 2);
 		AddGather(TEXT("herbs"), "herb_sage", EMMOProfession::Alchemist, 70.0, 4.f);
-		AddGather(TEXT("ore"), "ore_iron", EMMOProfession::Weaponsmith, 130.0, 5.f);
+		AddGather(TEXT("ore"), "ore_iron", EMMOProfession::Weaponsmith, 130.0, 4.f);
 		AddWindows();
-		AddRide(TEXT("horse"), TEXT("Pferd"), FVector(-2400, -900, 0), 40.0, false, 6.f);
+		AddRide(TEXT("horse"), TEXT("Pferd"), FVector(-2400, -900, 0), 40.0, false, 4.f);
 		AddRide(TEXT("dragon"), TEXT("Drache"), FVector(-1800, -900, 0), 40.0, true, 8.f);
 		AddDungeon("Krypta", "Mage", TEXT("mage_t3"), { 3, 0, 1, 2, 4 }, 1, 8.f);
-		AddFlight(TEXT("end"), 6.f, FVector(1500, 1500, 250), FVector(2050, 1870, 560), FVector(0, 0, 120));
+		AddFlight(TEXT("end"), 8.f, FVector(1500, 1500, 250), FVector(2050, 1870, 560), FVector(0, 0, 120));
 	}
 
 	static bool Tick(float Dt)
@@ -493,6 +561,9 @@ namespace MMOTrailer
 			PC()->ConsoleCommand(TEXT("r.MotionBlur.Amount 0.2"));
 			FApp::SetFixedDeltaTime(1.0 / GFps);
 			FApp::SetUseFixedTimeStep(true);
+			FApp::SetUnfocusedVolumeMultiplier(1.f);
+			PC()->ConsoleCommand(TEXT("au.NeverMuteNonRealtimeAudioDevices 1"));
+			PC()->ConsoleCommand(TEXT("au.nrt.RenderEveryTick 0")); // done here, picture by picture
 			GPictures = UGameViewportClient::OnScreenshotCaptured().AddStatic(&OnPicture);
 		}
 		if (GAt >= GScenes.Num())
@@ -503,15 +574,17 @@ namespace MMOTrailer
 			return false;
 		}
 		FScene& Scene = GScenes[GAt];
+		StepSound();
 		if (!GPlaying)
 		{
 			if (GTime > 60.f) { MMOTestRun::Check(false, Scene.Name, TEXT("nicht bereit")); ++GAt; GTime = 0.f; GNext = 0; return true; }
 			if (!Scene.Ready(GTime)) { return true; }
 			GPlaying = true; GTime = 0.f; GNext = 0;
+			StartSound();
 			UE_LOG(LogMMO, Display, TEXT("MMO_SCENE %s"), *Scene.Name);
 		}
 		Scene.Play(GTime, Dt);
-		if (GTime >= Scene.Seconds) { CloseFilm(); if (Scene.Done) { Scene.Done(); } GPlaying = false; ++GAt; GTime = 0.f; GNext = 0; return true; }
+		if (GTime >= Scene.Seconds) { CloseFilm(); StopSound(Scene.Name); if (Scene.Done) { Scene.Done(); } GPlaying = false; ++GAt; GTime = 0.f; GNext = 0; return true; }
 		FScreenshotRequest::RequestScreenshot(TEXT("Trailer"), true, false);
 		return true;
 	}
