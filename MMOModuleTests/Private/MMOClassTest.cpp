@@ -120,6 +120,19 @@ namespace MMOClassTest
 		return true;
 	}
 
+	/** Spends points along the first way that leads to a talent of the current class. */
+	static bool Reach(int32 Talent, int32 Rank)
+	{
+		UMMOClassComponent* C = Me()->GetClasses();
+		const int32 Class = C->GetCurrentIndex();
+		int32 Branch = 0;
+		const FMMOClassTalent* T = C->GetCurrentClass()->GetTalent(Talent, &Branch);
+		if (!T) { return false; }
+		if (!C->IsOpen(Class, Talent) && !T->Requires.IsEmpty() && !Reach(C->GetCurrentClass()->FindTalent(Branch, T->Requires[0]), T->RequiredRank)) { return false; }
+		while (C->GetRank(Class, Talent) < FMath::Min(Rank, T->MaxRank)) { if (!C->Invest(Class, Talent)) { return false; } }
+		return true;
+	}
+
 	static int32 Orbs(int32 Slot) { return Me()->GetOrbs()->Num(Me()->GetClasses()->GetCurrentIndex(), Slot); }
 
 	/** Slots below 0 are the abilities of the race: -1 the first, -2 the second. */
@@ -258,13 +271,11 @@ namespace MMOClassTest
 			if (GMark == 0)
 			{
 				C->ResetClass(Class);
-				int32 t = 0;
-				for (const FMMOClassBranch& Branch : C->GetCurrentClass()->Branches)
+				const UMMOClassData* Data = C->GetCurrentClass();
+				for (int32 t = 0; t < Data->NumTalents(); ++t)
 				{
-					const int32 First = t;
-					for (const FMMOClassTalent& T : Branch.Talents) { if (T.NeedsPoints == 0) { C->Invest(Class, t); C->Invest(Class, t); } ++t; }
-					t = First;
-					for (const FMMOClassTalent& T : Branch.Talents) { if (T.Effect == EMMOTalentEffect::Orbs && T.NeedsPoints == 2) { C->Invest(Class, t); C->Invest(Class, t); } ++t; }
+					const FMMOClassTalent& T = *Data->GetTalent(t);
+					if (T.Effect == EMMOTalentEffect::Orbs && T.MaxRank == 2) { Reach(t, 2); }
 				}
 				GMark = 1;
 			}
@@ -574,15 +585,47 @@ namespace MMOClassTest
 					C->ResetClass(Class);
 					int32 Talent = 0;
 					for (int32 i = 0; i < Branch; ++i) { Talent += C->GetCurrentClass()->Branches[i].Talents.Num(); }
-					// A choice in every row, from the first point on.
-					const TArray<FMMOClassTalent>& Talents = C->GetCurrentClass()->Branches[Branch].Talents;
+					// A real tree: several roots, everything else only opens behind one of the talents that lead to it.
+					const UMMOClassData* Data = C->GetCurrentClass();
+					const TArray<FMMOClassTalent>& Talents = Data->Branches[Branch].Talents;
 					TMap<int32, int32> Rows;
-					int32 Open = 0, Least = 99;
-					for (int32 t = 0; t < Talents.Num(); ++t) { ++Rows.FindOrAdd(Talents[t].NeedsPoints); Open += C->CanInvest(Class, Talent + t); }
-					for (const TPair<int32, int32>& Row : Rows) { Least = FMath::Min(Least, Row.Value); }
-					C->Invest(Class, Talent + 5); // not the first one
-					GNote = FString::Printf(TEXT("%s: %d Reihen mit je mindestens %d, %d sofort waehlbar"), *C->GetCurrentClass()->Branches[Branch].DisplayName.ToString(), Rows.Num(), Least, Open);
-					return C->GetMainBranch(Class) == Branch && Rows.Num() == 5 && Least >= 3 && Open >= 3;
+					int32 Roots = 0, Forks = 0, Bad = 0;
+					for (int32 t = 0; t < Talents.Num(); ++t)
+					{
+						const FMMOClassTalent& T = Talents[t];
+						++Rows.FindOrAdd(T.Place.Y);
+						Roots += T.Requires.IsEmpty();
+						Bad += C->CanInvest(Class, Talent + t) != T.Requires.IsEmpty();
+						for (int32 o = 0; o < t; ++o) { Bad += Talents[o].Place == T.Place || Talents[o].Id == T.Id; }
+						int32 Children = 0;
+						for (const FMMOClassTalent& Next : Talents) { Children += Next.Requires.Contains(T.Id); }
+						Forks += Children > 1;
+						for (const FName Before : T.Requires)
+						{
+							const int32 From = Data->FindTalent(Branch, Before);
+							if (!Data->GetTalent(From) || Data->GetTalent(From)->Place.Y != T.Place.Y - 1) { ++Bad; continue; }
+							// Every single way in counts: one rank short it is shut, with it the talent opens.
+							const int32 Need = FMath::Min(T.RequiredRank, Data->GetTalent(From)->MaxRank);
+							C->ResetClass(Class);
+							Reach(From, Need - 1);
+							Bad += C->IsOpen(Class, Talent + t);
+							Bad += !C->Invest(Class, From) || !C->IsOpen(Class, Talent + t) || !C->Invest(Class, Talent + t);
+						}
+						C->ResetClass(Class);
+					}
+					for (int32 t = 0; t < Talents.Num(); ++t) { Bad += !Reach(Talent + t, Talents[t].MaxRank); } // the whole tree can be filled
+					const int32 Full = C->GetSpent(Class, Branch);
+					// A saved way through the tree comes back as it was.
+					C->ResetClass(Class);
+					Reach(Talent + Talents.Num() - 1, 1);
+					const int32 Way = C->GetSpent(Class, Branch);
+					TMap<FName, int32> Saved, Again;
+					C->Save(Saved);
+					C->Restore(Saved);
+					C->Save(Again);
+					Bad += !Saved.OrderIndependentCompareEqual(Again);
+					GNote = FString::Printf(TEXT("%s: %d Reihen, %d Wurzeln, %d Gabelungen, alles %d Punkte, ein Weg %d, %d Fehler"), *Data->Branches[Branch].DisplayName.ToString(), Rows.Num(), Roots, Forks, Full, Way, Bad);
+					return C->GetMainBranch(Class) == Branch && Rows.Num() == 5 && Roots >= 2 && Forks >= 2 && Bad == 0;
 				});
 				for (int32 Slot = Branch == 0 ? 8 : 10; Slot < 13; ++Slot) { AddSpell(Slot, FString::Printf(TEXT("%s_Z%d_"), *Name, Branch)); }
 			}
