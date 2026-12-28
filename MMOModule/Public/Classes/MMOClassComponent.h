@@ -64,7 +64,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetRank(int32 Class, int32 Talent) const;
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetSpent(int32 Class, int32 Branch = -1) const;
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetFreePoints(int32 Class) const;
-	/** Points left, rank left, and enough spent in the branch before. */
+	/** Whether this talent leads far enough to open one that requires it. */
+	bool LeadsTo(int32 Class, int32 Talent, const FMMOClassTalent& Next) const;
+	/** Whether a way through the tree has reached this talent. */
+	UFUNCTION(BlueprintPure, Category = "MMO|Classes") bool IsOpen(int32 Class, int32 Talent) const;
+	/** Points left, rank left, and the talent is open. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") bool CanInvest(int32 Class, int32 Talent) const;
 	/** The chosen subclass; without a choice the branch with the most points, or -1 while there are none. */
 	UFUNCTION(BlueprintPure, Category = "MMO|Classes") int32 GetMainBranch(int32 Class) const;

@@ -151,11 +151,17 @@ struct MMOMODULE_API FMMOClassTalent
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent", meta = (ClampMin = "1", ClampMax = "9")) int32 MaxRank = 3;
 	/** For AddStatus and AddSelfStatus. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent") FMMOStatusApply Status;
-	/** So many points must be spent in the branch before. Talents with the same number stand side by side, to choose from. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent") int32 NeedsPoints = 0;
+	/** Ids of the talents that lead here: one of them must have RequiredRank, whichever way the player came. Empty: a root of the tree. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent|Tree") TArray<FName> Requires;
+	/** A talent with a lower MaxRank must be full. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent|Tree", meta = (ClampMin = "1", ClampMax = "9")) int32 RequiredRank = 2;
+	/** Where it is drawn: X = 0 (left) to 6 (right), in half places; Y = row from the top. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent|Tree") FIntPoint Place = FIntPoint(0, 0);
+	/** In addition so many points must be spent in the branch before. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Talent|Tree") int32 NeedsPoints = 0;
 };
 
-/** A subclass: one column of the talent tree. */
+/** A subclass with a talent tree of its own. */
 USTRUCT(BlueprintType)
 struct MMOMODULE_API FMMOClassBranch
 {
@@ -200,6 +206,8 @@ public:
 	int32 NumTalents() const;
 	/** Talents are numbered through all branches. */
 	const FMMOClassTalent* GetTalent(int32 Index, int32* OutBranch = nullptr) const;
+	/** Number of a talent in a branch by its id, or INDEX_NONE. */
+	int32 FindTalent(int32 Branch, FName TalentId) const;
 	/** The spell with the talents applied. Ranks has one entry per talent; missing ones count as 0. */
 	FMMOSpell Resolve(int32 Spell, TConstArrayView<uint8> Ranks) const;
 	/** What the next rank does, for the interface. */

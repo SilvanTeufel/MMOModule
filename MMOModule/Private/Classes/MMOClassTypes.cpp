@@ -25,6 +25,16 @@ const FMMOClassTalent* UMMOClassData::GetTalent(int32 Index, int32* OutBranch) c
 	return nullptr;
 }
 
+int32 UMMOClassData::FindTalent(int32 Branch, FName TalentId) const
+{
+	if (!Branches.IsValidIndex(Branch)) { return INDEX_NONE; }
+	const int32 Found = Branches[Branch].Talents.IndexOfByPredicate([TalentId](const FMMOClassTalent& T) { return T.Id == TalentId; });
+	if (Found == INDEX_NONE) { return INDEX_NONE; }
+	int32 First = 0;
+	for (int32 b = 0; b < Branch; ++b) { First += Branches[b].Talents.Num(); }
+	return First + Found;
+}
+
 namespace
 {
 	void Raise(TArray<FMMOStatusApply>& List, const FMMOStatusApply& Status, float Magnitude)

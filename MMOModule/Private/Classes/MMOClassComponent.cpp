@@ -141,12 +141,27 @@ int32 UMMOClassComponent::GetFreePoints(int32 Class) const
 	return GetClassData(Class) ? FMath::Max(0, StartPoints + FMath::Max(0, Level - 1) * PointsPerLevel - GetSpent(Class)) : 0;
 }
 
-bool UMMOClassComponent::CanInvest(int32 Class, int32 Talent) const
+bool UMMOClassComponent::LeadsTo(int32 Class, int32 Talent, const FMMOClassTalent& Next) const
+{
+	const UMMOClassData* Data = GetClassData(Class);
+	const FMMOClassTalent* T = Data ? Data->GetTalent(Talent) : nullptr;
+	return T && GetRank(Class, Talent) >= FMath::Clamp(Next.RequiredRank, 1, T->MaxRank);
+}
+
+bool UMMOClassComponent::IsOpen(int32 Class, int32 Talent) const
 {
 	const UMMOClassData* Data = GetClassData(Class);
 	int32 Branch = 0;
-	const FMMOClassTalent* T = Data && Talent < MaxTalents ? Data->GetTalent(Talent, &Branch) : nullptr;
-	return T && GetFreePoints(Class) > 0 && GetRank(Class, Talent) < T->MaxRank && GetSpent(Class, Branch) >= T->NeedsPoints;
+	const FMMOClassTalent* T = Data ? Data->GetTalent(Talent, &Branch) : nullptr;
+	if (!T || GetSpent(Class, Branch) < T->NeedsPoints) { return false; }
+	return T->Requires.IsEmpty() || T->Requires.ContainsByPredicate([&](FName Before) { return LeadsTo(Class, Data->FindTalent(Branch, Before), *T); });
+}
+
+bool UMMOClassComponent::CanInvest(int32 Class, int32 Talent) const
+{
+	const UMMOClassData* Data = GetClassData(Class);
+	const FMMOClassTalent* T = Data && Talent < MaxTalents ? Data->GetTalent(Talent) : nullptr;
+	return T && GetFreePoints(Class) > 0 && GetRank(Class, Talent) < T->MaxRank && IsOpen(Class, Talent);
 }
 
 int32 UMMOClassComponent::GetMainBranch(int32 Class) const
