@@ -327,7 +327,17 @@ void AMMOHUD::DrawTooltip(AMMOPlayerCharacter* Player)
 		Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RankNOfN", "Rank {0} of {1}"), Rank, Talent->MaxRank), Soft, 9.f });
 		if (Rank > 0) { Lines.Add({ Data->DescribeTalent(Index, Rank).ToString(), Good }); }
 		if (Rank < Talent->MaxRank) { Lines.Add({ (Rank > 0 ? Say(NSLOCTEXT("MMOHUD", "NextRank", "Next rank  ")) : FString()) + Data->DescribeTalent(Index, Rank + 1).ToString(), FLinearColor::White }); }
-		if (Classes.GetSpent(Class, Branch) < Talent->NeedsPoints) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresNPointsInN", "Requires {0} points in {1}"), Talent->NeedsPoints, *Data->Branches[Branch].DisplayName.ToString()), Bad, 9.f }); }
+		if (!Classes.IsOpen(Class, Index))
+		{
+			if (Classes.GetSpent(Class, Branch) < Talent->NeedsPoints) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "RequiresNPointsInN", "Requires {0} points in {1}"), Talent->NeedsPoints, *Data->Branches[Branch].DisplayName.ToString()), Bad, 9.f }); }
+			TArray<FString> Before;
+			for (const FName Id : Talent->Requires)
+			{
+				if (const FMMOClassTalent* T = Data->GetTalent(Data->FindTalent(Branch, Id))) { Before.Add(FString::Printf(TEXT("%s %d/%d"), *T->DisplayName.ToString(), Classes.GetRank(Class, Data->FindTalent(Branch, Id)), FMath::Clamp(Talent->RequiredRank, 1, T->MaxRank))); }
+			}
+			if (!Before.IsEmpty()) { Lines.Add({ Before.Num() > 1 ? Say(NSLOCTEXT("MMOHUD", "RequiresOneOf", "Requires one of these:")) : Say(NSLOCTEXT("MMOHUD", "RequiresThis", "Requires:")), Bad, 9.f }); }
+			for (const FString& One : Before) { Lines.Add({ One, Bad, 9.f }); }
+		}
 		else if (Classes.CanInvest(Class, Index)) { Lines.Add({ Say(NSLOCTEXT("MMOHUD", "ClickSpendAPoint", "Click: spend a point")), Soft, 9.f }); }
 	}
 	else if (Hovered.StartsWith(TEXT("tree_page_")) && Player->GetClasses())
@@ -488,39 +498,54 @@ void AMMOHUD::DrawClassTree(AMMOPlayerCharacter* Player, int32 Class, float X, f
 		else { Button(Say(NSLOCTEXT("MMOHUD", "ChooseSubclass", "Choose subclass")), CX + 40.f, Top + ColumnH - 35.f, ColumnW - 80.f, 27.f, FString::Printf(TEXT("tree_branch_%d_%d"), Class, b), Green); }
 		Text(FString::FromInt(Spent), CX + ColumnW - 18.f, Top + 9.f, 13.f, Spent > 0 ? FLinearColor::White : Soft, 1.f, true);
 
-		// Talents that need the same number of points are one row: any of them may be taken first.
-		TArray<int32> Tiers;
-		for (const FMMOClassTalent& Talent : Branch.Talents) { Tiers.AddUnique(Talent.NeedsPoints); }
-		Tiers.Sort();
-		const float RowH = (ColumnH - 104.f) / FMath::Max(1, Tiers.Num());
-		TMap<int32, FIntPoint> Seats; // how many are in the row, and how many of them have been drawn
-		for (const FMMOClassTalent& Talent : Branch.Talents) { ++Seats.FindOrAdd(Talent.NeedsPoints).X; }
-		for (int32 r = 0; r < Tiers.Num(); ++r)
+		// Rows from the top down, up to four places in each; Place counts half places.
+		int32 Rows = 1;
+		for (const FMMOClassTalent& Talent : Branch.Talents) { Rows = FMath::Max(Rows, Talent.Place.Y + 1); }
+		const float RowH = (ColumnH - 100.f) / Rows, CellW = (ColumnW - 20.f) / 4.f;
+		auto SeatOf = [&](const FMMOClassTalent& Talent) { return FVector2D(CX + 10.f + CellW * (0.5f + 0.5f * Talent.Place.X), Top + 58.f + RowH * Talent.Place.Y + (RowH - NodeSize - 18.f) * 0.5f); };
+
+		// The ways through the tree, the walked ones last so that they lie on top.
+		const float Pulse = 0.75f + 0.25f * FMath::Sin(float(GetWorld()->GetRealTimeSeconds()) * 3.f);
+		for (int32 Pass = 0; Pass < 2; ++Pass)
 		{
-			const bool bOpen = Spent >= Tiers[r];
-			const float RY = Top + 58.f + r * RowH;
-			Tile(PanelMaterial, CX + 9.f, RY + 1.f, ColumnW - 18.f, RowH - 4.f, bOpen ? FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.75f), Branch.Color, 0.35f) : FLinearColor(0.5f, 0.5f, 0.55f, 0.45f), 1);
-			if (!bOpen) { Text(Say(NSLOCTEXT("MMOHUD", "FromNPoints", "from {0} points"), Tiers[r]), CX + ColumnW - 16.f, RY + 4.f, 7.5f, FLinearColor(1.f, 0.6f, 0.4f), 1.f); }
+			for (int32 t = 0; t < Branch.Talents.Num(); ++t)
+			{
+				const FMMOClassTalent& Talent = Branch.Talents[t];
+				for (const FName Before : Talent.Requires)
+				{
+					const int32 From = Data->FindTalent(b, Before);
+					const FMMOClassTalent* Source = Data->GetTalent(From);
+					const bool bWalked = Classes.LeadsTo(Class, From, Talent);
+					if (!Source || bWalked != (Pass == 1)) { continue; }
+					const bool bTaken = Classes.GetRank(Class, Index + t) > 0;
+					const FVector2D A = SeatOf(*Source) + FVector2D(0.f, NodeSize * 0.5f), B = SeatOf(Talent) + FVector2D(0.f, NodeSize * 0.5f);
+					const FLinearColor Color = bWalked ? Branch.Color * (bTaken ? 1.15f : 0.8f * Pulse) : FLinearColor(0.13f, 0.13f, 0.15f);
+					DrawLine(A.X * UnitScale, A.Y * UnitScale, B.X * UnitScale, B.Y * UnitScale, FLinearColor(0.f, 0.f, 0.f, 0.8f), (bWalked ? 8.f : 6.f) * UnitScale);
+					DrawLine(A.X * UnitScale, A.Y * UnitScale, B.X * UnitScale, B.Y * UnitScale, FLinearColor(Color.R, Color.G, Color.B, 1.f), (bWalked ? 4.5f : 2.5f) * UnitScale);
+				}
+			}
 		}
 		for (int32 t = 0; t < Branch.Talents.Num(); ++t, ++Index)
 		{
 			const FMMOClassTalent& Talent = Branch.Talents[t];
 			const int32 Rank = Classes.GetRank(Class, Index);
-			const bool bOpen = Spent >= Talent.NeedsPoints, bCan = Classes.CanInvest(Class, Index);
-			FIntPoint& Seat = Seats[Talent.NeedsPoints];
-			const float CellW = (ColumnW - 24.f) / Seat.X, CellX = CX + 12.f + CellW * Seat.Y++, RY = Top + 58.f + Tiers.IndexOfByKey(Talent.NeedsPoints) * RowH;
-			const float NX = CellX + (CellW - NodeSize) * 0.5f, NY = RY + (RowH - NodeSize - 22.f) * 0.5f;
+			const bool bOpen = Classes.IsOpen(Class, Index), bCan = Classes.CanInvest(Class, Index);
+			const FVector2D Seat = SeatOf(Talent);
+			const float NX = Seat.X - NodeSize * 0.5f, NY = Seat.Y;
 			const FString Name = FString::Printf(TEXT("tree_node_%d_%d"), Class, Index);
-			if (bCan && Rank == 0) { Tile(SlotMaterial, NX - 3.f, NY - 3.f, NodeSize + 6.f, NodeSize + 6.f, Branch.Color * (0.8f + 0.35f * FMath::Sin(float(GetWorld()->GetRealTimeSeconds()) * 3.f)), 1); } // can be taken now
+			if (bCan && Rank == 0) { Tile(SlotMaterial, NX - 3.f, NY - 3.f, NodeSize + 6.f, NodeSize + 6.f, Branch.Color * Pulse, 1); } // can be taken now
 			Tile(SlotMaterial, NX, NY, NodeSize, NodeSize, Rank > 0 || bCan ? Branch.Color : FLinearColor(0.25f, 0.25f, 0.28f), (IsHovered(Name) ? 1 : 0) + (Rank > 0 ? 2 : 0) + (bOpen ? 0 : 4));
 			Icon(EMMOIcon(Talent.Symbol), NX + 6.f, NY + 6.f, NodeSize - 12.f, Branch.Color, !bOpen);
 			Text(FString::Printf(TEXT("%d/%d"), Rank, Talent.MaxRank), NX + NodeSize - 3.f, NY + NodeSize - 14.f, 9.f, Rank == Talent.MaxRank ? FLinearColor(1.f, 0.8f, 0.3f) : Rank > 0 ? FLinearColor(0.5f, 1.f, 0.5f) : Soft, 1.f, true);
-			Text(Fit(Talent.DisplayName.ToString(), 9.f, CellW - 6.f, true), CellX + CellW * 0.5f, NY + NodeSize + 4.f, 9.f, Rank > 0 ? FLinearColor(0.6f, 1.f, 0.6f) : bOpen ? FLinearColor(1.f, 0.93f, 0.8f) : Soft, 0.5f, true);
-			Box(Name, CellX + 2.f, RY + 2.f, CellW - 4.f, RowH - 6.f);
+			const FString Label = Fit(Talent.DisplayName.ToString(), 8.5f, CellW - 2.f, true);
+			const float LabelW = TextWidth(Label, 8.5f, true) + 6.f;
+			DrawRect(FLinearColor(0.008f, 0.009f, 0.013f, 1.f), (Seat.X - LabelW * 0.5f) * UnitScale, (NY + NodeSize + 1.f) * UnitScale, LabelW * UnitScale, 14.f * UnitScale); // the lines pass behind the name
+			Text(Label, Seat.X, NY + NodeSize + 2.f, 8.5f, Rank > 0 ? FLinearColor(0.6f, 1.f, 0.6f) : bOpen ? FLinearColor(1.f, 0.93f, 0.8f) : Soft, 0.5f, true);
+			Box(Name, Seat.X - CellW * 0.5f + 2.f, NY - 2.f, CellW - 4.f, NodeSize + 18.f);
 		}
 	}
 	Button(Say(NSLOCTEXT("MMOHUD", "ResetPoints", "Reset points")), X + 4.f, Y + H - 32.f, 190.f, 28.f, FString::Printf(TEXT("tree_reset_%d"), Class), Red);
-	Text(Say(NSLOCTEXT("MMOHUD", "TreeHint", "Spend points in any order: a row opens as soon as enough points are in its subclass. Each subclass remembers its points.")), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
+	Text(Say(NSLOCTEXT("MMOHUD", "TreeHint2", "Follow the lines: {0} points in a talent open those below it. Each subclass remembers its points."), FMMOClassTalent().RequiredRank), X + W - 6.f, Y + H - 26.f, 9.f, Soft, 1.f);
 }
 
 namespace
